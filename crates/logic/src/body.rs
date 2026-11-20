@@ -11,10 +11,10 @@
 //! effects and the damage FX are not modelled.
 use crate::module::{ModuleState, ObjectChanges};
 use crate::object::{NewObjectContext, Object, ObjectList};
-use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::module::{ActiveBodyModuleData, ModuleData, MODULEINTERFACE_DAMAGE};
-use iron_dunes_data::thing::{ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
+use oxide_hour_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_data::module::{ActiveBodyModuleData, ModuleData, MODULEINTERFACE_DAMAGE};
+use oxide_hour_data::thing::{ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
 use std::io;
 
 /// `BodyDamageType`.
@@ -597,7 +597,7 @@ pub fn estimate_damage(
 pub struct DamageInfo {
     /// An index into [`DAMAGE_TYPE_NAMES`].
     pub damage_type: usize,
-    /// An index into [`DEATH_NAMES`](iron_dunes_data::armor::DEATH_NAMES).
+    /// An index into [`DEATH_NAMES`](oxide_hour_data::armor::DEATH_NAMES).
     pub death_type: usize,
     /// The damage's source.
     pub source: Option<usize>,
@@ -605,7 +605,7 @@ pub struct DamageInfo {
     /// `m_kill`: it dies no matter what.
     pub kill: bool,
     /// `m_damageStatusType`: the status a `STATUS` hit sets, an index into
-    /// [`OBJECT_STATUS_NAMES`](iron_dunes_data::weapon::OBJECT_STATUS_NAMES)
+    /// [`OBJECT_STATUS_NAMES`](oxide_hour_data::weapon::OBJECT_STATUS_NAMES)
     /// (`OBJECT_STATUS_NONE`, 0, otherwise).
     pub status_type: usize,
 }
@@ -827,7 +827,7 @@ const YELLOW_DAMAGE_PERCENT: f32 = 0.25;
 
 /// `isFactionStructure`: any of the `KINDOFMASK_FS` kinds.
 pub(crate) fn is_faction_structure(thing: &ThingTemplate) -> bool {
-    use iron_dunes_data::thing::KIND_OF_NAMES;
+    use oxide_hour_data::thing::KIND_OF_NAMES;
     KIND_OF_NAMES
         .iter()
         .enumerate()
@@ -2036,7 +2036,7 @@ fn record_damage_fx(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
-    damage_fx: Option<iron_dunes_core::name_key::NameKey>,
+    damage_fx: Option<oxide_hour_core::name_key::NameKey>,
     damage_type: usize,
     amount: f32,
     source: Option<usize>,
@@ -2096,7 +2096,7 @@ fn draw_local_effect_pos(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    loc: &iron_dunes_data::module::FxLocInfo,
+    loc: &oxide_hour_data::module::FxLocInfo,
 ) -> io::Result<Option<[f32; 3]>> {
     if !loc.is_bone {
         return Ok(Some(loc.loc));
@@ -2113,7 +2113,7 @@ fn local_effect_pos(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    loc: &iron_dunes_data::module::FxLocInfo,
+    loc: &oxide_hour_data::module::FxLocInfo,
 ) -> io::Result<[f32; 3]> {
     if loc.is_bone {
         let (start, max) = if loc.random_bone { (1, 32) } else { (0, 1) };
@@ -2142,7 +2142,7 @@ fn transition_damage_fx(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    data: &iron_dunes_data::module::TransitionDamageFxModuleData,
+    data: &oxide_hour_data::module::TransitionDamageFxModuleData,
     old_state: usize,
     new_state: usize,
     damage_source: Option<usize>,
@@ -2157,7 +2157,7 @@ fn transition_damage_fx(
     let damage_type = body.last_damage_type;
     let source = damage_source;
     let allows = |types: u64| types & (1u64 << damage_type) != 0;
-    for i in 0..iron_dunes_data::module::DAMAGE_MODULE_MAX_FX {
+    for i in 0..oxide_hour_data::module::DAMAGE_MODULE_MAX_FX {
         let fx = &data.fx_list[new_state][i];
         if let Some(effect) = fx.effect.filter(|_| allows(data.damage_fx_types)) {
             let local = draw_local_effect_pos(list, ctx, object, &fx.loc_info)?;
@@ -2332,7 +2332,7 @@ mod tests {
         initial_health_factor, EMPTY_ON_DAMAGE_MODULES, EMPTY_ON_DAMAGE_STATE_MODULES,
         EMPTY_ON_HEALING_MODULES, MODULEINTERFACE_DAMAGE,
     };
-    use iron_dunes_data::module::MODULES;
+    use oxide_hour_data::module::MODULES;
 
     /// `setInitialHealth`'s factor rounds like retail's multiply by `0.01f`:
     /// a 99999-health nexus aggregated to 98% (replay 00-03-45 frame 13297).

@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use iron_dunes_data::thing::ThingTemplate;
+use oxide_hour_data::thing::ThingTemplate;
 
 use crate::game_logic::is_kind_of;
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};

@@ -48,8 +48,8 @@
 use std::io;
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::{GameInfo, NET_CRC_INTERVAL};
-use iron_dunes_formats::replay::ReplayArgument;
+use oxide_hour_formats::game_info::{GameInfo, NET_CRC_INTERVAL};
+use oxide_hour_formats::replay::ReplayArgument;
 
 use crate::command::{
     GameMessage, NetCommandBody, NetCommandMsg, NetLocalStatus, PlayerLeaveCode, MAX_SLOTS,
@@ -1158,7 +1158,7 @@ mod tests {
     /// run logic frame 900 (a CRC frame) at a run-ahead of 44, recording
     /// what it sends.
     fn in_game_before_crc_frame(profile: NetProfile) -> Network {
-        use iron_dunes_formats::game_info::SlotState;
+        use oxide_hour_formats::game_info::SlotState;
         let mut info = GameInfo::default();
         for slot in 0..2 {
             let s = &mut info.slots[slot];

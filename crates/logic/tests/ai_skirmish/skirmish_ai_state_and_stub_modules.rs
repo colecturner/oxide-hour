@@ -2,12 +2,12 @@
 //! `AISkirmishPlayer::AISkirmishPlayer` (reference/ea-AISkirmishPlayer.cpp:73-88)
 //! starts with no defense progress and no warehouse, and both AI kinds still
 //! construct through `Player::setPlayerType`.
-use iron_dunes_core::name_key::NameKeyGenerator;
+use oxide_hour_core::name_key::NameKeyGenerator;
 #[allow(unused_imports)]
-use iron_dunes_logic::ai::{base_defense, skirmish_build, supply_placement};
-use iron_dunes_logic::ai_player::AiPlayer;
-use iron_dunes_logic::object::INVALID_ID;
-use iron_dunes_logic::player::{AiKind, PlayerList, PlayerType};
+use oxide_hour_logic::ai::{base_defense, skirmish_build, supply_placement};
+use oxide_hour_logic::ai_player::AiPlayer;
+use oxide_hour_logic::object::INVALID_ID;
+use oxide_hour_logic::player::{AiKind, PlayerList, PlayerType};
 
 fn assert_skirmish_starts_empty(ai: &AiPlayer) {
     assert_eq!(ai.kind, AiKind::Skirmish);

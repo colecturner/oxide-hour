@@ -11,8 +11,8 @@
 
 use crate::audio::{self, AudioEngine, VoiceKind};
 use crate::responses::{Voice, VoicePlayer};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_tools::headless::InstallPaths;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_tools::headless::InstallPaths;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 

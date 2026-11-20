@@ -11,16 +11,16 @@
 //! earlier, its objects not the saved game's. Module classes without an
 //! xfer yet are listed.
 
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::snapshot::{self, GameState};
-use iron_dunes_tools::bot::{Bot, BotConfig};
-use iron_dunes_tools::headless::{
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::snapshot::{self, GameState};
+use oxide_hour_tools::bot::{Bot, BotConfig};
+use oxide_hour_tools::headless::{
     run_campaign_game, run_skirmish, CampaignGame, InstallPaths, LiveFrame, ScenarioOptions, Seat,
     SkirmishOptions,
 };
-use iron_dunes_tools::logic_snapshot::LogicSnapshot;
-use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
-use iron_dunes_tools::save_game::CampaignBlock;
+use oxide_hour_tools::logic_snapshot::LogicSnapshot;
+use oxide_hour_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
+use oxide_hour_tools::save_game::CampaignBlock;
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 use std::io;
@@ -36,14 +36,14 @@ fn opt_in_install() -> Option<InstallPaths> {
 }
 
 fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
-    iron_dunes_logic::logic_crc::logic_crc(
+    oxide_hour_logic::logic_crc::logic_crc(
         list,
         ctx.weapons,
         ctx.random,
         ctx.players,
         ctx.ai_data,
         &[],
-        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+        &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
     )
 }
 
@@ -122,10 +122,10 @@ fn scramble_objects(list: &mut ObjectList) {
 
 /// Every value `CHUNK_Players` and `CHUNK_IronDunesPlayers` hold changed
 /// for each player in use, as a bare game would have them or worse.
-fn scramble_players(players: &mut iron_dunes_logic::player::PlayerList) {
+fn scramble_players(players: &mut oxide_hour_logic::player::PlayerList) {
     players.single_alliance_remaining = !players.single_alliance_remaining;
     players.end_frame = 12345;
-    players.is_defeated = [true; iron_dunes_logic::player::MAX_PLAYER_COUNT];
+    players.is_defeated = [true; oxide_hour_logic::player::MAX_PLAYER_COUNT];
     players.local_player_defeated = !players.local_player_defeated;
     for p in players.players.iter_mut().take(players.player_count) {
         p.money = 7;
@@ -167,7 +167,7 @@ fn scramble_players(players: &mut iron_dunes_logic::player::PlayerList) {
         p.attacked_by.clear();
         p.cash_bounty_percent = 9.0;
         p.money_earned = -9;
-        p.score_keeper = iron_dunes_logic::score_keeper::ScoreKeeper::new(15);
+        p.score_keeper = oxide_hour_logic::score_keeper::ScoreKeeper::new(15);
         p.kind_of_production_cost_changes.clear();
         p.special_power_ready_timers.clear();
         p.battle_plan_bonuses = match p.battle_plan_bonuses {
@@ -187,7 +187,7 @@ fn scramble_players(players: &mut iron_dunes_logic::player::PlayerList) {
         p.energy_consumption = -1;
         p.handicap = [[2.0; 2]; 2];
         if let Some(ai) = p.ai.as_mut() {
-            *ai = iron_dunes_logic::ai_player::AiPlayer::new(ai.kind);
+            *ai = oxide_hour_logic::ai_player::AiPlayer::new(ai.kind);
             ai.difficulty = 7;
             ai.team_seconds = Some(99);
             ai.skillset_selector = Some(9);
@@ -319,8 +319,8 @@ fn place<'a, V>(
 /// The script engines' differences, field by field, its hash maps in key
 /// order; the client's hooks are left out.
 fn script_differences(
-    was: &iron_dunes_logic::script_engine::ScriptEngine,
-    now: &iron_dunes_logic::script_engine::ScriptEngine,
+    was: &oxide_hour_logic::script_engine::ScriptEngine,
+    now: &oxide_hour_logic::script_engine::ScriptEngine,
 ) -> Vec<String> {
     let mut d = Vec::new();
     macro_rules! plain {
@@ -376,8 +376,8 @@ fn script_differences(
     // The caches keyed by a condition's or parameter's address, by its
     // place in the scripts: each game's scripts are its own.
     let (at_was, at_now) = (
-        iron_dunes_logic::script_xfer::script_addresses(was),
-        iron_dunes_logic::script_xfer::script_addresses(now),
+        oxide_hour_logic::script_xfer::script_addresses(was),
+        oxide_hour_logic::script_xfer::script_addresses(now),
     );
     macro_rules! by_place {
         ($($f:ident),*) => {$(
@@ -398,8 +398,8 @@ fn script_differences(
 /// reported, once for each kind of module.
 fn check_loaded(
     before: &ObjectList,
-    teams: &iron_dunes_logic::team::TeamFactory,
-    players: &iron_dunes_logic::player::PlayerList,
+    teams: &oxide_hour_logic::team::TeamFactory,
+    players: &oxide_hour_logic::player::PlayerList,
     frame: &LiveFrame<'_, '_>,
 ) {
     let list = &*frame.list;
@@ -432,7 +432,7 @@ fn check_loaded(
         }
         for (m, (a, b)) in was.modules.iter().zip(&now.modules).enumerate() {
             let class =
-                String::from_utf8_lossy(iron_dunes_logic::object_xfer::module_class(was, m, ctx))
+                String::from_utf8_lossy(oxide_hour_logic::object_xfer::module_class(was, m, ctx))
                     .into_owned();
             if let Some(d) = difference(&format!("object {}'s {class}", was.id), a, b) {
                 if seen.insert(class) {
@@ -440,7 +440,7 @@ fn check_loaded(
                 }
             }
         }
-        let bare = |o: &iron_dunes_logic::object::Object| {
+        let bare = |o: &oxide_hour_logic::object::Object| {
             let mut o = o.clone();
             o.modules.clear();
             o
@@ -474,7 +474,7 @@ fn check_loaded(
     for p in &frame.ctx.players.players {
         found.extend(difference(
             &format!("player {}'s academy stats", p.index),
-            &iron_dunes_logic::academy::AcademyStats::new(&p.base_side),
+            &oxide_hour_logic::academy::AcademyStats::new(&p.base_side),
             &p.academy,
         ));
     }
@@ -656,7 +656,7 @@ fn a_corpus_replay_reloads_its_game_logic_block() -> io::Result<()> {
         return Ok(());
     }
     let bytes = std::fs::read(corpus.join("Replays").join(REPLAY))?;
-    let replay = iron_dunes_formats::replay::parse_replay_strict(&bytes)?;
+    let replay = oxide_hour_formats::replay::parse_replay_strict(&bytes)?;
     let run = |reload: bool| -> io::Result<Vec<(u32, u32)>> {
         let mut crcs = Vec::new();
         let mut hook = |frame: &mut LiveFrame<'_, '_>| {
@@ -739,9 +739,9 @@ struct Saved {
     bytes: Vec<u8>,
     missing: BTreeSet<Vec<u8>>,
     list: ObjectList,
-    teams: iron_dunes_logic::team::TeamFactory,
-    players: iron_dunes_logic::player::PlayerList,
-    random: iron_dunes_core::random::Random,
+    teams: oxide_hour_logic::team::TeamFactory,
+    players: oxide_hour_logic::player::PlayerList,
+    random: oxide_hour_core::random::Random,
     names: Vec<(u32, Vec<u8>, u32)>,
     bot: Bot,
 }

@@ -10,7 +10,7 @@ use super::*;
 /// the attack move are the caller's.
 pub fn button_message(action: &Action, object: ObjectId, player: usize) -> Option<GameMessage> {
     use crate::context::*;
-    use iron_dunes_logic::dispatch::economy::{
+    use oxide_hour_logic::dispatch::economy::{
         MSG_DOZER_CANCEL_CONSTRUCT, MSG_QUEUE_UPGRADE, MSG_SELL,
     };
     let m = |kind| GameMessage::new(kind, player as i32);
@@ -28,7 +28,7 @@ pub fn button_message(action: &Action, object: ObjectId, player: usize) -> Optio
             let mut msg = m(MSG_DO_SPECIAL_POWER);
             msg.append_integer_argument(power_id as i32);
             msg.append_integer_argument(options as i32);
-            msg.append_object_id_argument(iron_dunes_logic::object::INVALID_ID);
+            msg.append_object_id_argument(oxide_hour_logic::object::INVALID_ID);
             msg
         }
         Action::Evacuate => m(MSG_EVACUATE),

@@ -11,7 +11,7 @@ use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use iron_dunes_data::module::LeafletDropBehaviorModuleData;
+use oxide_hour_data::module::LeafletDropBehaviorModuleData;
 use std::io;
 
 /// `DISABLED_EMP`.

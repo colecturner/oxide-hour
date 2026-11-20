@@ -3,27 +3,27 @@
 // accumulated angle and its X/Y rotations, the crushing weapon's 25-unit
 // damage lines below PI/6, the FINAL phase, the BoneFX stop, the flat Z
 // orientation and sleeping forever.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::art::Matrix3D;
-use iron_dunes_logic::body::{self, attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::bonefx::BoneFx;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine::ScriptEngine;
-use iron_dunes_logic::structure_topple::{StructureTopple, StructureToppleState};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::art::Matrix3D;
+use oxide_hour_logic::body::{self, attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::bonefx::BoneFx;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine::ScriptEngine;
+use oxide_hour_logic::structure_topple::{StructureTopple, StructureToppleState};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -320,7 +320,7 @@ fn spawned(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> usize 
     let template = template(ctx, name);
     list.objects
         .iter()
-        .filter(|o| o.id != iron_dunes_logic::object::INVALID_ID && o.template == template)
+        .filter(|o| o.id != oxide_hour_logic::object::INVALID_ID && o.template == template)
         .count()
 }
 
@@ -615,11 +615,11 @@ fn the_final_phase_stops_bone_fx_and_flattens_the_rubble() {
         assert_eq!(spawned(list, ctx, b"SpawnDelay"), 0, "no DELAY OCL is due");
         assert_eq!(
             bone_fx(list, building).next_fx_frame,
-            [-1; iron_dunes_data::module::BONE_FX_MAX_BONES]
+            [-1; oxide_hour_data::module::BONE_FX_MAX_BONES]
         );
         assert_eq!(
             bone_fx(list, building).next_ocl_frame,
-            [-1; iron_dunes_data::module::BONE_FX_MAX_BONES]
+            [-1; oxide_hour_data::module::BONE_FX_MAX_BONES]
         );
         assert_eq!(topple_next_frame(list, building), UPDATE_SLEEP_FOREVER);
 

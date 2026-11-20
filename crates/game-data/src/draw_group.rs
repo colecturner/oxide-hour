@@ -5,7 +5,7 @@
 // See LICENSE.md.
 //! The `DrawGroupInfo` block.
 use crate::color::{make_color, parse_color_int, Color};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniResult};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniResult};
 
 /// A pixel or percent offset: the original's union of the two, read as
 /// the `m_usingPixelOffset` flag says.

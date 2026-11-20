@@ -3,25 +3,25 @@
 // `PLAYER_REPAIR_NAMED_STRUCTURE`, `NAMED_SET_EVAC_LEFT_OR_RIGHT` and the
 // two camera actions. These run through the real INI, script engine,
 // terrain water areas, partition and AI player.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -311,7 +311,7 @@ fn water_change_height_raises_the_named_area_and_damages_objects_it_floods() {
             // The rising water's damage is DAMAGE_WATER at 999999.9, so the
             // victim is killed by it.
             let object = list.find(id).expect("the victim still has a slot");
-            assert_eq!(iron_dunes_logic::body::health(&list.objects[object]), 0.0);
+            assert_eq!(oxide_hour_logic::body::health(&list.objects[object]), 0.0);
             assert!(list.objects[object].effectively_dead);
         },
     );
@@ -468,7 +468,7 @@ fn named_set_evac_left_or_right_sets_the_garrison_disposition() {
                     .modules
                     .iter()
                     .find_map(|m| match &m.state {
-                        iron_dunes_logic::module::ModuleState::Garrison(g) => {
+                        oxide_hour_logic::module::ModuleState::Garrison(g) => {
                             Some(g.evac_disposition)
                         }
                         _ => None,
@@ -537,7 +537,7 @@ End
 
 /// The logic random state after the first frame of a game whose script
 /// plays these sounds, with or without the audio events' draws.
-fn random_after_sounds(audio: Option<&iron_dunes_data::audio::AudioEvents>) -> Random {
+fn random_after_sounds(audio: Option<&oxide_hour_data::audio::AudioEvents>) -> Random {
     let play = |name: &[u8]| {
         then(
             action::PLAY_SOUND_EFFECT,

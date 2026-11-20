@@ -15,14 +15,14 @@ use crate::properties;
 use crate::stealth;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{
     DynamicGeometryInfoUpdateModuleData, EmpUpdateModuleData,
     FirestormDynamicGeometryInfoUpdateModuleData, GrantStealthBehaviorModuleData, ModuleData,
     OverchargeBehaviorModuleData, WeaponBonusUpdateModuleData,
 };
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_data::weapon::WEAPON_BONUS_NAMES;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_data::weapon::WEAPON_BONUS_NAMES;
 use std::io;
 
 /// `OBJECT_STATUS_NO_ATTACK`, which going prone sets.
@@ -44,7 +44,7 @@ pub(crate) fn update_emp(
 /// Whether a KindOf mask accepts a template: every required bit set and no
 /// forbidden bit, as `isKindOfMulti`.
 fn kind_of_multi(
-    template: &iron_dunes_data::thing::ThingTemplate,
+    template: &oxide_hour_data::thing::ThingTemplate,
     required: u128,
     forbidden: u128,
 ) -> bool {

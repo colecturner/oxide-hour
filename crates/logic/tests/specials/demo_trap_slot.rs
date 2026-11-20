@@ -5,23 +5,23 @@
 // dereferences a null one), and the stock GLADemoTrap's mode lock still
 // puts it in proximity mode (SECONDARY), not the detonation slot
 // (PRIMARY).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_sleepy_modules;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_sleepy_modules;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::weapon::WeaponLock;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::weapon::WeaponLock;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `WEAPONSET_VETERAN`.
 const VETERAN: u32 = 1 << 0;
@@ -298,7 +298,7 @@ fn trap_module(list: &ObjectList, object: usize) -> usize {
         .expect("a DemoTrapUpdate")
 }
 
-fn trap_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::demo_trap::DemoTrap {
+fn trap_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::demo_trap::DemoTrap {
     let module = trap_module(list, object);
     let ModuleState::DemoTrap(state) = &list.objects[object].modules[module].state else {
         unreachable!("a DemoTrapUpdate")

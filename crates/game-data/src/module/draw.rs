@@ -21,8 +21,8 @@ use crate::fields::{
 };
 use crate::ocl::{STATIC_GAME_LOD_NAMES, WEAPON_SLOT_NAMES};
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
-use iron_dunes_core::name_key::{NameKey, NAMEKEY_INVALID};
-use iron_dunes_formats::ini::{scan_int, scan_real, Ini, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NAMEKEY_INVALID};
+use oxide_hour_formats::ini::{scan_int, scan_real, Ini, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `ModelConditionFlags::s_bitNameList` (`ALLOW_SURRENDER` is not

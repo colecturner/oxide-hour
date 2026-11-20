@@ -10,27 +10,27 @@
 //! `fireWeaponTemplate` notifies a firing object's
 //! `SpecialPowerCompletionDie` before the projectile's die takes the firing
 //! object as creator (`:1121-1139`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::{fire_weapon_at_object, WeaponStatus};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::ScriptList;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::{fire_weapon_at_object, WeaponStatus};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::ScriptList;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::io::Result;
 
 const OBJECTS: &str = "\
@@ -412,7 +412,7 @@ fn a_deploying_assault_transport_begins_its_assault() {
             .modules
             .iter()
             .find_map(|m| match &m.state {
-                iron_dunes_logic::module::ModuleState::Ai(ai) => ai.assault_transport.as_ref(),
+                oxide_hour_logic::module::ModuleState::Ai(ai) => ai.assault_transport.as_ref(),
                 _ => None,
             })
             .expect("an assault transport")

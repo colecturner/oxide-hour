@@ -39,13 +39,13 @@ use crate::terrain::ground_height;
 use crate::upgrade::{
     controlling_player, module_data, on_build_complete, template_mask, update_upgrade_modules,
 };
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NAMEKEY_INVALID;
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::{GeometryInfo, BUILDABLE_STATUS_NAMES, GEOMETRY_NAMES};
-use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
-use iron_dunes_map::sides::BuildListInfo;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NAMEKEY_INVALID;
+use oxide_hour_data::command::GUI_COMMAND_NAMES;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::{GeometryInfo, BUILDABLE_STATUS_NAMES, GEOMETRY_NAMES};
+use oxide_hour_data::upgrade::UPGRADE_TYPE_OBJECT;
+use oxide_hour_map::sides::BuildListInfo;
 use std::io;
 
 /// `OBJECT_STATUS_RECONSTRUCTING`.
@@ -1160,11 +1160,11 @@ fn move_objects_for_construction(
             // `moveObjectsForConstruction` multiplies the cosine on the x87 stack
             // and stores the sine first (`0x601879`-`0x6018a8`).
             location[0]
-                + iron_dunes_core::fast_math::x87_mul_ext(
+                + oxide_hour_core::fast_math::x87_mul_ext(
                     varied_radius,
-                    iron_dunes_core::fast_math::x87_sin_cos_ext(dir).1,
+                    oxide_hour_core::fast_math::x87_sin_cos_ext(dir).1,
                 ),
-            location[1] + iron_dunes_core::fast_math::x87_sin(dir) * varied_radius,
+            location[1] + oxide_hour_core::fast_math::x87_sin(dir) * varied_radius,
             location[2],
         ];
         ai_move_to_position_even_if_sleeping(
@@ -1979,7 +1979,7 @@ fn find_good_build_or_repair_position(
         // Vector3::Normalize.
         let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
         if len2 != 0.0 {
-            iron_dunes_core::fast_math::inv_sqrt(len2)
+            oxide_hour_core::fast_math::inv_sqrt(len2)
         } else {
             1.0
         }
@@ -2800,11 +2800,11 @@ mod tests {
     use crate::pathfind;
     use crate::player::{NewGameContext, PlayerList};
     use crate::team::TeamFactory;
-    use iron_dunes_core::dict::{Dict, DictValue};
-    use iron_dunes_core::random::Random;
-    use iron_dunes_data::GameData;
-    use iron_dunes_formats::ini::LoadType;
-    use iron_dunes_map::sides::{SidesInfo, SidesList};
+    use oxide_hour_core::dict::{Dict, DictValue};
+    use oxide_hour_core::random::Random;
+    use oxide_hour_data::GameData;
+    use oxide_hour_formats::ini::LoadType;
+    use oxide_hour_map::sides::{SidesInfo, SidesList};
 
     const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica

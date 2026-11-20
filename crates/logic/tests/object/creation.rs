@@ -577,7 +577,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
     let template = data.things.find_index(b"Paratrooper").unwrap();
     let chute = &data.things.templates[template].behavior_modules[1];
     let (pitch_max, roll_max) = match &data.things.module_data[chute.data].data {
-        iron_dunes_data::module::ModuleData::ParachuteContain(d) => {
+        oxide_hour_data::module::ModuleData::ParachuteContain(d) => {
             (d.pitch_rate_max, d.roll_rate_max)
         }
         _ => unreachable!(),
@@ -635,13 +635,13 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
             personal_color: color,
             is_self_tasking: false,
             catch_up_crisis_timer: 0,
-            slaver: iron_dunes_logic::object::INVALID_ID,
-            primary_victim: iron_dunes_logic::object::INVALID_ID,
+            slaver: oxide_hour_logic::object::INVALID_ID,
+            primary_victim: oxide_hour_logic::object::INVALID_ID,
         }
     );
     assert_eq!(
         object.modules[first + 1].state,
-        ModuleState::ParachuteContain(Box::new(iron_dunes_logic::parachute::Parachute::new(
+        ModuleState::ParachuteContain(Box::new(oxide_hour_logic::parachute::Parachute::new(
             pitch, roll
         )))
     );
@@ -787,7 +787,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
 
 #[test]
 fn granted_upgrades_reach_the_upgrade_modules() {
-    use iron_dunes_logic::upgrade::on_build_complete;
+    use oxide_hour_logic::upgrade::on_build_complete;
     let Game {
         mut data,
         mut players,
@@ -975,9 +975,9 @@ fn starting_veterancy_gives_the_veterancy_upgrades() {
 
 #[test]
 fn map_properties_reach_the_body_and_the_script_status() {
-    use iron_dunes_core::dict::Dict;
-    use iron_dunes_logic::body::{health, ActiveBody, BODY_RUBBLE};
-    use iron_dunes_logic::properties::update_obj_values_from_map_properties;
+    use oxide_hour_core::dict::Dict;
+    use oxide_hour_logic::body::{health, ActiveBody, BODY_RUBBLE};
+    use oxide_hour_logic::properties::update_obj_values_from_map_properties;
     let Game {
         mut data,
         mut players,
@@ -1174,7 +1174,7 @@ fn set_upgrades_change_the_locomotors_and_weapon_flags() {
 
 #[test]
 fn an_overlords_turret_rides_its_fire_point() {
-    use iron_dunes_logic::object::{set_orientation, set_position};
+    use oxide_hour_logic::object::{set_orientation, set_position};
     use std::f32::consts::FRAC_PI_2;
     let Game {
         mut data,
@@ -1251,16 +1251,16 @@ fn an_overlords_turret_rides_its_fire_point() {
     assert!(close(o.position, [100.0, 43.0, 8.0]), "{:?}", o.position);
     assert!((o.orientation - std::f32::consts::PI).abs() < 1e-5);
     // A turret without a contain goes with the tank.
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, tank).unwrap();
-    let destroyed = iron_dunes_logic::object::OBJECT_STATUS_DESTROYED;
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, tank).unwrap();
+    let destroyed = oxide_hour_logic::object::OBJECT_STATUS_DESTROYED;
     assert_ne!(list.objects[turret].status & destroyed, 0);
 }
 
 #[test]
 fn a_transport_makes_its_payload_inside_at_its_first_update() {
-    use iron_dunes_logic::contain::TransportContain;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::object::set_position;
+    use oxide_hour_logic::contain::TransportContain;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::object::set_position;
     let Game {
         mut data,
         mut players,
@@ -1360,7 +1360,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
 
 #[test]
 fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
-    use iron_dunes_logic::frame::update_objects;
+    use oxide_hour_logic::frame::update_objects;
     let Game {
         mut data,
         mut players,
@@ -1401,7 +1401,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         terrain: None,
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     let made = new_object(&mut list, &mut ctx, bike, Some(player), 0).unwrap();
     for _ in 0..2 {
         update_objects(&mut list, &mut ctx).unwrap();
@@ -1422,7 +1422,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
     let o = &list.objects[made];
     assert_eq!(o.weapon_set_flags, 1 << 9);
     assert_eq!(o.status & 1 << 30, 1 << 30);
-    let taxiing = iron_dunes_data::module::LOCOMOTOR_SET_NAMES
+    let taxiing = oxide_hour_data::module::LOCOMOTOR_SET_NAMES
         .iter()
         .position(|&n| n == "SET_TAXIING");
     let ai = last_ai(o);
@@ -1432,7 +1432,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         assert_eq!(list.objects[rider].contained_by, Some(made));
     }
     // When the bike dies, its riders are destroyed with it.
-    let info = iron_dunes_logic::body::DamageInfo {
+    let info = oxide_hour_logic::body::DamageInfo {
         damage_type: 0,
         death_type: 0,
         source: None,
@@ -1440,7 +1440,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
         kill: false,
         status_type: 0,
     };
-    iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
+    oxide_hour_logic::body::attempt_damage(&mut list, &mut ctx, made, &info).unwrap();
     assert!(list.objects[made].effectively_dead);
     let ModuleState::Transport(contain) = &list.objects[made].modules[module].state else {
         unreachable!()
@@ -1449,7 +1449,7 @@ fn a_bike_takes_its_riders_weapons_status_and_locomotors() {
     for rider in [1, 2] {
         assert_eq!(list.objects[rider].contained_by, None);
         assert_ne!(
-            list.objects[rider].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+            list.objects[rider].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
             0
         );
     }
@@ -1501,14 +1501,14 @@ fn capturing_an_overlord_takes_its_rider_along() {
     let rider = 1;
     assert_eq!(list.objects[rider].contained_by, Some(index));
     let other = ctx.players.players[0].default_team.unwrap();
-    iron_dunes_logic::capture::set_team(&mut list, &mut ctx, index, other).unwrap();
+    oxide_hour_logic::capture::set_team(&mut list, &mut ctx, index, other).unwrap();
     assert_eq!(list.objects[index].team, other);
     assert_eq!(list.objects[rider].team, other);
 }
 
 #[test]
 fn an_overlord_makes_its_payload_inside_its_constructor() {
-    use iron_dunes_logic::contain::TransportContain;
+    use oxide_hour_logic::contain::TransportContain;
     let Game {
         mut data,
         mut players,
@@ -1632,8 +1632,8 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
 
 #[test]
 fn a_minefield_rings_its_object_once_upgraded() {
-    use iron_dunes_logic::minefield::GenerateMinefield;
-    use iron_dunes_logic::properties::update_obj_values_from_map_properties;
+    use oxide_hour_logic::minefield::GenerateMinefield;
+    use oxide_hour_logic::properties::update_obj_values_from_map_properties;
     let Game {
         mut data,
         mut players,
@@ -1696,12 +1696,12 @@ fn a_minefield_rings_its_object_once_upgraded() {
     for made in &mines {
         // `placeMinesAroundCircle` multiplies by the extended `Cos`/`Sin`
         // on the x87 stack (0x66f2ce-0x66f2e4).
-        let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
+        let (sin, cos) = oxide_hour_core::fast_math::x87_sin_cos_ext(angle);
         let x = 100.0
-            + iron_dunes_core::fast_math::x87_mul_ext(radius, cos)
+            + oxide_hour_core::fast_math::x87_mul_ext(radius, cos)
             + expected.real_f32(-mine_jitter, mine_jitter);
         let y = 200.0
-            + iron_dunes_core::fast_math::x87_mul_ext(radius, sin)
+            + oxide_hour_core::fast_math::x87_mul_ext(radius, sin)
             + expected.real_f32(-mine_jitter, mine_jitter);
         let orient = expected.real_f32(-pi, pi);
         assert_eq!(made.template, mine);
@@ -1738,7 +1738,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
 
 #[test]
 fn due_update_modules_run_in_heap_order_and_sleep() {
-    use iron_dunes_logic::frame::update_objects;
+    use oxide_hour_logic::frame::update_objects;
     let Game {
         mut data,
         mut players,

@@ -5,7 +5,7 @@
 // See LICENSE.md.
 //! Field types and unit conversions that many block parsers share.
 use crate::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_formats::ini::{
+use oxide_hour_formats::ini::{
     scan_index_list, scan_real, scan_unsigned_int, Ini, IniError, IniErrorKind, IniResult, SEPS,
 };
 

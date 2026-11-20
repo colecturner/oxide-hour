@@ -6,24 +6,24 @@
 //! scalars, bombardment/hold-the-line/search-and-destroy flags, and both
 //! kind masks (`BitFlags::xfer`'s CRC mode adds version 1 then the low 32
 //! bits), followed by skill and science-purchase points.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{LoadType, XferCrc};
-use iron_dunes_logic::battle_plan::{BattlePlan, TransitionStatus};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{BattlePlanBonuses, NewGameContext, PlayerList};
-use iron_dunes_logic::team::player_crc::crc_player_list;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::weapon::{fire_weapon_at_object, WeaponStatus};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{LoadType, XferCrc};
+use oxide_hour_logic::battle_plan::{BattlePlan, TransitionStatus};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{BattlePlanBonuses, NewGameContext, PlayerList};
+use oxide_hour_logic::team::player_crc::crc_player_list;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::weapon::{fire_weapon_at_object, WeaponStatus};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The stock StrategyCenter `ValidMemberKindOf`: INFANTRY, CAN_ATTACK and
 /// VEHICLE (`target/ini_dump/Data_INI_Object_factionbuilding.ini:7045`).
@@ -485,7 +485,7 @@ fn plan_change_applies_and_removes_armor_health_and_weapon_bonuses() {
         // strategy center doubles its own maximum health preserving ratio.
         for object in [soldier, tank] {
             assert_eq!(
-                iron_dunes_logic::body::damage_scalar(&list.objects[object]),
+                oxide_hour_logic::body::damage_scalar(&list.objects[object]),
                 0.9
             );
             assert_eq!(
@@ -496,10 +496,10 @@ fn plan_change_applies_and_removes_armor_health_and_weapon_bonuses() {
             assert_eq!(list.objects[object].weapon_bonus_condition & (1 << 14), 0);
         }
         assert_eq!(
-            iron_dunes_logic::body::max_health(&list.objects[center]),
+            oxide_hour_logic::body::max_health(&list.objects[center]),
             200.0
         );
-        assert_eq!(iron_dunes_logic::body::health(&list.objects[center]), 200.0);
+        assert_eq!(oxide_hour_logic::body::health(&list.objects[center]), 200.0);
 
         // Selecting bombardment packs hold-the-line: the armor scalar is
         // divided back out and the weapon flag clears; the center's maximum
@@ -510,16 +510,16 @@ fn plan_change_applies_and_removes_armor_health_and_weapon_bonuses() {
         assert_eq!(plan_state(list, center).status, TransitionStatus::Packing);
         for object in [soldier, tank] {
             assert_eq!(
-                iron_dunes_logic::body::damage_scalar(&list.objects[object]),
+                oxide_hour_logic::body::damage_scalar(&list.objects[object]),
                 1.0
             );
             assert_eq!(list.objects[object].weapon_bonus_condition & (1 << 13), 0);
         }
         assert_eq!(
-            iron_dunes_logic::body::max_health(&list.objects[center]),
+            oxide_hour_logic::body::max_health(&list.objects[center]),
             100.0
         );
-        assert_eq!(iron_dunes_logic::body::health(&list.objects[center]), 100.0);
+        assert_eq!(oxide_hour_logic::body::health(&list.objects[center]), 100.0);
     });
 }
 

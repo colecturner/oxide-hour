@@ -3,23 +3,23 @@
 // ordinary path to the victim's adjusted position.  A victim outside the
 // pathfinder's ground cells makes the attack search return none while the
 // ordinary path still finds a standable place near it.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -190,7 +190,7 @@ fn spawn(
 ) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, Some(team), 0).unwrap();
-    iron_dunes_logic::object::set_position(list, ctx, object, pos).unwrap();
+    oxide_hour_logic::object::set_position(list, ctx, object, pos).unwrap();
     object
 }
 
@@ -202,7 +202,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,

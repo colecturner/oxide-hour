@@ -9,17 +9,17 @@
 use crate::art::ArtLibrary;
 use crate::body::{attempt_damage, DamageInfo};
 use crate::object::{NewObjectContext, ObjectList};
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::roads::TerrainRoads;
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_map::map_object::{
+use oxide_hour_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_data::roads::TerrainRoads;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_map::map_object::{
     MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, MAP_XY_FACTOR,
 };
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::terrain_logic;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::terrain_logic;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
@@ -81,9 +81,9 @@ pub struct Terrain<'a> {
     /// `TheTerrainRoads`, kept as the bridges load.
     pub roads: Option<&'a TerrainRoads>,
     /// `TerrainLogic`'s waypoints, from the list's head (none unless set).
-    pub waypoints: &'a [iron_dunes_map::terrain_logic::Waypoint],
+    pub waypoints: &'a [oxide_hour_map::terrain_logic::Waypoint],
     /// `TheTerrainTypes`, which say where construction is restricted.
-    pub terrain_types: Option<&'a iron_dunes_data::terrain::TerrainTypes>,
+    pub terrain_types: Option<&'a oxide_hour_data::terrain::TerrainTypes>,
     /// The raw heights `setRawMapHeight` has lowered, by the height map's
     /// own cell.
     pub lowered: RefCell<LoweredHeights>,
@@ -171,7 +171,7 @@ impl GridWater {
     }
 }
 
-fn xfer_len(xfer: &mut dyn iron_dunes_core::xfer::Xfer, len: usize) -> io::Result<usize> {
+fn xfer_len(xfer: &mut dyn oxide_hour_core::xfer::Xfer, len: usize) -> io::Result<usize> {
     let mut n = u32::try_from(len)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "too many terrain changes"))?;
     xfer.xfer_unsigned_int(&mut n)?;
@@ -185,9 +185,9 @@ impl Terrain<'_> {
     /// heights scripts set and the grid water's motion.
     pub(crate) fn xfer_changes(
         &self,
-        xfer: &mut dyn iron_dunes_core::xfer::Xfer,
+        xfer: &mut dyn oxide_hour_core::xfer::Xfer,
     ) -> io::Result<()> {
-        use iron_dunes_core::xfer::XferMode;
+        use oxide_hour_core::xfer::XferMode;
         let loading = xfer.mode() == XferMode::Load;
         let mut lowered: Vec<((i32, i32), u8)> = self
             .lowered
@@ -782,7 +782,7 @@ impl<'a> Terrain<'a> {
         }) else {
             return;
         };
-        let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(water.angle);
+        let (s, c) = oxide_hour_core::fast_math::x87_sin_cos(water.angle);
         self.water_grid = Some(WaterGrid {
             origin: [water.x_position, water.y_position],
             direction_x: [c, s],
@@ -1044,11 +1044,11 @@ impl<'a> Terrain<'a> {
             // `flattenTerrain` stores the cosine but multiplies the sine on
             // the x87 stack, and sums two corners in its own order
             // (`0x4ec36e`-`0x4ec40f`).
-            let c = iron_dunes_core::fast_math::x87_cos(angle);
-            let (s, _) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
+            let c = oxide_hour_core::fast_math::x87_cos(angle);
+            let (s, _) = oxide_hour_core::fast_math::x87_sin_cos_ext(angle);
             let (hx_c, hy_c) = (hx * c, hy * c);
-            let hy_s = iron_dunes_core::fast_math::x87_mul_ext(hy, s);
-            let hx_s = iron_dunes_core::fast_math::x87_mul_ext(hx, s);
+            let hy_s = oxide_hour_core::fast_math::x87_mul_ext(hy, s);
+            let hx_s = oxide_hour_core::fast_math::x87_mul_ext(hx, s);
             let corners = [
                 [pos[0] - hx_c - hy_s, pos[1] + hy_c - hx_s, 0.0],
                 [pos[0] + hx_c - hy_s, (hx_s + hy_c) + pos[1], 0.0],
@@ -1637,7 +1637,7 @@ pub fn to_angle(v: [f32; 2]) -> f32 {
 /// at `0x3F5CBD0F` the `1 - c*c` form rounds one ULP away from the retail
 /// result, while the CRT's `(1 + c) * (1 - c)` matches it.
 fn acosf(c: f32) -> f32 {
-    iron_dunes_core::fast_math::x87_atan2(((1.0 + c) * (1.0 - c)).sqrt(), c)
+    oxide_hour_core::fast_math::x87_atan2(((1.0 + c) * (1.0 - c)).sqrt(), c)
 }
 
 /// The normal `getGroundHeight` reports, up without terrain.

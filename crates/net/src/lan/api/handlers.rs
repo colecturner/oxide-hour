@@ -5,7 +5,7 @@
 //! The lobby's message handlers (`LANAPIhandlers.cpp`): one `handle_*`
 //! per incoming [`LanMessageType`], which [`LanApi::update`] dispatches.
 
-use iron_dunes_formats::game_info::{GameSlot, SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
+use oxide_hour_formats::game_info::{GameSlot, SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
 
 use super::{
     read_capabilities, read_host_checksums, widen, write_host_checksums, GameId, LanApi, LanEvent,

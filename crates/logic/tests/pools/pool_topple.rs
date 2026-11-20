@@ -1,25 +1,25 @@
 // `ToppleUpdate::applyTopplingForce`: a crusher above level 1 topples an
 // upright object, unless `KillWhenStartToppling` kills it instead.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::destroy::process_destroy_list;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::fx_events::{FxCause, FxEvent};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::destroy::process_destroy_list;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::fx_events::{FxCause, FxEvent};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::topple::{Topple, ToppleState};
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::topple::{Topple, ToppleState};
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::SidesList;
 
 const OBJECTS: &str = "\
 FXList FX_Fall
@@ -136,7 +136,7 @@ where
         boundaries: vec![(20, 20)],
         ..WorldHeightMap::default()
     };
-    let terrain = iron_dunes_logic::terrain::Terrain::new(&height_map, &[], false);
+    let terrain = oxide_hour_logic::terrain::Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let mut random = Random::new(1);
@@ -353,15 +353,15 @@ fn a_vehicle_changing_its_integer_position_tells_the_terrain_and_an_immobile_one
     with_game(|list, ctx| {
         let crusher = new_object(list, ctx, template(ctx, b"Crusher"), None, 0).unwrap();
         let tree = new_object(list, ctx, template(ctx, b"TreeStartTopples"), None, 0).unwrap();
-        iron_dunes_logic::object::set_position(list, ctx, crusher, [100.0, 100.0, 0.0]).unwrap();
-        iron_dunes_logic::object::set_position(list, ctx, tree, [200.0, 100.0, 0.0]).unwrap();
+        oxide_hour_logic::object::set_position(list, ctx, crusher, [100.0, 100.0, 0.0]).unwrap();
+        oxide_hour_logic::object::set_position(list, ctx, tree, [200.0, 100.0, 0.0]).unwrap();
         let id = list.objects[crusher].id;
         assert_eq!(terrain_moves(list), vec![(id, [100.0, 100.0, 0.0], 5.0, 2)]);
         list.fx_events.clear();
         // Within the same integer position: no call.
-        iron_dunes_logic::object::set_position(list, ctx, crusher, [100.25, 100.0, 0.0]).unwrap();
+        oxide_hour_logic::object::set_position(list, ctx, crusher, [100.25, 100.0, 0.0]).unwrap();
         assert!(terrain_moves(list).is_empty());
-        iron_dunes_logic::object::set_position(list, ctx, crusher, [101.0, 100.0, 0.0]).unwrap();
+        oxide_hour_logic::object::set_position(list, ctx, crusher, [101.0, 100.0, 0.0]).unwrap();
         assert_eq!(terrain_moves(list).len(), 1);
     });
 }

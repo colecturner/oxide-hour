@@ -6,21 +6,21 @@
 // pathfind map and re-marked at its own position, and the rider keeps the
 // cell it stands on as its exit end (`OpenContain.cpp:1006-1022`). In a
 // crafted Flooded Plains replay the port moved the rider three cells away.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -211,7 +211,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .unwrap()
 }
 
-fn ai_of(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_of(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -244,8 +244,8 @@ fn a_rider_leaving_a_landed_chinook_does_not_find_it_idle() {
         let trooper = ctx.things.find_index(b"Trooper").unwrap();
         let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
         set_position(list, ctx, rider, [200.0, 200.0, 0.0]).unwrap();
-        iron_dunes_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
-        iron_dunes_logic::ai::evacuate::group_evacuate(
+        oxide_hour_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
+        oxide_hour_logic::ai::evacuate::group_evacuate(
             list,
             ctx,
             &[chinook],
@@ -297,7 +297,7 @@ fn a_dead_rider_on_its_way_in_is_pruned_by_the_container_update() {
         let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
         set_position(list, ctx, rider, [150.0, 200.0, 0.0]).unwrap();
         let rider_ai = ai_module(list, rider);
-        iron_dunes_logic::ai::moving::ai_enter(
+        oxide_hour_logic::ai::moving::ai_enter(
             list,
             ctx,
             rider,
@@ -313,7 +313,7 @@ fn a_dead_rider_on_its_way_in_is_pruned_by_the_container_update() {
             ),
             "the rider walks to board"
         );
-        use iron_dunes_logic::ai::chinook::{
+        use oxide_hour_logic::ai::chinook::{
             has_objects_wanting_to_enter_or_exit as waiting, prune_dead_wanters,
         };
         assert!(waiting(list, chinook), "a living rider on its way in waits");
@@ -342,7 +342,7 @@ fn a_dead_rider_on_its_way_in_is_pruned_by_the_container_update() {
 /// the wanter's mark, in the object extras.
 #[test]
 fn a_pruned_wanter_stays_pruned_across_a_save() {
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
     with_game(|list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
@@ -359,7 +359,7 @@ fn a_pruned_wanter_stays_pruned_across_a_save() {
         let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
         set_position(list, ctx, rider, [150.0, 200.0, 0.0]).unwrap();
         let rider_ai = ai_module(list, rider);
-        iron_dunes_logic::ai::moving::ai_enter(
+        oxide_hour_logic::ai::moving::ai_enter(
             list,
             ctx,
             rider,
@@ -368,7 +368,7 @@ fn a_pruned_wanter_stays_pruned_across_a_save() {
             CommandSource::Player,
         )
         .unwrap();
-        use iron_dunes_logic::ai::chinook::{
+        use oxide_hour_logic::ai::chinook::{
             has_objects_wanting_to_enter_or_exit as waiting, prune_dead_wanters,
         };
         list.objects[rider].effectively_dead = true;
@@ -377,7 +377,7 @@ fn a_pruned_wanter_stays_pruned_across_a_save() {
         let mut bytes = Vec::new();
         {
             let mut save = XferSave::new(Cursor::new(&mut bytes));
-            iron_dunes_logic::object_xfer::xfer_object_extras(&mut save, list, ctx).unwrap();
+            oxide_hour_logic::object_xfer::xfer_object_extras(&mut save, list, ctx).unwrap();
         }
         list.objects[rider].enter_exit_pruned = false;
         assert!(
@@ -385,7 +385,7 @@ fn a_pruned_wanter_stays_pruned_across_a_save() {
             "without the mark it would count again"
         );
         let mut load = XferLoad::new(Cursor::new(&bytes[..]));
-        iron_dunes_logic::object_xfer::xfer_object_extras(&mut load, list, ctx).unwrap();
+        oxide_hour_logic::object_xfer::xfer_object_extras(&mut load, list, ctx).unwrap();
         assert!(
             !waiting(list, chinook),
             "a load keeps the rider pruned, as retail's saved map does"
@@ -402,7 +402,7 @@ fn a_pruned_wanter_stays_pruned_across_a_save() {
 /// saved with the container.
 #[test]
 fn a_deleted_rider_on_its_way_in_counts_until_the_container_update() {
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
     with_game(|list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
@@ -419,7 +419,7 @@ fn a_deleted_rider_on_its_way_in_counts_until_the_container_update() {
         let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
         set_position(list, ctx, rider, [150.0, 200.0, 0.0]).unwrap();
         let rider_ai = ai_module(list, rider);
-        iron_dunes_logic::ai::moving::ai_enter(
+        oxide_hour_logic::ai::moving::ai_enter(
             list,
             ctx,
             rider,
@@ -428,12 +428,12 @@ fn a_deleted_rider_on_its_way_in_counts_until_the_container_update() {
             CommandSource::Player,
         )
         .unwrap();
-        use iron_dunes_logic::ai::chinook::{
+        use oxide_hour_logic::ai::chinook::{
             has_objects_wanting_to_enter_or_exit as waiting, prune_dead_wanters,
         };
         assert!(waiting(list, chinook), "a living rider on its way in waits");
-        iron_dunes_logic::destroy::destroy_object(list, ctx, rider).unwrap();
-        iron_dunes_logic::destroy::process_destroy_list(list, ctx).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, rider).unwrap();
+        oxide_hour_logic::destroy::process_destroy_list(list, ctx).unwrap();
         assert!(
             !list.registered.contains(&rider),
             "the rider has left the object list"
@@ -445,12 +445,12 @@ fn a_deleted_rider_on_its_way_in_counts_until_the_container_update() {
         let mut bytes = Vec::new();
         {
             let mut save = XferSave::new(Cursor::new(&mut bytes));
-            iron_dunes_logic::object_xfer::xfer_object_extras(&mut save, list, ctx).unwrap();
+            oxide_hour_logic::object_xfer::xfer_object_extras(&mut save, list, ctx).unwrap();
         }
         prune_dead_wanters(list, chinook);
         assert!(!waiting(list, chinook), "the update pruned the entry");
         let mut load = XferLoad::new(Cursor::new(&bytes[..]));
-        iron_dunes_logic::object_xfer::xfer_object_extras(&mut load, list, ctx).unwrap();
+        oxide_hour_logic::object_xfer::xfer_object_extras(&mut load, list, ctx).unwrap();
         assert!(waiting(list, chinook), "a load keeps the unpruned entry");
     });
 }

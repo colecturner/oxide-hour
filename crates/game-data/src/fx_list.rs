@@ -10,8 +10,8 @@ use crate::fields::{
     parse_angle_real, parse_coord3d, parse_duration_unsigned_int, parse_lookup_list,
     parse_random_variable, parse_velocity_real, Coord3D, RandomVariable,
 };
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `View::CameraShakeType` names, in value order.

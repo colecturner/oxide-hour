@@ -2,7 +2,7 @@
 //! content pack, prove it reads back byte for byte, and append it to a
 //! program for the single-executable layout.
 
-use iron_dunes_formats::vfs::{pack_tail, FileSystem};
+use oxide_hour_formats::vfs::{pack_tail, FileSystem};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};

@@ -11,27 +11,27 @@
 // benefactor check is `Object::getSoleHealingBenefactor`
 // (reference/ea-Object.cpp:1897-1903) and the dozer choice is
 // `AIPlayer::findDozer` (reference/ea-AIPlayer.cpp:3215-3286).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, DozerAction, DozerIdle, DozerPrimary, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, DozerAction, DozerIdle, DozerPrimary, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -432,7 +432,7 @@ fn an_idle_dozer_repairs_a_damaged_structure_by_its_rate_and_finishes() {
         // The structure is not a build: its construction percent is untouched.
         assert_eq!(
             list.objects[damaged].construction_percent,
-            iron_dunes_logic::object::CONSTRUCTION_COMPLETE
+            oxide_hour_logic::object::CONSTRUCTION_COMPLETE
         );
         assert_eq!(list.objects[damaged].builder, INVALID_ID);
 
@@ -1001,10 +1001,10 @@ fn a_repairing_worker_becoming_disabled_cancels_its_task_and_goes_idle() {
         ));
         list.objects[worker].weapon_set_flags &= !MINE_CLEARING_DETAIL;
 
-        iron_dunes_logic::properties::set_disabled(
+        oxide_hour_logic::properties::set_disabled(
             list,
             worker,
-            iron_dunes_logic::properties::DISABLED_HELD,
+            oxide_hour_logic::properties::DISABLED_HELD,
             ctx,
         );
         let d = dozer_state(list, worker);
@@ -1040,8 +1040,8 @@ fn a_worker_beaten_to_a_repair_cancels_its_finished_task() {
         // worker is still on its way. (A task ordered on frame 0 is never
         // the most recent.)
         step(list, ctx);
-        iron_dunes_logic::ai::dozer::private_repair(list, ctx, worker, damaged).unwrap();
-        iron_dunes_logic::ai::dozer::private_repair(list, ctx, dozer, damaged).unwrap();
+        oxide_hour_logic::ai::dozer::private_repair(list, ctx, worker, damaged).unwrap();
+        oxide_hour_logic::ai::dozer::private_repair(list, ctx, dozer, damaged).unwrap();
         assert!(repair_started(list, worker, damaged));
         let mut frames = 0;
         while list.objects[damaged].sole_healing_benefactor != dozer_id {

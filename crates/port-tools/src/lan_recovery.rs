@@ -2,7 +2,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The LAN game's desync-recovery driver: the glue between
-//! [`crate::lan_game`]'s loop, [`iron_dunes_net::recovery`] and the logic
+//! [`crate::lan_game`]'s loop, [`oxide_hour_net::recovery`] and the logic
 //! snapshot ([`crate::logic_snapshot::LogicSnapshot`]). Not in retail.
 //!
 //! The loop calls three hooks, each a marked line in `lan_game.rs`:
@@ -31,9 +31,9 @@
 use std::io;
 use std::time::Duration;
 
-use iron_dunes_net::network::Network;
-use iron_dunes_net::profile::{Capabilities, NetProfile};
-use iron_dunes_net::recovery::{
+use oxide_hour_net::network::Network;
+use oxide_hour_net::profile::{Capabilities, NetProfile};
+use oxide_hour_net::recovery::{
     recovery_negotiated, Recovery, RecoveryConfig, RecoveryEvent, RecoveryFailure, RecoveryRole,
     StateSnapshot, CHUNK_DATA,
 };

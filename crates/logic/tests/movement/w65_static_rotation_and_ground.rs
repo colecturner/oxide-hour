@@ -2,11 +2,11 @@
 //! retail traces: the height-map interpolation's accumulation order and
 //! the signed zero of a map object's rotation at angle `-0.0`.
 
-use iron_dunes_logic::art::orientation_rotation;
-use iron_dunes_logic::game_logic::map_object_rotation;
-use iron_dunes_logic::terrain::to_angle;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::terrain_logic::ground_height_sampled;
+use oxide_hour_logic::art::orientation_rotation;
+use oxide_hour_logic::game_logic::map_object_rotation;
+use oxide_hour_logic::terrain::to_angle;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::terrain_logic::ground_height_sampled;
 
 /// The tree at retail object 755 (`floodedplains.map`, frame 100): the
 /// sample's four heights and fractions make the two f32 accumulation

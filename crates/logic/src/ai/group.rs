@@ -24,7 +24,7 @@ use crate::pathfind::{maximum_pathfind_extent, remove_goal, update_goal, PATHFIN
 use crate::physics::is_doing_ground_movement;
 use crate::player::PlayerType;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::locomotor::LOCO_MOVES_MIDDLE;
+use oxide_hour_data::locomotor::LOCO_MOVES_MIDDLE;
 use std::io;
 
 /// `DISABLED_HELD`.
@@ -131,7 +131,7 @@ pub struct AiGroups {
     /// `Object::m_group`, by object id. An object is in at most one group, as
     /// `Object::enterGroup` calls `leaveGroup` first
     /// (`reference/ea-Object.cpp:6306-6335`).
-    membership: iron_dunes_data::hash::FastHashMap<ObjectId, u32>,
+    membership: oxide_hour_data::hash::FastHashMap<ObjectId, u32>,
     /// Whether `groups` may be out of id order: only once `m_nextGroupID`
     /// has wrapped. Derived, never saved.
     unsorted: bool,
@@ -1146,10 +1146,10 @@ fn helicopter_offset(pos: [f32; 3], index: i32) -> [f32; 3] {
     }
     // `FSIN` and `FCOS` stay on the x87 stack for the multiply
     // (`0x651d7f`-`0x651dab`).
-    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
+    let (sin, cos) = oxide_hour_core::fast_math::x87_sin_cos_ext(angle);
     [
-        pos[0] + iron_dunes_core::fast_math::x87_mul_ext(radius, sin),
-        pos[1] + iron_dunes_core::fast_math::x87_mul_ext(radius, cos),
+        pos[0] + oxide_hour_core::fast_math::x87_mul_ext(radius, sin),
+        pos[1] + oxide_hour_core::fast_math::x87_mul_ext(radius, cos),
         pos[2],
     ]
 }
@@ -1522,7 +1522,7 @@ pub fn group_attack_object(
         if let Some((at, slaves)) = slaves {
             let free = matches!(
                 crate::upgrade::module_data(list, ctx, member, at),
-                Some(iron_dunes_data::module::ModuleData::SpawnBehavior(d)) if d.slaves_have_free_will
+                Some(oxide_hour_data::module::ModuleData::SpawnBehavior(d)) if d.slaves_have_free_will
             );
             if !free {
                 for id in slaves {
@@ -1689,7 +1689,7 @@ pub fn group_attack_position(
             .is_some_and(|at| {
                 matches!(
                     crate::upgrade::module_data(list, ctx, member, at),
-                    Some(iron_dunes_data::module::ModuleData::SpawnBehavior(d))
+                    Some(oxide_hour_data::module::ModuleData::SpawnBehavior(d))
                         if d.slaves_have_free_will
                 )
             });
@@ -1948,7 +1948,7 @@ fn delay_stealth_mood_check(
     if source == CommandSource::Player
         && o.status & status_bit!("CAN_STEALTH") != 0
         && crate::upgrade::module_data(list, ctx, member, module)
-            .and_then(iron_dunes_data::module::ModuleData::ai_update)
+            .and_then(oxide_hour_data::module::ModuleData::ai_update)
             .is_some_and(|data| data.auto_acquire_enemies_when_idle != 0)
         && o.status & status_bit!("STEALTHED") == 0
         && o.status & status_bit!("DETECTED") == 0
@@ -1961,7 +1961,7 @@ fn delay_stealth_mood_check(
         let auto_while_stealthed = crate::stealth::stealth_of(list, ctx, member)
             .is_some_and(|(_, d)| d.granted_by_special_power)
             || crate::upgrade::module_data(list, ctx, member, module)
-                .and_then(iron_dunes_data::module::ModuleData::ai_update)
+                .and_then(oxide_hour_data::module::ModuleData::ai_update)
                 .is_some_and(|data| data.auto_acquire_enemies_when_idle & 0x02 != 0);
         if !auto_while_stealthed {
             if let Some(delay) = stealth_delay(list, ctx, member) {
@@ -2211,12 +2211,12 @@ crate::sx::sx_struct!(AiGroup {
 // Written by hand so the derived `unsorted` stays out of the layout: the
 // same four fields in the same order, and `unsorted` recomputed after a load.
 impl crate::sx::Sx for AiGroups {
-    fn sx(&mut self, x: &mut dyn iron_dunes_core::xfer::Xfer) -> std::io::Result<()> {
+    fn sx(&mut self, x: &mut dyn oxide_hour_core::xfer::Xfer) -> std::io::Result<()> {
         crate::sx::Sx::sx(&mut self.groups, x)?;
         crate::sx::Sx::sx(&mut self.next_group_id, x)?;
         crate::sx::Sx::sx(&mut self.next_formation_id, x)?;
         crate::sx::Sx::sx(&mut self.membership, x)?;
-        if x.mode() == iron_dunes_core::xfer::XferMode::Load {
+        if x.mode() == oxide_hour_core::xfer::XferMode::Load {
             self.unsorted = self.groups.windows(2).any(|w| w[0].id >= w[1].id);
         }
         Ok(())

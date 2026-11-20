@@ -6,25 +6,25 @@
 // (reference/ea-AIUpdate.cpp:3735-3747) and
 // `AIUpdateInterface::privateMoveAwayFromUnit`
 // (reference/ea-AIUpdate.cpp:3211-3270).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::{ai_enter, ai_move_away_from_unit, ai_move_to_position};
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::{ai_enter, ai_move_away_from_unit, ai_move_to_position};
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -471,7 +471,7 @@ fn an_attack_position_order_ends_a_jets_guard_reload_interrupt() {
         let flags = state.jet.as_mut().expect("a jet");
         flags.allow_air_loco = true;
         flags.allow_interrupt_for_reload = true;
-        iron_dunes_logic::ai::chase::ai_attack_position(
+        oxide_hour_logic::ai::chase::ai_attack_position(
             list,
             ctx,
             jet,
@@ -487,7 +487,7 @@ fn an_attack_position_order_ends_a_jets_guard_reload_interrupt() {
         assert!(matches!(
             jet_state.most_recent_command,
             Some((
-                iron_dunes_logic::module::AiCommand::AttackPosition { .. },
+                oxide_hour_logic::module::AiCommand::AttackPosition { .. },
                 CommandSource::Player
             ))
         ));

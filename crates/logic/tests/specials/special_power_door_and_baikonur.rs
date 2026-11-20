@@ -6,28 +6,28 @@
 // 2000`, `DoorCloseTime = 8000` and `ReloadTime = 360000` ms for the
 // neutron missile (`Data\INI\Object\factionbuilding.ini`,
 // `Data\INI\SpecialPower.ini`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::special_power::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{engine_ini_crc, LoadType};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::special_power::{
     do_special_power_at_location, do_special_power_at_object, DoorState, MissileLauncherState,
     SpecialPowerTimer,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::path::Path;
 
 const OBJECTS: &str = "\
@@ -251,7 +251,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let height_map = WorldHeightMap {
         width: 41,
@@ -294,7 +294,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, human);
 }
 
@@ -360,7 +360,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let height_map = WorldHeightMap {
         width: 401,
@@ -403,7 +403,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, human);
     Ok(())
 }
@@ -568,7 +568,7 @@ fn a_fired_missile_launcher_waits_then_closes_its_open_door() {
 /// superweapon-launched EVA, reach the client as events.
 #[test]
 fn a_launcher_door_plays_its_fx_and_idle_sound_and_the_launch_tells_eva() {
-    use iron_dunes_logic::fx_events::{FxCause, FxEvent, HeldSound};
+    use oxide_hour_logic::fx_events::{FxCause, FxEvent, HeldSound};
     with_game(|list, ctx, player| {
         ctx.frame = 5;
         let pad = spawn_for(
@@ -595,7 +595,7 @@ fn a_launcher_door_plays_its_fx_and_idle_sound_and_the_launch_tells_eva() {
             [400.0, 400.0, 0.0],
         )
         .unwrap();
-        let neutron = iron_dunes_data::special_power::SPECIAL_POWER_NAMES
+        let neutron = oxide_hour_data::special_power::SPECIAL_POWER_NAMES
             .iter()
             .position(|n| *n == "SPECIAL_NEUTRON_MISSILE")
             .unwrap();

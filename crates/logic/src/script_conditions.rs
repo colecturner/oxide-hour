@@ -13,8 +13,8 @@ use crate::partition::{self, CellShroudStatus, DistanceCalc};
 use crate::pathfind::ai_module;
 use crate::script_engine::{compare, player_named, team_named, unit_named, ConditionCache};
 use crate::upgrade::{affected_by_upgrade, controlling_player, module_data, template_mask};
-use iron_dunes_map::script::{Condition, Parameter};
-use iron_dunes_map::script_templates::{condition, CONDITION_TEMPLATES};
+use oxide_hour_map::script::{Condition, Parameter};
+use oxide_hour_map::script_templates::{condition, CONDITION_TEMPLATES};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io;
@@ -227,7 +227,7 @@ fn special_power_percent_ready(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    power: &iron_dunes_data::special_power::SpecialPowerTemplate,
+    power: &oxide_hour_data::special_power::SpecialPowerTemplate,
     player: usize,
 ) -> bool {
     let now = ctx.frame;
@@ -269,7 +269,7 @@ fn command_button_member_ready(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    special_power: Option<&iron_dunes_data::special_power::SpecialPowerTemplate>,
+    special_power: Option<&oxide_hour_data::special_power::SpecialPowerTemplate>,
     upgrade: Option<usize>,
 ) -> io::Result<Option<bool>> {
     if let Some(power) = special_power {
@@ -867,7 +867,7 @@ fn supplies_value_within_distance(
             .enumerate()
             .find_map(
                 |(at, module)| match crate::upgrade::module_data(list, ctx, them, at) {
-                    Some(iron_dunes_data::module::ModuleData::SupplyWarehouseDockUpdate(_)) => {
+                    Some(oxide_hour_data::module::ModuleData::SupplyWarehouseDockUpdate(_)) => {
                         match &module.state {
                             crate::module::ModuleState::Dock(dock) => Some(dock.boxes_stored),
                             _ => None,
@@ -1479,7 +1479,7 @@ pub(crate) fn evaluate_condition(
             {
                 return Ok(answer);
             }
-            let kind = iron_dunes_data::thing::KIND_OF_NAMES[p[3].int as usize];
+            let kind = oxide_hour_data::thing::KIND_OF_NAMES[p[3].int as usize];
             let count = player_objects(ctx, player)
                 .into_iter()
                 .filter(|&m| {

@@ -6,20 +6,20 @@
 //! a `Marker` at the map's `Origin` waypoint, so each death is observable
 //! as one more marker rather than as a reused name.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -136,7 +136,7 @@ fn death_script() -> ScriptList {
 
 struct Game {
     data: GameData,
-    keys: iron_dunes_core::name_key::NameKeyGenerator,
+    keys: oxide_hour_core::name_key::NameKeyGenerator,
     players: PlayerList,
     teams: TeamFactory,
     random: Random,
@@ -265,11 +265,11 @@ fn make(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, name: &[u8], team
 /// frame's destroy-list pass, as the other focused death tests do.
 fn kill(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: usize) {
     let info = DamageInfo {
-        damage_type: iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+        damage_type: oxide_hour_data::armor::DAMAGE_TYPE_NAMES
             .iter()
             .position(|name| *name == "UNRESISTABLE")
             .expect("a damage type"),
-        death_type: iron_dunes_data::armor::DEATH_NAMES
+        death_type: oxide_hour_data::armor::DEATH_NAMES
             .iter()
             .position(|name| *name == "NORMAL")
             .expect("a death type"),

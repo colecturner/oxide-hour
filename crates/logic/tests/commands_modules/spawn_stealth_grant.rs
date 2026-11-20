@@ -6,23 +6,23 @@
 // real INI and object lifecycle. The site's art-driven spawn-point exit is
 // replaced by a plain production exit so the test needs no W3D art; the
 // enslave path is the same.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::spawn::Spawn;
-use iron_dunes_logic::stealth::receive_grant;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::spawn::Spawn;
+use oxide_hour_logic::stealth::receive_grant;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica

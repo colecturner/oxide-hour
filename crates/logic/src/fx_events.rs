@@ -10,8 +10,8 @@
 //! a client takes them after each frame.
 
 use crate::object::ObjectId;
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::thing::{ThingTemplate, AUDIO_FIELD_NAMES};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_data::thing::{ThingTemplate, AUDIO_FIELD_NAMES};
 
 /// Why an effect played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,7 +323,7 @@ pub enum FxEvent {
     /// superweapon-launched EVA message for its local player (own, ally
     /// or enemy).
     ///
-    /// [`SPECIAL_POWER_NAMES`]: iron_dunes_data::special_power::SPECIAL_POWER_NAMES
+    /// [`SPECIAL_POWER_NAMES`]: oxide_hour_data::special_power::SPECIAL_POWER_NAMES
     SuperweaponLaunched {
         power_type: usize,
         player: usize,
@@ -394,13 +394,13 @@ pub enum FxEvent {
     /// are removed (`W3DTreeBuffer::removeTreesForConstruction`).
     ClearedForConstruction {
         position: [f32; 3],
-        geometry: iron_dunes_data::thing::GeometryInfo,
+        geometry: oxide_hour_data::thing::GeometryInfo,
         angle: f32,
     },
 }
 
 /// A template's `DynamicAudioEventRTS` field by its INI name
-/// (`iron_dunes_data::thing::AUDIO_FIELD_NAMES`): the event, or `None` for
+/// (`oxide_hour_data::thing::AUDIO_FIELD_NAMES`): the event, or `None` for
 /// an empty field or `NoSound`.
 pub fn template_sound<'a>(thing: &'a ThingTemplate, field: &str) -> Option<&'a [u8]> {
     let index = AUDIO_FIELD_NAMES.iter().position(|&f| f == field)?;

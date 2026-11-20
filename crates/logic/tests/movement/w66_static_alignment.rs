@@ -2,9 +2,9 @@
 //! the CRT arc-cosine product form and the signed zeros of the flat-ground
 //! normal.
 
-use iron_dunes_logic::terrain::to_angle;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::terrain_logic::ground_normal;
+use oxide_hour_logic::terrain::to_angle;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::terrain_logic::ground_normal;
 
 /// The trace build evaluates the CRT's single-precision `acos` as
 /// `atan2(sqrt((1 + c) * (1 - c)), c)`. The product form is observable:

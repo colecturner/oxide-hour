@@ -1,4 +1,4 @@
-use iron_dunes_core::random::{Random, RandomStreams};
+use oxide_hour_core::random::{Random, RandomStreams};
 
 #[test]
 fn matches_both_upstream_cpp_oracles() {

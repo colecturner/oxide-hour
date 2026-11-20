@@ -1,9 +1,9 @@
 //! The drawing of one frame: the shaded terrain under every live object.
 
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_viewer::{darken, player_rgb, render_terrain, Image, MapView, MAP_XY_FACTOR};
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_viewer::{darken, player_rgb, render_terrain, Image, MapView, MAP_XY_FACTOR};
 
 fn kind_bit(name: &str) -> u128 {
     1 << KIND_OF_NAMES

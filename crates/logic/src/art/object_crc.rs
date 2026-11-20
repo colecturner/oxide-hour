@@ -24,8 +24,8 @@ use crate::capture::UNDETECTED_DEFECTOR;
 use crate::logic_crc::{format_real_g, CrcDebug, ObjectCrcHeader};
 use crate::object::{Object, ObjectList};
 use crate::weapon::Weapon;
-use iron_dunes_data::weapon::WeaponStore;
-use iron_dunes_formats::ini::XferCrc;
+use oxide_hour_data::weapon::WeaponStore;
+use oxide_hour_formats::ini::XferCrc;
 use std::f32::consts::PI;
 
 /// `WEAPONSLOT_COUNT`: primary, secondary and tertiary.
@@ -365,7 +365,7 @@ fn crc_weapon_with_debug(
 mod tests {
     use super::*;
     use crate::weapon::WeaponStatus;
-    use iron_dunes_data::weapon::WeaponTemplate;
+    use oxide_hour_data::weapon::WeaponTemplate;
 
     #[test]
     fn weapon_debug_line_matches_the_community_text() {

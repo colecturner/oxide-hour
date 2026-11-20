@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
-use iron_dunes_formats::replay::ReplayArgument;
-use iron_dunes_net::command::GameMessage;
-use iron_dunes_net::link_sim::{link_filter, LinkClock, LinkSpec};
-use iron_dunes_net::network::{Network, MSG_FRAME_TICK, MSG_LOGIC_CRC};
-use iron_dunes_net::profile::NetProfile;
-use iron_dunes_net::transport::Transport;
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_formats::replay::ReplayArgument;
+use oxide_hour_net::command::GameMessage;
+use oxide_hour_net::link_sim::{link_filter, LinkClock, LinkSpec};
+use oxide_hour_net::network::{Network, MSG_FRAME_TICK, MSG_LOGIC_CRC};
+use oxide_hour_net::profile::NetProfile;
+use oxide_hour_net::transport::Transport;
 
 const LOCALHOST: u32 = 0x7f00_0001;
 const MSG_TEST_COMMAND: i32 = 1001;
@@ -51,7 +51,7 @@ impl Peer {
         transport.init(LOCALHOST, port).expect("bind loopback");
         let port = transport.local_port().expect("bound port");
         let mut net = Network::with_profile(
-            iron_dunes_net::frame_metrics::NetworkTiming::RETAIL,
+            oxide_hour_net::frame_metrics::NetworkTiming::RETAIL,
             NetProfile::Enhanced,
         );
         net.set_local_address(LOCALHOST, port);

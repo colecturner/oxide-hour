@@ -129,7 +129,7 @@ pub(super) fn icon_marks(
         else {
             continue;
         };
-        let top = iron_dunes_logic::collide::max_height_above_position(g);
+        let top = oxide_hour_logic::collide::max_height_above_position(g);
         let p = o.position;
         let owner = ctx
             .teams
@@ -260,7 +260,7 @@ pub(crate) fn animate_frame(
         // `POST_COLLAPSE`.
         if crate::effects::collapse_states(ctx, object)
             .iter()
-            .any(|c| c.state == iron_dunes_logic::death::StructureCollapseState::Done)
+            .any(|c| c.state == oxide_hour_logic::death::StructureCollapseState::Done)
         {
             condition = (condition & !condition_bit("RUBBLE")) | condition_bit("POST_COLLAPSE");
         }
@@ -408,7 +408,7 @@ pub(crate) struct RiderDraw {
 /// in the world (`OpenContain::onContaining` removes only enclosed ones).
 pub(crate) fn drawn_rider(list: &ObjectList, ctx: &NewObjectContext<'_>, index: usize) -> bool {
     list.objects[index].contained_by.is_some()
-        && !iron_dunes_logic::contain::is_enclosed_rider(list, ctx, index)
+        && !oxide_hour_logic::contain::is_enclosed_rider(list, ctx, index)
 }
 
 /// The draw of rider `index` of `container`, whose models this frame are
@@ -464,7 +464,7 @@ pub(super) fn rider_draw(
 /// The house colour of the object's owner.
 pub(crate) fn house_colour(
     ctx: &NewObjectContext<'_>,
-    object: &iron_dunes_logic::object::Object,
+    object: &oxide_hour_logic::object::Object,
 ) -> [f32; 3] {
     let team = &ctx.teams.teams[object.team];
     let owner = ctx.teams.prototypes[team.prototype].owner;
@@ -487,8 +487,8 @@ pub(crate) fn drawn_house_colour(
     index: usize,
     viewer: Option<usize>,
 ) -> [f32; 3] {
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::player::Relationship;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::player::Relationship;
     let object = &list.objects[index];
     let own = house_colour(ctx, object);
     let disguise = object.modules.iter().find_map(|m| match m.state {

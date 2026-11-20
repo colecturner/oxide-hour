@@ -8,25 +8,25 @@
 //! pathfinder's choice decides. The tests create real INI templates and
 //! objects, then take the pathfinder entry points that dispatch through the
 //! predicate.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, LAYER_GROUND,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::physics::{is_doing_ground_movement, ALLOW_TO_FALL};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::DISABLED_HELD;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::physics::{is_doing_ground_movement, ALLOW_TO_FALL};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::DISABLED_HELD;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `BasicBoatLocomotor` and the engineering parts of
 /// `CivilianVehiclePTBoat`, as defined in the stock INI; the two extra
@@ -352,17 +352,17 @@ fn a_water_only_boat_with_a_known_water_current_is_doing_ground_movement() {
         // `parseVelocityReal` stores Speed in distance per frame.
         assert_eq!(
             template.max_speed,
-            iron_dunes_data::fields::velocity_secs_to_frames(40.0)
+            oxide_hour_data::fields::velocity_secs_to_frames(40.0)
         );
         assert_eq!(
             template.max_speed_damaged,
-            iron_dunes_data::fields::velocity_secs_to_frames(30.0)
+            oxide_hour_data::fields::velocity_secs_to_frames(30.0)
         );
         // A water cell accepts WATER | AIR; the first matching locomotor is
         // the boat's water one.
         assert_eq!(
             list.pathfinder
-                .valid_surfaces_at(iron_dunes_logic::object::LAYER_GROUND, 250.0, 250.0),
+                .valid_surfaces_at(oxide_hour_logic::object::LAYER_GROUND, 250.0, 250.0),
             Some(1 << 1 | 1 << 3)
         );
 
@@ -566,28 +566,28 @@ fn a_hover_boat_moving_over_water_sets_the_over_water_flag_and_condition() {
             own,
             [250.0, 250.0, 0.0],
         );
-        let over_water = iron_dunes_logic::art::condition_bit("OVER_WATER");
+        let over_water = oxide_hour_logic::art::condition_bit("OVER_WATER");
         assert_eq!(list.objects[boat].module_conditions & over_water, 0);
         let module = pathfind::ai_module(list, boat).expect("an AI");
-        iron_dunes_logic::ai::moving::ai_move_to_position(
+        oxide_hour_logic::ai::moving::ai_move_to_position(
             list,
             ctx,
             boat,
             module,
             [400.0, 250.0, 0.0],
-            iron_dunes_logic::module::CommandSource::Player,
+            oxide_hour_logic::module::CommandSource::Player,
         )
         .unwrap();
         for _ in 0..10 {
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
-            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
             ctx.frame += 1;
         }
         assert_ne!(list.objects[boat].module_conditions & over_water, 0);
         let ai = ai_state(list, boat);
         let current = ai.current_locomotor.expect("a locomotor");
         assert_ne!(
-            ai.locomotor_set.locomotors[current].flags & iron_dunes_logic::locomotor::OVER_WATER,
+            ai.locomotor_set.locomotors[current].flags & oxide_hour_logic::locomotor::OVER_WATER,
             0
         );
     });

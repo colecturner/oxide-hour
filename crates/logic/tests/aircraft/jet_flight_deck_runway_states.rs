@@ -4,29 +4,29 @@
 // the runway is released when the jet goes. A landing jet reserves the
 // carrier's landing strip from any space and flies its separate landing
 // bones rather than stopping on an unported case.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_move_to_position_even_if_sleeping;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_move_to_position_even_if_sleeping;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiState, AiStateId, CommandSource, FlightDeck, LocomotorGoalType, ModuleState,
     PauseBeforeTakeoffState,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::pathfind::path::Path;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::pathfind::path::Path;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -523,7 +523,7 @@ fn a_finished_deck_takeoff_releases_its_runway_on_exit() {
                 can_turn_in_place: false,
             });
         }
-        let afterburner = iron_dunes_logic::art::condition_bit("JETAFTERBURNER");
+        let afterburner = oxide_hour_logic::art::condition_bit("JETAFTERBURNER");
         assert_eq!(list.objects[jet].module_conditions & afterburner, 0);
         update_objects(list, ctx).unwrap();
         assert!(matches!(machine_state(list, jet), AiStateId::JetFlight(_)));

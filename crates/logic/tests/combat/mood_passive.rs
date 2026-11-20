@@ -4,25 +4,25 @@
 //! closest enemy when that source is gone. An attacking unit whose
 //! `NotWhileAttacking` bit is set returns nothing at all.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, attempt_healing, BodyGlobals, DamageInfo};
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, attempt_healing, BodyGlobals, DamageInfo};
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -322,7 +322,7 @@ fn damage(
     attempt_damage(list, ctx, target, &info).unwrap();
 }
 
-fn body(list: &ObjectList, object: usize) -> &iron_dunes_logic::body::ActiveBody {
+fn body(list: &ObjectList, object: usize) -> &oxide_hour_logic::body::ActiveBody {
     let module = list.objects[object].body.expect("a body");
     match &list.objects[object].modules[module].state {
         ModuleState::ActiveBody(body) => body,
@@ -349,7 +349,7 @@ fn no_damage_acquires_nothing_and_the_check_time_advances() {
             [110.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_mut(list, unit).attitude = -1;
         set_next_check(list, unit, false);
 
@@ -357,7 +357,7 @@ fn no_damage_acquires_nothing_and_the_check_time_advances() {
 
         assert!(attack_goal(list, unit).is_none());
         assert_eq!(
-            iron_dunes_logic::contain::relationship(list, ctx, unit, enemy),
+            oxide_hour_logic::contain::relationship(list, ctx, unit, enemy),
             Relationship::Enemies
         );
         let state = ai(list, unit);
@@ -385,7 +385,7 @@ fn a_random_mood_offset_is_consumed_once_and_bounded_by_half_the_rate() {
             [110.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_mut(list, unit).attitude = -1;
         set_next_check(list, unit, true);
 
@@ -421,7 +421,7 @@ fn non_healing_damage_returns_its_source_outside_vision_and_enters_attack() {
             [150.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         damage(list, ctx, unit, source, 1.0);
         ai_mut(list, unit).attitude = -1;
         set_next_check(list, unit, false);
@@ -461,7 +461,7 @@ fn healing_damage_falls_through_to_the_closest_enemy() {
             [150.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         // Make the unit wounded, then leave healing as the last damage.
         damage(list, ctx, unit, healer, 20.0);
         attempt_healing(list, ctx, unit, 10.0, Some(healer)).unwrap();
@@ -507,7 +507,7 @@ fn a_removed_damage_source_returns_none_and_never_falls_back() {
             [110.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         damage(list, ctx, unit, source, 1.0);
         let source_id = list.objects[source].id;
         destroy_object(list, ctx, source).unwrap();
@@ -542,7 +542,7 @@ fn a_non_passive_computer_still_searches_for_the_closest_enemy() {
             [110.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         set_next_check(list, unit, false);
 
         update_objects(list, ctx).unwrap();
@@ -564,7 +564,7 @@ fn a_human_unit_uses_the_normal_search_even_with_a_passive_attitude() {
             [110.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         // The search asks a human's unit for targets wholly out of the fog.
         list.partition.reveal_map_for_player_permanently(human);
         ai_mut(list, unit).attitude = -1;
@@ -586,8 +586,8 @@ fn passive_unit_pursuing(
     human: usize,
     computer: usize,
 ) -> (usize, usize, usize) {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::module::CommandSource;
 
     let unit = spawn(
         list,
@@ -611,7 +611,7 @@ fn passive_unit_pursuing(
         [250.0, 100.0, 0.0],
     );
     ctx.frame = 1;
-    iron_dunes_logic::partition::update(list, ctx).unwrap();
+    oxide_hour_logic::partition::update(list, ctx).unwrap();
     ai_mut(list, unit).attitude = -1;
     ai_attack_object_with_max_shots(
         list,
@@ -629,7 +629,7 @@ fn passive_unit_pursuing(
     };
     // The distant victim leaves the attack in its first pursuit, whose
     // update asks the mood for a target of opportunity.
-    assert_eq!(attack.stage, iron_dunes_logic::module::AttackStage::Pursue);
+    assert_eq!(attack.stage, oxide_hour_logic::module::AttackStage::Pursue);
     damage(list, ctx, unit, attacker, 1.0);
     set_next_check(list, unit, false);
     (unit, attacker, victim)
@@ -682,8 +682,8 @@ fn without_the_bit_a_pursuing_passive_unit_takes_the_last_damage_source() {
 /// teammate's turret takes the target a dead member's turret had set).
 #[test]
 fn a_turret_that_fires_gives_its_common_attack_team_the_target() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::module::CommandSource;
 
     with_game(|list, ctx, human, computer| {
         set_enemies(ctx, human, computer);
@@ -701,7 +701,7 @@ fn a_turret_that_fires_gives_its_common_attack_team_the_target() {
             [150.0, 100.0, 0.0],
         );
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -718,12 +718,12 @@ fn a_turret_that_fires_gives_its_common_attack_team_the_target() {
             ctx.frame = frame;
             update_objects(list, ctx).unwrap();
             let turret = ai(list, unit).turrets[0].as_ref().expect("a turret");
-            if turret.state == iron_dunes_logic::module::TurretState::Fire {
+            if turret.state == oxide_hour_logic::module::TurretState::Fire {
                 break;
             }
         }
         let turret = ai(list, unit).turrets[0].as_ref().expect("a turret");
-        assert_eq!(turret.state, iron_dunes_logic::module::TurretState::Fire);
+        assert_eq!(turret.state, oxide_hour_logic::module::TurretState::Fire);
         assert_eq!(
             ctx.teams.teams[own_team].common_attack_target, list.objects[victim].id,
             "the turret's fire state sets the team's target"

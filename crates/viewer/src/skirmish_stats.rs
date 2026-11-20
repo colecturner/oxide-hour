@@ -10,7 +10,7 @@
 //! options' `ListboxInfo`, and the map list's stars are not drawn.
 
 use crate::menus::Prefs;
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
 
 /// `BattleHonors.h`'s bits of `Honors`.
 pub const STREAK: i32 = 0x0000_0002;

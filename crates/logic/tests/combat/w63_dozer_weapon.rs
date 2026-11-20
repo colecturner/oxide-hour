@@ -7,28 +7,28 @@
 //! dozer on a build or repair job clears it every frame
 //! (`reference/ea-DozerAIUpdate.cpp:779,786`), so `Object::crc` must see no
 //! weapon while it works and the mine-disarming weapon again afterwards.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{LoadType, XferCrc};
-use iron_dunes_logic::art::object_crc::crc_object_with_debug;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_position;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::logic_crc::CrcDebug;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, DozerIdle, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{LoadType, XferCrc};
+use oxide_hour_logic::art::object_crc::crc_object_with_debug;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_position;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::logic_crc::CrcDebug;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, DozerIdle, ModuleState};
+use oxide_hour_logic::object::{
     clear_weapon_set_flag, new_object, set_position, NewObjectContext, ObjectList,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `WEAPONSET_MINE_CLEARING_DETAIL`, the ninth `WeaponSetType`
 /// (`reference/ea-WeaponSet.h`, `reference/ea-Object.h`).
@@ -264,7 +264,7 @@ fn dozer_state(list: &ObjectList, object: usize) -> &DozerIdle {
 
 fn weapon_name(
     ctx: &NewObjectContext<'_>,
-    object: &iron_dunes_logic::object::Object,
+    object: &oxide_hour_logic::object::Object,
 ) -> Option<Vec<u8>> {
     let weapon = object.weapon_set.weapons[0].as_ref()?;
     Some(ctx.weapons.get(weapon.template)?.name.clone())
@@ -272,7 +272,7 @@ fn weapon_name(
 
 fn weapon_crc_lines(
     ctx: &NewObjectContext<'_>,
-    object: &iron_dunes_logic::object::Object,
+    object: &oxide_hour_logic::object::Object,
 ) -> Vec<String> {
     let mut crc = XferCrc::new();
     let mut debug = CrcDebug::new(0);
@@ -311,7 +311,7 @@ fn a_working_dozer_has_no_mine_clearing_weapon_and_gets_it_back() {
         );
 
         partition::update(list, ctx).unwrap();
-        iron_dunes_logic::ai_player::new_map(list, ctx).unwrap();
+        oxide_hour_logic::ai_player::new_map(list, ctx).unwrap();
         let owner = controlling_player(list, ctx, dozer);
         ctx.players.players[owner].money = 1_000;
         ctx.players.players[owner].energy_production = 1;
@@ -415,7 +415,7 @@ fn a_repairing_dozer_has_no_mine_clearing_weapon_and_gets_it_back() {
         let damaged = spawn(list, ctx, b"Damaged", team, [100.0, 100.0, 0.0]);
         let dozer = spawn(list, ctx, b"Dozer", team, [100.0, 115.0, 0.0]);
         partition::update(list, ctx).unwrap();
-        iron_dunes_logic::ai_player::new_map(list, ctx).unwrap();
+        oxide_hour_logic::ai_player::new_map(list, ctx).unwrap();
 
         // The bored idle dozer repairs the damaged structure
         // (`reference/ea-DozerAIUpdate.cpp:1122-1141`).
@@ -436,8 +436,8 @@ fn a_repairing_dozer_has_no_mine_clearing_weapon_and_gets_it_back() {
         let mut repaired_without_weapon = false;
         for _ in 0..5000 {
             update_objects(list, ctx).unwrap();
-            let health = iron_dunes_logic::body::health(&list.objects[damaged]);
-            let max = iron_dunes_logic::body::max_health(&list.objects[damaged]);
+            let health = oxide_hour_logic::body::health(&list.objects[damaged]);
+            let max = oxide_hour_logic::body::max_health(&list.objects[damaged]);
             if health > 40.0 && health < max {
                 assert_eq!(
                     list.objects[dozer].weapon_set_flags & WEAPONSET_MINE_CLEARING_DETAIL,

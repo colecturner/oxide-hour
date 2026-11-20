@@ -571,11 +571,11 @@ mod tests {
     /// wave, all drawn.
     #[test]
     fn tournament_a_has_its_beach_waves() {
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
-        let mut fs = iron_dunes_formats::vfs::FileSystem::open(&paths.game, paths.base.as_deref())
+        let mut fs = oxide_hour_formats::vfs::FileSystem::open(&paths.game, paths.base.as_deref())
             .expect("the game");
         let path = wak_path(br"Maps\TournamentA\TournamentA.map").unwrap();
         let mut bytes = Vec::new();

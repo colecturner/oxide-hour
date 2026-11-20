@@ -13,8 +13,8 @@ use super::update::{upgrade_pair, UpgradePair};
 use super::{kind_of, object_status_into, ModuleRefs};
 use crate::fields::parse_duration_unsigned_int;
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `CrateCollideModuleData`, which `HealCrateCollide` and
 /// `ShroudCrateCollide` use as is. The sabotage crates for command

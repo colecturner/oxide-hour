@@ -1,9 +1,9 @@
-use iron_dunes_formats::game_info::{
+use oxide_hour_formats::game_info::{
     parse_ascii_string_to_game_info, parse_ascii_string_to_game_info_with,
     portable_map_path_to_real_map_path, GameInfoPaths, GameSlot, SlotState, MAX_SLOTS,
     PLAYERTEMPLATE_RANDOM,
 };
-use iron_dunes_formats::replay::{parse_replay, parse_replay_strict};
+use oxide_hour_formats::replay::{parse_replay, parse_replay_strict};
 use std::path::{Path, PathBuf};
 
 const KANA: &str = "11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep";

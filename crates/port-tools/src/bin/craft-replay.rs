@@ -2,7 +2,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `craft-replay`: write a Zero Hour 1.04 `.rep` that retail can play,
-//! with the human seat played by [`iron_dunes_tools::bot::Bot`] against one
+//! with the human seat played by [`oxide_hour_tools::bot::Bot`] against one
 //! computer player.
 //!
 //! The header is a retail recording's (`--template`): its version strings,
@@ -12,7 +12,7 @@
 //! the local player is slot 0. The template's commands are dropped.
 //!
 //! The game is then run by the port's replay playback (the same setup as
-//! `iron-dunes-tools replay`), and before each frame the bot sees the game
+//! `oxide-hour-tools replay`), and before each frame the bot sees the game
 //! and its messages are queued for that frame as recorded commands are.
 //! Every message it sent is written with its frame, followed by
 //! `MSG_CLEAR_GAME_DATA` on the last frame, which ends retail's playback.
@@ -45,25 +45,25 @@
 //! play on until one alliance is left.
 //!
 //! Not in retail: `--kaiju` has the bot's player summon the port's secret
-//! unit on that frame (`iron_dunes_tools::bot::summon_kaiju`). Such a
+//! unit on that frame (`oxide_hour_tools::bot::summon_kaiju`). Such a
 //! replay plays only in this port.
 
-use iron_dunes_formats::game_info::{
+use oxide_hour_formats::game_info::{
     parse_ascii_string_to_game_info_with, GameInfoLimits, GameInfoPaths,
 };
-use iron_dunes_formats::replay::{
+use oxide_hour_formats::replay::{
     parse_replay_strict, parse_replay_strict_with, write_replay, ReplayCommand, ReplayFile,
 };
-use iron_dunes_tools::bot::{Bot, BotConfig};
-use iron_dunes_tools::headless::{load_game_data, InstallPaths};
-use iron_dunes_tools::replay::game_info_limits;
-use iron_dunes_tools::replay::{replay_command, run_replay_file, LiveSeat, ReplayOptions};
+use oxide_hour_tools::bot::{Bot, BotConfig};
+use oxide_hour_tools::headless::{load_game_data, InstallPaths};
+use oxide_hour_tools::replay::game_info_limits;
+use oxide_hour_tools::replay::{replay_command, run_replay_file, LiveSeat, ReplayOptions};
 use std::path::PathBuf;
 
 /// `MSG_CLEAR_GAME_DATA`.
 const MSG_CLEAR_GAME_DATA: i32 = 27;
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::economy::MSG_SELF_DESTRUCT;
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::economy::MSG_SELF_DESTRUCT;
 
 struct Args {
     template: PathBuf,
@@ -278,7 +278,7 @@ fn craft(args: &Args) -> Result<String, String> {
     names.extend(args.extra.iter().map(|e| e.1.as_str()));
     let (mut indices, limits) = template_indices(&paths, &names)?;
     if observer {
-        indices[0] = iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER;
+        indices[0] = oxide_hour_formats::game_info::PLAYERTEMPLATE_OBSERVER;
     }
     // Human: name, IP, port, accepted and has-map, color, template, start
     // position, team, NAT behaviour; computer: difficulty, color, template,
@@ -333,7 +333,7 @@ fn craft(args: &Args) -> Result<String, String> {
     let mut human_player = 0i32;
     let mut outcome = "undecided";
     let mut end = args.frames;
-    let mut hook = |frame: &mut iron_dunes_tools::headless::LiveFrame<'_, '_>| {
+    let mut hook = |frame: &mut oxide_hour_tools::headless::LiveFrame<'_, '_>| {
         let now = frame.ctx.frame;
         human_player = frame.human as i32;
         // A defeated bot stops playing, but the computers play on (to the
@@ -360,8 +360,8 @@ fn craft(args: &Args) -> Result<String, String> {
             }
         }
         if !observer && args.kaiju == Some(now) && outcome == "undecided" {
-            let game = iron_dunes_tools::kaiju::KaijuGame::Skirmish;
-            if !iron_dunes_tools::bot::summon_kaiju(frame, game) {
+            let game = oxide_hour_tools::kaiju::KaijuGame::Skirmish;
+            if !oxide_hour_tools::bot::summon_kaiju(frame, game) {
                 eprintln!("craft: frame {now}, no command center to summon by");
             }
         }

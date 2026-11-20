@@ -41,8 +41,8 @@ use crate::player::{PlayerType, Relationship};
 use crate::production::calc_time_to_build;
 use crate::propaganda::attempt_healing_from_sole_benefactor;
 use crate::upgrade::{controlling_player, on_build_complete, update_upgrade_modules};
-use iron_dunes_data::thing::ThingFactory;
-use iron_dunes_map::sides::BuildListInfo;
+use oxide_hour_data::thing::ThingFactory;
+use oxide_hour_map::sides::BuildListInfo;
 use std::io;
 
 /// `MIN_ACTION_TOLERANCE`.
@@ -62,7 +62,7 @@ fn plans_equivalent(things: &ThingFactory, a: usize, b: usize) -> bool {
         return true;
     }
     let (ta, tb) = (&things.templates[a], &things.templates[b]);
-    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+    let from = |t: &oxide_hour_data::thing::ThingTemplate| {
         t.reskinned_from
             .as_deref()
             .and_then(|name| things.find_index(name))

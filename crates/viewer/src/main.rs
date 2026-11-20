@@ -1,4 +1,4 @@
-//! `iron-dunes-viewer`: the game client. With no arguments (or `play`) it
+//! `oxide-hour-viewer`: the game client. With no arguments (or `play`) it
 //! opens the game at its main menu; its other modes play a retail replay
 //! headless and draw it from above, piping the frames to `ffmpeg` (or
 //! writing PPM files), watch a replay live in a window (`watch`, `watch3d`),
@@ -110,9 +110,9 @@ mod water_tracks;
 mod wnd;
 mod world_text;
 
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
-use iron_dunes_viewer::Image;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_viewer::Image;
 use scene::Canvas;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -127,8 +127,8 @@ const VERSION: &str = match option_env!("IRON_DUNES_VERSION") {
 
 const USAGE: &str = "\
 Usage:
-  iron-dunes-viewer             with no command, the game (as `play`).
-  iron-dunes-viewer --version   prints the release; --help prints this.
+  oxide-hour-viewer             with no command, the game (as `play`).
+  oxide-hour-viewer --version   prints the release; --help prints this.
 
   A crash writes a report (the release, the build, the panic and its
   backtrace) to crashes/ in the configuration directory
@@ -146,7 +146,7 @@ Usage:
   archives (.big or .gib) are read in place in retail load order. A mod
   directory alone is ShockWave when it holds Shockwave_Lnchr.dat.
 
-  iron-dunes-viewer replay <replay.rep> [--out <video.mp4>] [--ppm-dir <dir>]
+  oxide-hour-viewer replay <replay.rep> [--out <video.mp4>] [--ppm-dir <dir>]
       [--from <frame>] [--until <frame>] [--every <n>] [--speed <x>] [--scale <px per cell>]
 
 Plays the replay headless (IRON_DUNES_INSTALL names the game,
@@ -158,7 +158,7 @@ H.264 video playing at --speed times real time (default 1); --ppm-dir
 writes one PPM per drawn frame instead. --scale is image pixels per map
 cell (default 3). The run goes on past CRC mismatches.
 
-  iron-dunes-viewer watch <replay.rep> [--from <frame>] [--scale <px per cell>]
+  oxide-hour-viewer watch <replay.rep> [--from <frame>] [--scale <px per cell>]
       [--speed <x>] [--screenshot-after <frame> --screenshot <file.png|.ppm>]
 
 Plays the replay in a window at 30 logic frames a second (frames before
@@ -168,7 +168,7 @@ the arrows or WASD pan, the mouse wheel zooms, Home resets the view and Esc
 quits. --screenshot writes the window's picture once a frame at or after
 --screenshot-after is shown, then quits.
 
-  iron-dunes-viewer watch3d <replay.rep> [--from <frame>] [--speed <x>]
+  oxide-hour-viewer watch3d <replay.rep> [--from <frame>] [--speed <x>]
       [--height <camera height>] [--at <x>,<y>[,<z>]] [--until <frame>]
       [--player <n>] [--record <file.mp4> --until <frame>]
       [--screenshot-after <frame> --screenshot <file.png|.ppm>]
@@ -195,7 +195,7 @@ by the oracle's 33.3 ms sync time, not retail's 33; --size fixes the window's si
 in pixels. tools/compare_retail.sh compares such screenshots with
 retail's.
 
-  iron-dunes-viewer audio-render <replay.rep> --until <frame> [--from <frame>]
+  oxide-hour-viewer audio-render <replay.rep> --until <frame> [--from <frame>]
       [--at <x>,<y> | --headless] [--out <file.wav>] [--live] [--music]
 
 Plays the replay headless and mixes the sounds of frames --from..=--until
@@ -206,7 +206,7 @@ earshot), and prints each second's peak and RMS level. --headless keeps the
 listener at the world origin, as retail's -headless oracle (whose view never
 moves it) hears the game. --live also plays it.
 
-  iron-dunes-viewer play [--map <name>] [--faction <F>] [--ai-faction <F>]
+  oxide-hour-viewer play [--map <name>] [--faction <F>] [--ai-faction <F>]
       [--difficulty easy|normal|hard] [--opponents <1-7>] [--seed <n>] [--speed <x>]
       [--autotest <frames>] [--game-test <frames>] [--screenshot <file.png>]
       [--debug-kill-enemy <frame>] [--generals-shot <frame>]
@@ -218,9 +218,9 @@ moves it) hears the game. --live also plays it.
       [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
       [--game-script <file> --screenshot <file.png>] [--no-interpolate]
       [-win | --windowed | --fullscreen]
-  iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
+  oxide-hour-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
-  iron-dunes-viewer play --list-maps
+  oxide-hour-viewer play --list-maps
 
 A live 1v1 skirmish in 3D: you are player 1 against one computer player
 on a stock map (default Tournament Desert; --map takes any part of a
@@ -317,7 +317,7 @@ campaign (CHALLENGE_0..) plays as --general <n> (0-based in
 ChallengeMode.ini, default the campaign's own general). The score
 screen's continue starts the next mission, or retries a lost one.
 
-  iron-dunes-viewer context-test [--map <name>] [--seed <n>]
+  oxide-hour-viewer context-test [--map <name>] [--seed <n>]
 
 Headless: plays USA against an easy computer through scripted clicks and
 command bar buttons, checking each context command (dock, enter, exit,
@@ -326,7 +326,7 @@ waypoints, guard, attack move, rally point, capture, garrison, selecting
 an enemy and a mixed drag box) and the
 bar's disabled states; prints a line per step and exits 1 on a failure.
 
-  iron-dunes-viewer asset-sweep [OUT]
+  oxide-hour-viewer asset-sweep [OUT]
 
 Headless: for every object template of the profile, every condition and
 transition state of its draw modules, lists what does not resolve: models,
@@ -342,14 +342,14 @@ port's case-blind particle lookup does not; port: a port bug), where,
 owner and name, tab separated, to OUT or standard output; counts by kind
 and class go to standard error.
 
-  iron-dunes-viewer build-sweep
+  oxide-hour-viewer build-sweep
 
 Headless: lists, for every playable faction of the profile, what its build
 menus would show that does not resolve: object, button and upgrade names
 and descriptions with no string, cameos and button images with no image,
 and the built objects' models and textures.
 
-  iron-dunes-viewer draw-check <replay.rep> [--player <slot>] [--until <frame>]
+  oxide-hour-viewer draw-check <replay.rep> [--player <slot>] [--until <frame>]
 
 Headless: plays the replay as the player of --player's slot (default the
 recording's local one) and checks each frame what the client draws, picks
@@ -359,7 +359,7 @@ deleted drawn, the dying in their death states. Prints each object's
 first violation of each rule (frame, object, template, rule) and a
 summary, and exits 1 on any violation.
 
-  iron-dunes-viewer ui-dump <replay.rep> --out <file> [--player <slot>] [--every <n>]
+  oxide-hour-viewer ui-dump <replay.rep> --out <file> [--player <slot>] [--every <n>]
 
 Headless: plays the replay as the player of --player's slot (default the
 recording's local one) as a live client sees it, and writes the interface
@@ -468,7 +468,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         game_script: Vec::new(),
         record: None,
         record_frames: Vec::new(),
-        game_setup: iron_dunes_tools::headless::GameSetup::default(),
+        game_setup: oxide_hour_tools::headless::GameSetup::default(),
         skirmish: None,
         campaign: None,
         fps: 30,
@@ -590,7 +590,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         i += 2;
     }
     if let Some((name, mission)) = campaign {
-        parsed.campaign = Some(iron_dunes_tools::headless::CampaignGame {
+        parsed.campaign = Some(oxide_hour_tools::headless::CampaignGame {
             campaign: name.into_bytes(),
             mission,
             difficulty: parsed.difficulty,
@@ -661,7 +661,7 @@ const RECOMMENDED_1V1: &[&str] = &[
 /// `play --list-maps`: every stock map, the recommended 1v1 maps marked.
 fn list_maps() -> io::Result<()> {
     let paths = InstallPaths::from_env()?;
-    let maps = iron_dunes_tools::headless::stock_maps(&paths)?;
+    let maps = oxide_hour_tools::headless::stock_maps(&paths)?;
     let mut out = io::stdout().lock();
     for name in &maps {
         let lower = name.to_ascii_lowercase();

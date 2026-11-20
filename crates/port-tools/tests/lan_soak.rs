@@ -5,17 +5,17 @@
 //! every peer's logic runs) for 30 000 frames over a lossy, jittery link
 //! with outages, under the retail and the enhanced network profile. Too
 //! long for CI, so ignored; run it with
-//! `cargo test --release -p iron-dunes-tools --test lan_soak -- --ignored`
-//! or `iron-dunes-tools lan-soak`. The report goes to stderr and to
+//! `cargo test --release -p oxide-hour-tools --test lan_soak -- --ignored`
+//! or `oxide-hour-tools lan-soak`. The report goes to stderr and to
 //! `IRON_DUNES_SOAK_REPORT` (default `lan_soak_report.txt` in the test's
 //! temporary directory).
 
 use std::path::PathBuf;
 
-use iron_dunes_net::profile::NetProfile;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{run_soak, soak_options, soak_options_with, HOME_WIFI_LINK};
-use iron_dunes_tools::lan_soak::{self, SoakOptions};
+use oxide_hour_net::profile::NetProfile;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{run_soak, soak_options, soak_options_with, HOME_WIFI_LINK};
+use oxide_hour_tools::lan_soak::{self, SoakOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {

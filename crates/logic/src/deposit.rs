@@ -10,7 +10,7 @@ use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, template_mask, UpgradeMask};
-use iron_dunes_data::module::AutoDepositUpdateModuleData;
+use oxide_hour_data::module::AutoDepositUpdateModuleData;
 
 /// `AutoDepositUpdate`'s state.
 #[derive(Debug, Clone, PartialEq)]

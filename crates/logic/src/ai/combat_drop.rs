@@ -34,7 +34,7 @@ use crate::player::PlayerType;
 use crate::properties::DISABLED_HELD;
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{ChinookAiUpdateModuleData, ModuleData};
+use oxide_hour_data::module::{ChinookAiUpdateModuleData, ModuleData};
 use std::io;
 
 /// `LOGICFRAMES_PER_SECOND`.
@@ -810,14 +810,14 @@ fn land_on_building(
         .real_f32(std::f32::consts::PI, 2.0 * std::f32::consts::PI);
     let bldg_pos = list.objects[bldg].position;
     let x = bldg_pos[0]
-        + iron_dunes_core::fast_math::x87_mul_ext(
+        + oxide_hour_core::fast_math::x87_mul_ext(
             offset,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
         );
     let y = bldg_pos[1]
-        + iron_dunes_core::fast_math::x87_mul_ext(
+        + oxide_hour_core::fast_math::x87_mul_ext(
             offset,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
         );
     let start = [x, y, ground_height(ctx.terrain, x, y)];
     crate::object::set_position(list, ctx, object, start)?;

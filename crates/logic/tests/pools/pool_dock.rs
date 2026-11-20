@@ -1,19 +1,19 @@
 // A flyer with no `DockStart` bone recenters on the dock for its move in;
 // a ground docker stays where it is. `DockUpdate::getEnterPosition`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, DockStage, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, DockStage, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -170,7 +170,7 @@ fn entry_position(template: &[u8]) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) {
         boundaries: vec![(60, 40)],
         ..WorldHeightMap::default()
     };
-    let terrain = iron_dunes_logic::terrain::Terrain::new(&height_map, &[], false);
+    let terrain = oxide_hour_logic::terrain::Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     players.players[1].player_type = PlayerType::Computer;
@@ -218,7 +218,7 @@ fn entry_position(template: &[u8]) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) {
     let stash_at = list.objects[stash].position;
     let depot = make(&mut list, b"Depot", [300.0, 200.0, 0.0]);
     let docker = make(&mut list, template, [220.0, 150.0, 0.0]);
-    iron_dunes_logic::upgrade::on_build_complete(&mut list, depot, &mut ctx).unwrap();
+    oxide_hour_logic::upgrade::on_build_complete(&mut list, depot, &mut ctx).unwrap();
     let module = list.objects[docker]
         .modules
         .iter()

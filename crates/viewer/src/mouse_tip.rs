@@ -6,11 +6,11 @@
 //! the highlight colour over `TooltipFillTime`. The style is `Mouse.ini`'s.
 
 use crate::hud::HudFrame;
-use iron_dunes_data::color::RgbaColorInt;
-use iron_dunes_data::mouse::Mouse;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::object::ObjectId;
+use oxide_hour_data::color::RgbaColorInt;
+use oxide_hour_data::mouse::Mouse;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::object::ObjectId;
 
 /// `drawTooltip`'s `HIGHLIGHT_WIDTH`.
 const HIGHLIGHT_WIDTH: i32 = 15;
@@ -61,7 +61,7 @@ impl Style {
     /// `Mouse.ini` (its `Default\` copy first), else `Mouse::Mouse`'s
     /// defaults.
     pub fn load(fs: &mut FileSystem) -> Self {
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         for name in [
             &b"Data\\INI\\Default\\Mouse.ini"[..],
             b"Data\\INI\\Mouse.ini",

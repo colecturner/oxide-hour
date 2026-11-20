@@ -25,10 +25,10 @@
 //! effectively dead. While it is not zero the scene adds the heat pass,
 //! alone for `STEALTHLOOK_VISIBLE_DETECTED`.
 
-use iron_dunes_data::module::{ModuleData, StealthUpdateModuleData};
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::player::Relationship;
+use oxide_hour_data::module::{ModuleData, StealthUpdateModuleData};
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::player::Relationship;
 use std::collections::HashMap;
 
 /// `OBJECT_STATUS_STEALTHED` and `OBJECT_STATUS_DETECTED`.

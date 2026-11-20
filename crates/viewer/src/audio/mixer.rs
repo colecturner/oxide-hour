@@ -3,7 +3,7 @@
 //! cap (`Sample2DCount` / `Sample3DCount`). Miles did this in retail.
 
 use super::bank::{next_pick, AudioRandom, Resolved, ST_VOICE};
-use iron_dunes_data::audio::RangeVolumeFade;
+use oxide_hour_data::audio::RangeVolumeFade;
 
 /// The output rate: 44100 Hz stereo, 1470 frames per 30 Hz logic frame.
 pub const OUTPUT_RATE: u32 = 44_100;
@@ -568,7 +568,7 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_formats::audio::Pcm;
+    use oxide_hour_formats::audio::Pcm;
     use std::sync::Arc;
 
     fn sound(event: &str, limit: i32, interrupt: bool, priority: usize, frames: usize) -> Resolved {

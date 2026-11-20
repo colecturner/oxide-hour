@@ -6,9 +6,9 @@ use super::*;
 
 #[test]
 fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::pathfind;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::pathfind;
     let Game {
         mut data,
         mut players,
@@ -73,15 +73,15 @@ fn idle_turrets_sleep_until_the_mood_check_or_their_scan() {
     // The disabled turret sleeps forever.
     assert_eq!(
         alt.sleep_until,
-        1 + iron_dunes_logic::update::UPDATE_SLEEP_FOREVER
+        1 + oxide_hour_logic::update::UPDATE_SLEEP_FOREVER
     );
 }
 
 #[test]
 fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::ocl::OclUpdate;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::ocl::OclUpdate;
     let Game {
         mut data,
         mut players,
@@ -166,7 +166,7 @@ fn an_ocl_update_starts_its_timer_with_a_logic_random_delay() {
 
 #[test]
 fn a_dozer_goes_clear_mines_and_gets_bored() {
-    use iron_dunes_logic::module::DozerIdle;
+    use oxide_hour_logic::module::DozerIdle;
     run_frames(b"Dozer", 6, |list, made, frame| {
         let o = &list.objects[made];
         // The constructor's idle state wants mines cleared.
@@ -183,7 +183,7 @@ fn a_dozer_goes_clear_mines_and_gets_bored() {
                 idle_player_number: if frame > 1 { 1 } else { 0 },
                 build_task: None,
                 repair_task: None,
-                primary: iron_dunes_logic::module::DozerPrimary::Idle,
+                primary: oxide_hour_logic::module::DozerPrimary::Idle,
                 goal: 0,
                 goal_position: [0.0; 3],
             }
@@ -197,7 +197,7 @@ fn a_deletion_update_destroys_its_object_when_its_time_is_up() {
     run_frames(b"Fading", 10, |list, made, frame| {
         // MinLifetime is 100 milliseconds, or 3 frames.
         let status = list.objects[made].status;
-        let gone = status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED != 0;
+        let gone = status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED != 0;
         assert_eq!(gone, frame > 3, "frame {frame}");
     })
     .unwrap();
@@ -205,7 +205,7 @@ fn a_deletion_update_destroys_its_object_when_its_time_is_up() {
 
 #[test]
 fn bone_fx_timers_draw_their_delays_from_the_logic_random_stream() {
-    use iron_dunes_logic::bonefx::BoneFx;
+    use oxide_hour_logic::bonefx::BoneFx;
     let timers = std::cell::RefCell::new(Vec::new());
     run_frames(b"Smokestack", 40, |list, made, _| {
         let state = list.objects[made]
@@ -258,7 +258,7 @@ fn countermeasures_sleep_until_their_upgrade_is_active() {
         assert_eq!(
             o.modules[module].state,
             ModuleState::Countermeasures(Box::new(
-                iron_dunes_logic::countermeasures::Countermeasures {
+                oxide_hour_logic::countermeasures::Countermeasures {
                     available: 6,
                     ..Default::default()
                 }
@@ -335,7 +335,7 @@ fn an_idle_hacker_updates_every_frame() {
 
 #[test]
 fn a_neutral_spawner_sets_its_slaves_times_and_waits() {
-    use iron_dunes_logic::spawn::NONE_SPAWNED_YET;
+    use oxide_hour_logic::spawn::NONE_SPAWNED_YET;
     // Made on the neutral player's team, which does not spawn.
     let neutral = |players: &mut PlayerList| {
         players.players[1].default_team = players.players[0].default_team;
@@ -380,7 +380,7 @@ fn site_w3d() -> Vec<u8> {
 
 #[test]
 fn a_spawner_puts_its_slaves_on_its_spawn_points() {
-    use iron_dunes_logic::spawn::NONE_SPAWNED_YET;
+    use oxide_hour_logic::spawn::NONE_SPAWNED_YET;
     let art = art_of("site", site_w3d());
     // GameData.ini makes the spawn points public, as the stock one does.
     art.borrow_mut().standard_public_bones = vec![b"SpawnPoint".to_vec()];
@@ -535,10 +535,10 @@ fn an_empty_tunnel_updates_every_frame() {
 
 #[test]
 fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
-    use iron_dunes_logic::partition;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::partition;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -605,7 +605,7 @@ fn an_idle_terrorist_touching_a_vehicle_does_not_convert_it() {
 
 #[test]
 fn an_idle_turret_scans_holds_and_recenters() {
-    use iron_dunes_logic::module::TurretState;
+    use oxide_hour_logic::module::TurretState;
     run_frames(b"Scanner", 9, |list, made, frame| {
         let turret = list.objects[made]
             .modules
@@ -663,7 +663,7 @@ fn a_healthy_self_healer_sleeps_until_damaged() {
 #[test]
 fn a_hurt_self_healer_heals_at_its_delay() {
     // 5 at each pulse, 30 frames apart, the first up to 30 frames out.
-    use iron_dunes_logic::body::health;
+    use oxide_hour_logic::body::health;
     run_frames(b"HurtMedkit", 90, |list, made, frame| {
         let healed = health(&list.objects[made]) - 50.0;
         assert_eq!(healed % 5.0, 0.0);
@@ -676,7 +676,7 @@ fn a_hurt_self_healer_heals_at_its_delay() {
 
 #[test]
 fn a_demo_trap_scans_in_proximity_mode_and_waits_in_manual_mode() {
-    use iron_dunes_logic::demo_trap::DemoTrap;
+    use oxide_hour_logic::demo_trap::DemoTrap;
     for (name, slot) in [(b"DemoTrap".as_slice(), 1), (b"ManualTrap".as_slice(), 2)] {
         run_frames(name, 8, |list, made, frame| {
             let o = &list.objects[made];
@@ -717,7 +717,7 @@ fn a_demo_trap_scans_in_proximity_mode_and_waits_in_manual_mode() {
 
 #[test]
 fn a_radar_completes_its_extension_after_the_done_frame() {
-    use iron_dunes_logic::frame::update_objects;
+    use oxide_hour_logic::frame::update_objects;
     let Game {
         mut data,
         mut players,
@@ -786,7 +786,7 @@ fn a_dynamic_shroud_clearing_range_grows_holds_and_shrinks() {
     // 9 frames growing to 100 (after none's delay), held until the
     // shrink, 9 frames shrinking to 20, then set once more and asleep,
     // the range set every frame (at the origin, without relooking).
-    use iron_dunes_logic::shroud_range::ShroudRangeState;
+    use oxide_hour_logic::shroud_range::ShroudRangeState;
     run_frames(b"Scan", 40, |list, made, frame| {
         let o = &list.objects[made];
         let updates = frame.saturating_sub(1) as f32;
@@ -840,7 +840,7 @@ fn a_point_defense_laser_scans_every_so_often() {
         assert_eq!(
             state,
             ModuleState::PointDefenseLaser {
-                best_target: iron_dunes_logic::object::INVALID_ID,
+                best_target: oxide_hour_logic::object::INVALID_ID,
                 in_range: false,
                 next_scan_frames: scan,
                 next_shot_available_in_frames: 0,
@@ -870,7 +870,7 @@ fn a_hazard_cleaner_is_a_veteran_and_scans_every_so_often() {
         assert_eq!(
             state,
             ModuleState::CleanupHazard {
-                best_target: iron_dunes_logic::object::INVALID_ID,
+                best_target: oxide_hour_logic::object::INVALID_ID,
                 next_scan_frames: scan,
                 next_shot_available_in_frames: 0,
                 in_range: false,
@@ -965,9 +965,9 @@ fn a_spectre_deployment_waits_every_frame() {
 
 #[test]
 fn an_enemy_near_scan_counts_down_and_finds_no_one_alone() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1099,12 +1099,12 @@ fn an_empty_bike_updates_as_a_transport() {
 
 #[test]
 fn a_hive_passes_its_damage_to_the_slave_nearest_the_shooter() {
-    use iron_dunes_logic::body::{attempt_damage, health, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::body::{attempt_damage, health, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1164,9 +1164,9 @@ fn a_hive_passes_its_damage_to_the_slave_nearest_the_shooter() {
     let hive = data.things.find_index(b"HiveSite").unwrap();
     let walker = data.things.find_index(b"Walker").unwrap();
     let hive = new_object(&mut list, &mut ctx, hive, mine, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, hive, [105.0, 105.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, hive, [105.0, 105.0, 0.0]).unwrap();
     let shooter = new_object(&mut list, &mut ctx, walker, theirs, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, shooter, [205.0, 105.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, shooter, [205.0, 105.0, 0.0]).unwrap();
     for _ in 0..3 {
         partition::update(&mut list, &mut ctx).unwrap();
         update_objects(&mut list, &mut ctx).unwrap();
@@ -1177,7 +1177,7 @@ fn a_hive_passes_its_damage_to_the_slave_nearest_the_shooter() {
         .iter()
         .position(|o| o.template == drone)
         .expect("a slave");
-    let explosion = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    let explosion = oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|&n| n == "EXPLOSION")
         .unwrap();
@@ -1207,7 +1207,7 @@ fn a_hive_passes_its_damage_to_the_slave_nearest_the_shooter() {
 
 #[test]
 fn completing_a_structure_clears_friendly_mines_under_it() {
-    use iron_dunes_logic::object::{
+    use oxide_hour_logic::object::{
         finish_structure_construction, set_position, CONSTRUCTION_COMPLETE,
         OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
     };
@@ -1264,7 +1264,7 @@ fn completing_a_structure_clears_friendly_mines_under_it() {
     let mine = new_object(&mut list, &mut ctx, mine, Some(player), 0).unwrap();
     set_position(&mut list, &ctx, structure, [0.5, 0.5, 0.0]).unwrap();
     set_position(&mut list, &ctx, mine, [0.5, 0.5, 0.0]).unwrap();
-    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
 
     finish_structure_construction(&mut list, &mut ctx, structure).unwrap();
 

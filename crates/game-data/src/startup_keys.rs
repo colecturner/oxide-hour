@@ -14,7 +14,7 @@
 //! oracle trace `target/retail-traces/_Golden_-nk/DebugLogFile_Instance02.txt`
 //! records the resulting ids 97-605.
 use crate::module::{ModuleType, MODULES};
-use iron_dunes_core::name_key::NameKeyGenerator;
+use oxide_hour_core::name_key::NameKeyGenerator;
 
 /// `NameKeyGenerator::syncNameKeyID` for Zero Hour
 /// (`reference/community-NameKeyGenerator.cpp:132-136`). Retail hashes the

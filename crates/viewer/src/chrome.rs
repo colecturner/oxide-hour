@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::vfs::FileSystem;
 
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;

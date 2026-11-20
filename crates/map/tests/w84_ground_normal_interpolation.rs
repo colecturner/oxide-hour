@@ -2,10 +2,10 @@
 // left-associative `f32` expression.  The retired implementation evaluated
 // its left factor in `f64`, which differs in the last bit for some heights;
 // the public function must produce the exact f32 form.
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
-use iron_dunes_map::terrain_logic::ground_normal_sampled;
+use oxide_hour_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_map::map_object::MAP_XY_FACTOR;
+use oxide_hour_map::terrain_logic::ground_normal_sampled;
 
 fn sampled(map: &WorldHeightMap, x: f32, y: f32, mixed_f64_up: bool) -> [f32; 3] {
     const UP: [f32; 3] = [0.0, 0.0, 1.0];

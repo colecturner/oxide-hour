@@ -4,7 +4,7 @@
 //! [`VoicePlayer`] and is handed to the window as
 //! `Option<Box<dyn VoicePlayer>>`; without one the calls do nothing.
 
-use iron_dunes_logic::object::ObjectId;
+use oxide_hour_logic::object::ObjectId;
 
 /// Which of the template's voices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

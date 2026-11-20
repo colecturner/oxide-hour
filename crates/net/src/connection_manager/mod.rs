@@ -62,7 +62,7 @@
 
 use std::collections::BTreeMap;
 
-use iron_dunes_formats::game_info::GameInfo;
+use oxide_hour_formats::game_info::GameInfo;
 
 use crate::command::{
     command_requires_ack, CommandIdGenerator, NetCommandBody, NetCommandMsg, NetCommandType,

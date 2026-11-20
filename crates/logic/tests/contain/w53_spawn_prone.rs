@@ -6,25 +6,25 @@
 // effect clearing run through the real frame loop; the objects and their
 // modules come from the real INI and object lifecycle.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::MODEL_CONDITION_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::MODEL_CONDITION_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -201,7 +201,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let height_map = WorldHeightMap {
         width: 41,

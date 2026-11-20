@@ -8,24 +8,24 @@
 //! the port made the deleted worker the dock's active docker, so worker
 //! 4127 behind it never got clearance and did not ask for its path at
 //! frame 9998.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::docking::ai_dock;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::dock::Dock;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, DockStage, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::docking::ai_dock;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::dock::Dock;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, DockStage, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -140,7 +140,7 @@ where
         boundaries: vec![(60, 40)],
         ..WorldHeightMap::default()
     };
-    let terrain = iron_dunes_logic::terrain::Terrain::new(&height_map, &[], false);
+    let terrain = oxide_hour_logic::terrain::Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let team = players.players[1].default_team.expect("a team");
@@ -221,7 +221,7 @@ fn make(
 
 fn make_depot(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize) -> usize {
     let depot = make(list, ctx, b"SupplyDepot", [150.0, 100.0, 0.0], team);
-    iron_dunes_logic::upgrade::on_build_complete(list, depot, ctx).unwrap();
+    oxide_hour_logic::upgrade::on_build_complete(list, depot, ctx).unwrap();
     depot
 }
 

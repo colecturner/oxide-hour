@@ -3,8 +3,8 @@
 //! override, upgrades are read into the stored template, and a weapon's
 //! override is a copy nothing finds.
 
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
 
 fn data(global: &str) -> GameData {
     let mut data = GameData::default();

@@ -4,10 +4,10 @@
 // See LICENSE.md.
 //! `GameLogic::loadMapINI`: the per-map `map.ini`, `solo.ini` and `map.str`
 //! beside a map file, loaded before the map itself.
-use iron_dunes_data::game_text::MapStringTable;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{IniError, IniErrorKind, LoadType};
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::game_text::MapStringTable;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{IniError, IniErrorKind, LoadType};
+use oxide_hour_formats::vfs::FileSystem;
 use std::io;
 
 /// What `loadMapINI` stopped on. A block whose `INI_LOAD_CREATE_OVERRIDES`
@@ -52,7 +52,7 @@ pub struct LoadedMapIni {
     /// (`reference/ea-GameLogic.cpp:2443-2449`), `None` when the file does
     /// not exist. Retail keeps it in the game text manager; this port has
     /// no live `GameText` in the replay path, so a later consumer can hand
-    /// it to [`iron_dunes_data::game_text::GameText::set_map_strings`].
+    /// it to [`oxide_hour_data::game_text::GameText::set_map_strings`].
     pub map_strings: Option<MapStringTable>,
 }
 
@@ -91,7 +91,7 @@ fn load_ini_file(
 ///
 /// `real_map_path` is a resolved real path (`Maps\...` or
 /// `UserData\Maps\...`) as produced by
-/// [`iron_dunes_formats::vfs::portable_map_path_to_real_map_path`]. A path
+/// [`oxide_hour_formats::vfs::portable_map_path_to_real_map_path`]. A path
 /// shorter than four characters returns immediately, as retail does.
 pub fn load_map_ini(
     fs: &mut FileSystem,

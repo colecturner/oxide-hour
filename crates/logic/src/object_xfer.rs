@@ -33,12 +33,12 @@ use crate::object::{NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID};
 use crate::partition::SightingInfo;
 use crate::update::UPDATE_SLEEP_FOREVER;
 use crate::weapon::{Weapon, WeaponLock, WeaponStatus};
-use iron_dunes_core::xfer::{Coord2D, Coord3D, ICoord3D, Matrix3D, Xfer, XferMode, XferVersion};
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::DISABLED_NAMES;
-use iron_dunes_data::thing::{GeometryInfo, WEAPON_SET_NAMES};
-use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_core::xfer::{Coord2D, Coord3D, ICoord3D, Matrix3D, Xfer, XferMode, XferVersion};
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::module::DISABLED_NAMES;
+use oxide_hour_data::thing::{GeometryInfo, WEAPON_SET_NAMES};
+use oxide_hour_data::weapon::OBJECT_STATUS_NAMES;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
 use std::collections::BTreeSet;
 use std::io;
 
@@ -111,7 +111,7 @@ pub fn xfer_bit_names_u32(xfer: &mut dyn Xfer, bits: &mut u32, names: &[&str]) -
 pub fn xfer_upgrade_mask(
     xfer: &mut dyn Xfer,
     mask: &mut crate::upgrade::UpgradeMask,
-    upgrades: &iron_dunes_data::upgrade::UpgradeCenter,
+    upgrades: &oxide_hour_data::upgrade::UpgradeCenter,
 ) -> io::Result<()> {
     version(xfer, 1)?;
     if xfer.mode() == XferMode::Save {
@@ -272,7 +272,7 @@ pub(crate) fn xfer_weapon(
 }
 
 /// `Weapon::isDamageWeapon`.
-fn is_damage_weapon(template: &iron_dunes_data::weapon::WeaponTemplate) -> bool {
+fn is_damage_weapon(template: &oxide_hour_data::weapon::WeaponTemplate) -> bool {
     match DAMAGE_TYPE_NAMES.get(template.damage_type).copied() {
         Some("DEPLOY") | Some("DISARM") => true,
         Some("HACK") => false,
@@ -320,7 +320,7 @@ fn xfer_weapon_set(
         } else {
             // `findTemplate(name)->findWeaponTemplateSet(flags)`: the
             // object's own copy of that template's set.
-            let owned = |s: &iron_dunes_data::thing::WeaponTemplateSet| {
+            let owned = |s: &oxide_hour_data::thing::WeaponTemplateSet| {
                 if s.owner.is_empty() {
                     name == template.name
                 } else {
@@ -655,7 +655,7 @@ pub fn xfer_object(
     xfer_bit_names(
         xfer,
         &mut special_power_bits,
-        &iron_dunes_data::special_power::SPECIAL_POWER_NAMES,
+        &oxide_hour_data::special_power::SPECIAL_POWER_NAMES,
     )?;
     let object = &mut list.objects[index];
     xfer.xfer_ascii_string(&mut object.command_set_override)?;

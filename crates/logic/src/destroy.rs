@@ -15,7 +15,7 @@ use crate::partition::{handle_partition_cell_maintenance, unregister_object};
 use crate::pathfind::remove_object_from_pathfind_map;
 use crate::update::UpdateRef;
 use crate::upgrade::module_data;
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 /// `GameLogic::destroyObject`, once: the object is flagged and joins the

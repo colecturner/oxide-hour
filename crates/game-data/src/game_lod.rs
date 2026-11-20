@@ -6,7 +6,7 @@
 //! `ReallyLowMHz` blocks, which `GameLODManager::init` reads from
 //! `GameLOD.ini` and `GameLODPresets.ini`. Choosing a level (from the
 //! user's options or a hardware benchmark) is not ported.
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `StaticGameLODNames`; `Custom` is the user's own settings.
 pub const STATIC_GAME_LOD_NAMES: [&str; 4] = ["Low", "Medium", "High", "Custom"];

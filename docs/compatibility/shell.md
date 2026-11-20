@@ -75,7 +75,7 @@ docs/TESTING.md is the tester checklist.
 
 Load screen progress is reported by stage; it waits for the game.
 GameLogic::startNewGame reports LOAD_PROGRESS stages through
-iron_dunes_tools::load_progress, a thread-local listener only the
+oxide_hour_tools::load_progress, a thread-local listener only the
 client sets. START..PATHFINDER (0-21), the network-buildings loop
 (81..90) and the client's PRELOAD/CAMERA/CAMERA2/END (91-93, 100)
 are covered. Retail also adds 1 to the object loop for every 500 ms

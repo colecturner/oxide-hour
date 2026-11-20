@@ -5,29 +5,29 @@
 //! (`reference/ea-Weapon.cpp:2511-2515`). The AI attack state uses and resets
 //! the recorded flag; that consumer is not ported yet, but the fire paths
 //! must still reject neither the shot nor the template.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::weapon::WEAPON_RELOAD_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::command_button::do_command_button;
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::weapon::WEAPON_RELOAD_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::command_button::do_command_button;
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::{
     fire_current_weapon_at_position, fire_weapon_at_object, Weapon, WeaponStatus,
 };
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::io;
 use std::path::Path;
 
@@ -527,7 +527,7 @@ fn pre_fire_weapon_sets_the_leech_range_flag_during_its_pre_attack_delay() {
         // script targetability is refused (`reference/ea-WeaponSet.cpp:554-565`).
         ctx.players.players[1]
             .relations
-            .insert(0, iron_dunes_logic::player::Relationship::Enemies);
+            .insert(0, oxide_hour_logic::player::Relationship::Enemies);
         partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,

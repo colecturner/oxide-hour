@@ -32,9 +32,9 @@ use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use crate::weapon::{fire_current_weapon_at_position, set_weapon_lock, WeaponLock};
-use iron_dunes_data::module::{ModuleData, SmartBombTargetHomingUpdateModuleData};
-use iron_dunes_data::ocl::DeliverPayloadData;
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use oxide_hour_data::module::{ModuleData, SmartBombTargetHomingUpdateModuleData};
+use oxide_hour_data::ocl::DeliverPayloadData;
+use oxide_hour_map::map_object::MAP_XY_FACTOR;
 use std::io;
 
 /// A `StateReturnType`.
@@ -649,7 +649,7 @@ fn state_update(
             set_position(list, ctx, object, enter)?;
             let move_to = deliver(list, object, module).move_to;
             let angle =
-                iron_dunes_core::fast_math::x87_atan2(move_to[1] - enter[1], move_to[0] - enter[0]);
+                oxide_hour_core::fast_math::x87_atan2(move_to[1] - enter[1], move_to[0] - enter[0]);
             set_orientation(list, ctx, object, angle)?;
             crate::physics::reset_dynamic_physics(list, ctx, object)?;
             Ok(Status::Success)
@@ -968,7 +968,7 @@ fn fire_visible_projectile(
     ctx: &mut NewObjectContext<'_>,
     payload: usize,
     target: [f32; 3],
-    weapon: &iron_dunes_data::weapon::WeaponTemplate,
+    weapon: &oxide_hour_data::weapon::WeaponTemplate,
 ) -> io::Result<()> {
     let Some(module) = crate::projectile::projectile_module(list, ctx, payload) else {
         return Ok(());

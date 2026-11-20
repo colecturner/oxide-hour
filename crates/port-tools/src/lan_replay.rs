@@ -46,12 +46,12 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use iron_dunes_formats::game_info::{GameInfo, MAX_SLOTS};
-use iron_dunes_formats::replay::{
+use oxide_hour_formats::game_info::{GameInfo, MAX_SLOTS};
+use oxide_hour_formats::replay::{
     write_replay, ReplayCommand, ReplayFile, ReplayHeader, ReplaySystemTime,
 };
-use iron_dunes_net::command::GameMessage as NetMessage;
-use iron_dunes_net::network::{
+use oxide_hour_net::command::GameMessage as NetMessage;
+use oxide_hour_net::network::{
     MSG_BEGIN_NETWORK_MESSAGES, MSG_CLEAR_GAME_DATA, MSG_END_NETWORK_MESSAGES,
 };
 
@@ -186,7 +186,7 @@ pub fn timestamped_name(secs: u64, map: &[u8]) -> String {
 
 /// `TheGameText->fetch("GUI:LastReplay")` from the English string file.
 pub fn last_replay_name(paths: &InstallPaths) -> Vec<u16> {
-    use iron_dunes_data::game_text::{csf_file_name, GameText, STR_FILE};
+    use oxide_hour_data::game_text::{csf_file_name, GameText, STR_FILE};
     let fetched = paths.open_file_system().ok().and_then(|mut fs| {
         // `data\Generals.str` first, as `GameTextManager::init`.
         let mut str_file = Vec::new();
@@ -236,7 +236,7 @@ impl LanRecorder {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(LAST_REPLAY_FILE);
         let (start_time, start_secs) = time_now();
-        let game_options = iron_dunes_net::lan::game_info::game_info_to_ascii_string(&setup.game);
+        let game_options = oxide_hour_net::lan::game_info::game_info_to_ascii_string(&setup.game);
         let header = ReplayHeader {
             start_time,
             end_time: 0,

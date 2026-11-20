@@ -6,29 +6,29 @@
 // uses this gate directly. These tests use the real INI, script engine,
 // object lifecycle and OCL special power. `ControlBar.cpp`, `SpecialPower.cpp`,
 // `ActionManager.cpp` and `ScriptActions.cpp`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::client_action::{command_availability, Availability};
-use iron_dunes_logic::command_button::do_command_button;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::CommandSource;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::production::production;
-use iron_dunes_logic::script_engine::new_map;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::upgrade::template_mask;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::client_action::{command_availability, Availability};
+use oxide_hour_logic::command_button::do_command_button;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::CommandSource;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::production::production;
+use oxide_hour_logic::script_engine::new_map;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::upgrade::template_mask;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const POWER: &[u8] = b"SpecialPower_ColonelBurtonDetonateCharges";
 const LOCKED_POWER: &[u8] = b"SpecialPower_ColonelBurtonDetonateChargesLocked";

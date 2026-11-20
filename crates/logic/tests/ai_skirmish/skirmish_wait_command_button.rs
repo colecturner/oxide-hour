@@ -3,22 +3,22 @@
 // `evaluateSkirmishCommandButtonIsReady` says it is not ready, using command
 // button parameters 1 (team) and 2 (button). These tests use real INI, team
 // prototypes, the object lifecycle and the per-frame script engine.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -182,7 +182,7 @@ where
         setup(&mut list, &mut ctx, 1);
     }
 
-    list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+    list.scripts = Some(oxide_hour_logic::script_engine::new_map(
         &teams,
         &mut keys,
         &mut random,
@@ -328,7 +328,7 @@ fn delay_power(list: &mut ObjectList, object: usize, frame: u32) {
         .modules
         .iter_mut()
         .find_map(|module| match &mut module.state {
-            iron_dunes_logic::module::ModuleState::SpecialPower(timer) => Some(timer),
+            oxide_hour_logic::module::ModuleState::SpecialPower(timer) => Some(timer),
             _ => None,
         })
         .expect("a SpecialPowerModule");

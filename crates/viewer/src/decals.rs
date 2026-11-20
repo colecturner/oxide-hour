@@ -5,8 +5,8 @@
 //! `renderShoreLines`' destination alpha).
 
 use crate::render3d::{Decal, DecalBlend, DecalVertex};
-use iron_dunes_map::height_map::{TerrainLighting, WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_viewer::MAP_XY_FACTOR;
+use oxide_hour_map::height_map::{TerrainLighting, WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_viewer::MAP_XY_FACTOR;
 
 /// `MAX_SCORCH_MARKS`, `MAX_SCORCH_VERTEX`, `MAX_SCORCH_INDEX`: the
 /// community build's `W3DScorch` buffers (the screenshot oracle), not EA's

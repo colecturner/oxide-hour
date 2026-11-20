@@ -23,16 +23,16 @@
 //! `m_enablePlayerObserver`) also views the game as that player; here it
 //! is the `--observe-player` option, see [`Ui::observed`].
 
-use iron_dunes_data::player_template::PlayerTemplate;
-use iron_dunes_formats::game_info::GameSlot;
-use iron_dunes_logic::object::NewObjectContext;
-use iron_dunes_logic::object::ObjectList;
+use oxide_hour_data::player_template::PlayerTemplate;
+use oxide_hour_formats::game_info::GameSlot;
+use oxide_hour_logic::object::NewObjectContext;
+use oxide_hour_logic::object::ObjectList;
 
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::hud::{HudFrame, ImageRef};
 use crate::wnd::Layout;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::vfs::FileSystem;
 
 /// `MAX_BUTTONS`.
 pub const MAX_BUTTONS: usize = 8;
@@ -175,7 +175,7 @@ impl Builder {
     ) -> View {
         let players =
             &ctx.players.players[..ctx.players.player_count.min(ctx.players.players.len())];
-        let template = |p: &iron_dunes_logic::player::Player| -> Option<&PlayerTemplate> {
+        let template = |p: &oxide_hour_logic::player::Player| -> Option<&PlayerTemplate> {
             p.template
                 .and_then(|t| ctx.player_templates.templates.get(t))
         };
@@ -185,7 +185,7 @@ impl Builder {
             // `TheRecorder->isMultiplayer()`: the `player<n>` of each slot
             // that is not an observer, labelled with the team of the slot
             // at the button's place (`getConstSlot(currentButton)`).
-            for slot_num in 0..iron_dunes_formats::game_info::MAX_SLOTS {
+            for slot_num in 0..oxide_hour_formats::game_info::MAX_SLOTS {
                 let wanted = format!("player{slot_num}");
                 let Some(index) = players
                     .iter()
@@ -215,7 +215,7 @@ impl Builder {
                 listed.push((index, label));
             }
         } else if let Some(index) = players.iter().position(|p| {
-            !p.observer && matches!(p.player_type, iron_dunes_logic::player::PlayerType::Human)
+            !p.observer && matches!(p.player_type, oxide_hour_logic::player::PlayerType::Human)
         }) {
             // A solo game: the first human player, named alone.
             listed.push((index, name_of(index)));

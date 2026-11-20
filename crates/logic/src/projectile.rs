@@ -18,10 +18,10 @@ use crate::object::{
 use crate::physics::{self, PROJECTILE_MODULES};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::weapon::{handle_projectile_detonation, should_projectile_collide_with};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{DumbProjectileBehaviorModuleData, HeightDieUpdateModuleData};
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{DumbProjectileBehaviorModuleData, HeightDieUpdateModuleData};
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::f32::consts::PI;
 use std::io;
 
@@ -181,7 +181,7 @@ pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
     // reciprocal square root: the approximation leaves the length one ulp
     // short and the transform matrix's z axis with it
     // (`reference/ea-vector3.h:417-428`).
-    let inverse = iron_dunes_core::fast_math::inv_sqrt(len2);
+    let inverse = oxide_hour_core::fast_math::inv_sqrt(len2);
     v.map(|c| c * inverse)
 }
 
@@ -193,7 +193,7 @@ pub(crate) fn normalize_out_of_line(v: [f32; 3]) -> [f32; 3] {
     if len2 == 0.0 {
         return v;
     }
-    let inverse = iron_dunes_core::fast_math::inv_sqrt(len2);
+    let inverse = oxide_hour_core::fast_math::inv_sqrt(len2);
     v.map(|c| c * inverse)
 }
 
@@ -554,7 +554,7 @@ pub(crate) fn handle_collision(
         if !should_projectile_collide_with(list, ctx, weapon, launcher, object, other, victim)? {
             return Ok(());
         }
-        let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(d)) =
+        let Some(oxide_hour_data::module::ModuleData::DumbProjectileBehavior(d)) =
             crate::upgrade::module_data(list, ctx, object, module)
         else {
             unreachable!("a dumb projectile's data");
@@ -607,7 +607,7 @@ pub(crate) fn clear_garrison(
     // `isGarrisonable` and `isImmuneToClearBuildingAttacks`: only a
     // `GarrisonContain` is garrisonable without being immune (an overlord's
     // redirected container keeps `OpenContain`'s immunity).
-    let Some(iron_dunes_data::module::ModuleData::GarrisonContain(d)) =
+    let Some(oxide_hour_data::module::ModuleData::GarrisonContain(d)) =
         crate::contain::contain_module_data(list, ctx, other)
     else {
         return Ok(false);
@@ -658,7 +658,7 @@ fn detonate(
     }
     let (weapon, extra) = (state.detonation_weapon, state.extra_bonus_flags);
     let data = crate::upgrade::module_data(list, ctx, object, module);
-    let Some(iron_dunes_data::module::ModuleData::DumbProjectileBehavior(data)) = data else {
+    let Some(oxide_hour_data::module::ModuleData::DumbProjectileBehavior(data)) = data else {
         unreachable!("a dumb projectile's data");
     };
     let calls_kill = data.detonate_calls_kill;

@@ -2,7 +2,7 @@
 assets/kaiju/tectonyx.blend (outside version control), keyed like its
 Emerge: world-axis pitches on the idle pose, the pelvis moved by an offset
 from its idle height, the feet kept level. Then, with --save, saves the
-blend and exports tectonyx.glb beside it for `iron-dunes-tools glb-to-w3d`
+blend and exports tectonyx.glb beside it for `oxide-hour-tools glb-to-w3d`
 (IDTectonyx_STOM.w3d and IDTectonyx_ROAR.w3d). Headless:
 blender -b assets/kaiju/tectonyx.blend --python tools/kaiju_actions.py -- --save"""
 import bpy, json, sys, math

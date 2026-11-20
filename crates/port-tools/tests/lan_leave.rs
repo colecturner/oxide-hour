@@ -26,9 +26,9 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iron_dunes_net::profile::NetProfile;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{
+use oxide_hour_net::profile::NetProfile;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{
     run_selftest, selftest_report, soak_options, LanGameSummary, LeaveMode,
 };
 

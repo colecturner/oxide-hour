@@ -121,7 +121,7 @@ fn write_report(version: &str, info: &std::panic::PanicHookInfo<'_>) -> Option<P
     let backtrace = std::backtrace::Backtrace::force_capture().to_string();
     let text = report_text(&Report {
         version,
-        build: &iron_dunes_tools::lan_game::build_identity(),
+        build: &oxide_hour_tools::lan_game::build_identity(),
         time: &utc_time(secs),
         thread: thread.name().unwrap_or("unnamed"),
         message: &payload_message(info),
@@ -222,7 +222,7 @@ pub fn write_stop_report(message: &str, frame: u32) -> Option<PathBuf> {
     let text = stop_report_text(
         &Report {
             version,
-            build: &iron_dunes_tools::lan_game::build_identity(),
+            build: &oxide_hour_tools::lan_game::build_identity(),
             time: &utc_time(secs),
             thread: "logic",
             message,

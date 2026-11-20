@@ -55,14 +55,14 @@ use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use crate::wnd::{Layout, MapPreview, SKINNY_BORDER};
-use iron_dunes_data::game_text::GameText;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::game_info::{
+use oxide_hour_data::game_text::GameText;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::game_info::{
     GameInfo, GameSlot, SlotState, MAX_SLOTS, PLAYERTEMPLATE_MIN, PLAYERTEMPLATE_RANDOM,
 };
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::{FileSystem, Source};
-use iron_dunes_tools::headless::{CampaignGame, SkirmishGame};
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::{FileSystem, Source};
+use oxide_hour_tools::headless::{CampaignGame, SkirmishGame};
 
 mod campaign;
 mod draw;
@@ -128,7 +128,7 @@ pub struct Choice {
     /// A single player mission, which plays in place of the skirmish.
     pub campaign: Option<CampaignGame>,
     /// A LAN game: the lobby's start, for the game network.
-    pub lan: Option<Box<iron_dunes_net::lan::api::LanGameStart>>,
+    pub lan: Option<Box<oxide_hour_net::lan::api::LanGameStart>>,
 }
 
 /// What a click or key asks for.
@@ -249,7 +249,7 @@ pub(crate) fn steam_patch_copy(fs: &mut FileSystem, name: &[u8], out: &mut Vec<u
 }
 
 /// `NUM_GENERALS`.
-const NUM_GENERALS: usize = iron_dunes_data::challenge::NUM_GENERALS;
+const NUM_GENERALS: usize = oxide_hour_data::challenge::NUM_GENERALS;
 
 /// `TELETYPE_SKIP`: the bio's characters an update types.
 const TELETYPE_SKIP: usize = 2;
@@ -420,8 +420,8 @@ pub struct Setup {
     replay_menu: Option<crate::replay_menu::ReplayMenu>,
     /// `Credits.ini` and `Language.ini`'s fonts, and the roll while up.
     credits_data: Option<(
-        iron_dunes_data::credits::Credits,
-        iron_dunes_data::language::GlobalLanguage,
+        oxide_hour_data::credits::Credits,
+        oxide_hour_data::language::GlobalLanguage,
     )>,
     credits: Option<crate::credits::CreditsRoll>,
     /// `buttonCredits` pushed `CreditsMenu.wnd`: the main menu's
@@ -550,7 +550,7 @@ impl Setup {
         let mut maps = Vec::new();
         let mut data = GameData::default();
         if let Some(fs) = &mut fs {
-            if let Ok(loaded) = iron_dunes_tools::headless::load_game_data(fs) {
+            if let Ok(loaded) = oxide_hour_tools::headless::load_game_data(fs) {
                 data = loaded;
             }
             let mut bytes = Vec::new();
@@ -558,7 +558,7 @@ impl Setup {
                 let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
             }
             // `CreditsManager::load` and `GlobalLanguage::init`.
-            let language = iron_dunes_data::language::language_file_name("English");
+            let language = oxide_hour_data::language::language_file_name("English");
             for name in [&b"Data\\INI\\Credits.ini"[..], &language] {
                 let mut bytes = Vec::new();
                 if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
@@ -567,11 +567,11 @@ impl Setup {
             }
             // `MapCache::updateCache`: the user data's maps join the
             // game's (`loadUserMaps`); the shell reads them from there.
-            if let Some(root) = iron_dunes_tools::lan_replay::user_data_dir() {
+            if let Some(root) = oxide_hour_tools::lan_replay::user_data_dir() {
                 // `MapFileHandling` marks the objects whose templates are
                 // tech buildings or preview supply sources.
-                let kinds = iron_dunes_data::map_cache::preview_kinds(&data.things);
-                let _ = iron_dunes_data::map_cache::scan_user_maps_with(
+                let kinds = oxide_hour_data::map_cache::preview_kinds(&data.things);
+                let _ = oxide_hour_data::map_cache::scan_user_maps_with(
                     &root,
                     &mut data.map_cache,
                     &kinds,
@@ -582,7 +582,7 @@ impl Setup {
                 // The game's own maps list only as multiplayer maps; a user
                 // map's list shows its other maps too (`populateMapListbox`
                 // with `isMultiplayer` FALSE, then TRUE).
-                let dir = iron_dunes_formats::vfs::USER_MAP_DIR;
+                let dir = oxide_hour_formats::vfs::USER_MAP_DIR;
                 let user = key
                     .get(..dir.len())
                     .is_some_and(|k| k.eq_ignore_ascii_case(dir));

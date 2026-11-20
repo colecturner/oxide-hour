@@ -5,11 +5,11 @@
 //! (`reference/ea-ThingFactory.cpp:169-196`, `:372-436`,
 //! `reference/ea-INIWater.cpp:89-109`, `reference/ea-Snow.cpp:126-146`).
 //! Skips when the replay corpus is not present.
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{IniErrorKind, LoadType};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::map_ini::load_map_ini;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{IniErrorKind, LoadType};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::map_ini::load_map_ini;
 use std::path::PathBuf;
 
 fn corpus() -> Option<PathBuf> {

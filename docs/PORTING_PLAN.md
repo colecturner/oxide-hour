@@ -78,19 +78,19 @@ The evidence that the logic matches retail:
   8-player games). The retail oracle keeps every frame's CRC for each one. All
   107 stock and 94 ShockWave crafted replays match retail to their end.
 - **Missions.** Retail records no single-player game, so
-  `iron-dunes-tools mission-crcs` and `tools/mission_oracle.sh` start each map
+  `oxide-hour-tools mission-crcs` and `tools/mission_oracle.sh` start each map
   with no input on both sides and compare every frame. All 45 stock and 7
   ShockWave mission maps match on Easy, Normal and Hard, to the mission's end
   or a frame limit (30,000 or 60,000). All 16 ShockWave mission maps also match
   at the default difficulty for at least their first 3,000 frames.
 - **Skirmish matrix.** `tools/skirmish_matrix.sh` runs 62 skirmish setups to
   their end with no stop (one known Hovercraft map error).
-- **LAN.** `tools/lan_soak_matrix.sh` and `iron-dunes-tools lan-soak` run 2-8
+- **LAN.** `tools/lan_soak_matrix.sh` and `oxide-hour-tools lan-soak` run 2-8
   peer games over simulated LAN, VPN and lossy links, with kills, rejoins and
   freezes, and must stay free of desyncs. Mixed games with the retail
   executable agree on every CRC (`tools/lan_retail_mixed.sh`).
 - **Client.** Simulation CRCs cannot see drawing bugs, so the client has its
-  own checks: `iron-dunes-viewer context-test`, scripted shell and game runs
+  own checks: `oxide-hour-viewer context-test`, scripted shell and game runs
   that take screenshots, and `tools/compare_retail.sh`, which scores the
   port's frame against retail's by SSIM (most scenes 0.90-0.99).
 

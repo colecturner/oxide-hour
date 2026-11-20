@@ -261,7 +261,7 @@ pub fn build_ai_base_defense_structure(
 /// on the x87 stack, which precision control does not round, so each
 /// product takes the rounded sine and the extended cosine.
 fn circle_build_position(base_center: [f32; 2], offset: [f32; 2], angle: f32) -> [f32; 3] {
-    use iron_dunes_core::fast_math::{x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext};
+    use oxide_hour_core::fast_math::{x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext};
     let (s_ext, c) = x87_sin_cos_ext(angle);
     let s = x87_round_to_f32(s_ext.hi, s_ext.lo);
     [

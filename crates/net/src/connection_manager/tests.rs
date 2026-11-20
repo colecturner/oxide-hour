@@ -20,7 +20,7 @@ fn relay_bit_masks_shift_like_x86() {
 fn game_info(humans: &[usize]) -> GameInfo {
     let mut info = GameInfo::default();
     for &slot in humans {
-        info.slots[slot].state = iron_dunes_formats::game_info::SlotState::Player;
+        info.slots[slot].state = oxide_hour_formats::game_info::SlotState::Player;
         info.slots[slot].name = "p".encode_utf16().collect();
         info.slots[slot].ip = 0x7f00_0001;
         info.slots[slot].port = 9000 + slot as u16;

@@ -11,8 +11,8 @@
 //! original `CachedFileInputStream`: a read past the end of the file copies
 //! what is left. Where that leaves the original reading uninitialized
 //! memory, this port returns an error instead.
-use iron_dunes_core::dict::{Dict, DictValue, DICT_MAX_LEN};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_core::dict::{Dict, DictValue, DICT_MAX_LEN};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
 use std::io;
 
 /// `DataChunkVersionType`.

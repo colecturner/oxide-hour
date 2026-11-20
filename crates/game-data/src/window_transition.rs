@@ -4,7 +4,7 @@
 // See LICENSE.md.
 //! `WindowTransition` blocks.
 use crate::fields::parse_lookup_list;
-use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_formats::ini::{Ini, IniErrorKind, IniResult, SEPS};
 
 /// `TransitionStyleNames`, indexed by style.
 pub const TRANSITION_STYLE_NAMES: [&str; 15] = [

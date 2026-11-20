@@ -35,8 +35,8 @@ use crate::player::Relationship;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use crate::weapon::{compute_bonus, WeaponStatus, BONUS_RATE_OF_FIRE};
-use iron_dunes_data::module::{JetAiUpdateModuleData, ModuleData};
-use iron_dunes_data::weapon::WEAPON_RELOAD_NAMES;
+use oxide_hour_data::module::{JetAiUpdateModuleData, ModuleData};
+use oxide_hour_data::weapon::WEAPON_RELOAD_NAMES;
 use std::f32::consts::PI;
 use std::io;
 
@@ -1848,12 +1848,12 @@ fn update_heli_flight(
 /// `intersectInfiniteLine2D`.
 fn intersect_infinite_line_2d(a: [f32; 3], ao: f32, c: [f32; 3], co: f32) -> Option<[f32; 2]> {
     let (bx, by) = (
-        a[0] + iron_dunes_core::fast_math::x87_cos(ao),
-        a[1] + iron_dunes_core::fast_math::x87_sin(ao),
+        a[0] + oxide_hour_core::fast_math::x87_cos(ao),
+        a[1] + oxide_hour_core::fast_math::x87_sin(ao),
     );
     let (dx, dy) = (
-        c[0] + iron_dunes_core::fast_math::x87_cos(co),
-        c[1] + iron_dunes_core::fast_math::x87_sin(co),
+        c[0] + oxide_hour_core::fast_math::x87_cos(co),
+        c[1] + oxide_hour_core::fast_math::x87_sin(co),
     );
     let denom = (bx - a[0]) * (dy - c[1]) - (by - a[1]) * (dx - c[0]);
     if denom == 0.0 {

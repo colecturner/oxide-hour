@@ -4,26 +4,26 @@
 // enter or leave it, while it holds anyone, or with an overlord-style
 // container. The want is the snapshot `ChinookAIUpdate::update` keeps in
 // `chinook_waiting`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, ChinookFlightStatus, CommandSource, ModuleState, SupplyTruckState,
 };
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::upgrade::on_build_complete;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::upgrade::on_build_complete;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -303,7 +303,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     let ModuleState::Ai(state) = &list.objects[object].modules[module].state else {
         unreachable!("an AI module")
@@ -311,7 +311,7 @@ fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiSt
     state
 }
 
-fn ai_state_mut(list: &mut ObjectList, object: usize) -> &mut iron_dunes_logic::module::AiState {
+fn ai_state_mut(list: &mut ObjectList, object: usize) -> &mut oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
         unreachable!("an AI module")

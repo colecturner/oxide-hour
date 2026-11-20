@@ -25,10 +25,10 @@ use crate::object::{
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{ModuleData, SpecialAbilityUpdateModuleData};
-use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{ModuleData, SpecialAbilityUpdateModuleData};
+use oxide_hour_data::special_power::SPECIAL_POWER_NAMES;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_BOX};
 use std::io;
 
 /// `SPECIAL_ABILITY_HUGE_DISTANCE`.

@@ -7,23 +7,23 @@
 //! attack ends. Retail's Gattling Cannon stops firing at a tank on a bridge
 //! three frames before the port did in 00-31-22 (frame 9524).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The first bridge layer (`LAYER_BRIDGE_1`, after `LAYER_GROUND`).
 const BRIDGE_LAYER: u8 = 2;
@@ -328,6 +328,6 @@ fn a_victim_high_over_the_ground_layer_skips_the_view_check() {
     // The same height on the ground layer is significantly airborne: the
     // structure does not count while the tank is up there. (Its locomotor
     // then sets it down on the ground, behind the structure.)
-    let (fired, _) = cannon_against_tank(iron_dunes_logic::object::LAYER_GROUND, true);
+    let (fired, _) = cannon_against_tank(oxide_hour_logic::object::LAYER_GROUND, true);
     assert!(fired, "a significantly airborne victim takes no view check");
 }

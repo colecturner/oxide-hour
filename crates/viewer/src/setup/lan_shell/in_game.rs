@@ -201,7 +201,7 @@ pub(super) fn draw_game_chat(frame: &mut crate::hud::HudFrame, w: f32, h: f32) {
 /// everyone (nobody is muted), else the slots whose players and ours are
 /// allies both ways, and ours.
 pub(super) fn chat_mask(live: &mut LiveFrame<'_, '_>, scope: ChatScope) -> i32 {
-    use iron_dunes_logic::player::Relationship;
+    use oxide_hour_logic::player::Relationship;
     let local = live.human;
     let mut mask = 0;
     for slot in 0..MAX_SLOTS {
@@ -340,9 +340,9 @@ impl NetStatus {
     /// any.
     pub(super) fn event(
         &mut self,
-        event: &iron_dunes_net::connection_manager::NetEvent,
+        event: &oxide_hour_net::connection_manager::NetEvent,
     ) -> Option<String> {
-        use iron_dunes_net::connection_manager::NetEvent;
+        use oxide_hour_net::connection_manager::NetEvent;
         match event {
             NetEvent::DisconnectScreenOn => {
                 self.disconnect_screen = true;

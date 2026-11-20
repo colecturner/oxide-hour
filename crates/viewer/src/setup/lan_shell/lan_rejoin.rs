@@ -2,7 +2,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Not in retail: the record that lets a viewer whose process died rejoin
-//! its LAN game ([`iron_dunes_tools::lan_game::rejoin_lan_game_with`]).
+//! its LAN game ([`oxide_hour_tools::lan_game::rejoin_lan_game_with`]).
 //!
 //! When a LAN game starts, its [`LanGameStart`] (the game, our slot, the
 //! seed and the negotiated profile) goes to `LanRejoin.txt` beside
@@ -17,9 +17,9 @@
 //! out (names as UTF-16 hex) so the rejoined game starts from exactly the
 //! `GameInfo` the dead process had, not from a reparsed options string.
 
-use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState, MAX_SLOTS};
-use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::profile::{Capabilities, NetProfile};
+use oxide_hour_formats::game_info::{GameInfo, GameSlot, SlotState, MAX_SLOTS};
+use oxide_hour_net::lan::api::LanGameStart;
+use oxide_hour_net::profile::{Capabilities, NetProfile};
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -290,8 +290,8 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_net::profile::Capabilities;
-    use iron_dunes_tools::lan_game::two_player_lan_game;
+    use oxide_hour_net::profile::Capabilities;
+    use oxide_hour_tools::lan_game::two_player_lan_game;
 
     fn start() -> LanGameStart {
         let mut game = two_player_lan_game(

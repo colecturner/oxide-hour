@@ -15,23 +15,23 @@
 //! target search (`DozerAIUpdate.cpp:885-928`), whose iterator order decides
 //! an exact-distance tie.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{DozerIdle, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{DozerIdle, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -243,7 +243,7 @@ fn dozer_state(list: &ObjectList, dozer: usize) -> &DozerIdle {
     state.dozer.as_ref().expect("a dozer's primary machine")
 }
 
-fn propaganda_inside(list: &ObjectList, tower: usize) -> Vec<iron_dunes_logic::object::ObjectId> {
+fn propaganda_inside(list: &ObjectList, tower: usize) -> Vec<oxide_hour_logic::object::ObjectId> {
     let module = list.objects[tower]
         .modules
         .iter()
@@ -317,8 +317,8 @@ fn sorted_ties_keep_reverse_discovery_order() {
 }
 
 type Pulse = (
-    iron_dunes_core::name_key::NameKey,
-    Option<iron_dunes_logic::object::ObjectId>,
+    oxide_hour_core::name_key::NameKey,
+    Option<oxide_hour_logic::object::ObjectId>,
 );
 
 /// The tower pulses of the last frame (`FxCause::PropagandaPulse`).
@@ -326,9 +326,9 @@ fn pulses(list: &ObjectList) -> Vec<Pulse> {
     list.fx_events
         .iter()
         .filter_map(|e| match e {
-            iron_dunes_logic::fx_events::FxEvent::Fx {
+            oxide_hour_logic::fx_events::FxEvent::Fx {
                 fx,
-                cause: iron_dunes_logic::fx_events::FxCause::PropagandaPulse,
+                cause: oxide_hour_logic::fx_events::FxCause::PropagandaPulse,
                 primary,
                 ..
             } => Some((*fx, *primary)),
@@ -359,7 +359,7 @@ fn each_scan_plays_the_pulse_and_the_upgraded_one_after_the_upgrade() {
             .upgrades
             .find(b"Upgrade_Prop", ctx.name_keys)
             .expect("the upgrade");
-        let mask = iron_dunes_logic::upgrade::template_mask(upgrade);
+        let mask = oxide_hour_logic::upgrade::template_mask(upgrade);
         let owner = ctx
             .players
             .players

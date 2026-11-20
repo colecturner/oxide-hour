@@ -12,7 +12,7 @@ use crate::death::{SpecialPowerCompletion, StructureCollapse};
 use crate::module::ModuleState;
 use crate::object::INVALID_ID;
 use crate::object_xfer::version;
-use iron_dunes_core::xfer::{Xfer, XferMode};
+use oxide_hour_core::xfer::{Xfer, XferMode};
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
@@ -98,7 +98,7 @@ fn special_power_completion_fields(xfer: &mut dyn Xfer, state: &mut ModuleState)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
 
     #[test]

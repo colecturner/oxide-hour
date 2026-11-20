@@ -18,17 +18,17 @@ use crate::player::Relationship;
 use crate::slow_death::DamageOut;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{activation_masks, controlling_player, module_data, template_mask};
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{
     BunkerBusterBehaviorModuleData, DieModuleData, DieMuxData,
     FireWeaponWhenDeadBehaviorModuleData, MobNexusContainModuleData, ModuleData,
     NeutronBlastBehaviorModuleData, OpenContainModuleData, RiderChangeContainModuleData,
     SpecialPowerCompletionDieModuleData, StructureCollapseUpdateModuleData,
     TransportContainModuleData,
 };
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
-use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_data::thing::{USE_EXP_VALUE_FOR_SKILL_VALUE, WEAPON_SET_NAMES};
+use oxide_hour_data::weapon::OBJECT_STATUS_NAMES;
 use std::io;
 
 /// `DISABLED_DEFAULT`, the typical disabledness from `DisabledTypes.h`.
@@ -820,13 +820,13 @@ fn scatter_to_nearby_position(
     let center = list.objects[container].position;
     let dist = ctx.random.real_f32(min_radius, max_radius);
     let (x, y) = (
-        iron_dunes_core::fast_math::x87_mul_ext(
+        oxide_hour_core::fast_math::x87_mul_ext(
             dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
         ) + center[0],
-        iron_dunes_core::fast_math::x87_mul_ext(
+        oxide_hour_core::fast_math::x87_mul_ext(
             dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
         ) + center[1],
     );
     let layer = list.objects[container].layer;
@@ -1472,7 +1472,7 @@ fn instant_death(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    d: &iron_dunes_data::module::InstantDeathBehaviorModuleData,
+    d: &oxide_hour_data::module::InstantDeathBehaviorModuleData,
     info: &DamageInfo,
 ) -> io::Result<()> {
     if !is_die_applicable(list, object, &d.die.die_mux, info) {
@@ -1582,7 +1582,7 @@ fn fx_list_die(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-    d: &iron_dunes_data::module::FxListDieModuleData,
+    d: &oxide_hour_data::module::FxListDieModuleData,
     info: &DamageInfo,
 ) {
     let executed = list.objects[object].modules[module]
@@ -1798,7 +1798,7 @@ fn create_crate_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    d: &iron_dunes_data::module::CreateCrateDieModuleData,
+    d: &oxide_hour_data::module::CreateCrateDieModuleData,
     info: &DamageInfo,
 ) -> io::Result<()> {
     if !is_die_applicable(list, object, &d.die.die_mux, info) {
@@ -1858,7 +1858,7 @@ fn create_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    template: &iron_dunes_data::crate_data::CrateTemplate,
+    template: &oxide_hour_data::crate_data::CrateTemplate,
     killer: Option<usize>,
 ) -> io::Result<()> {
     let (center, layer) = (list.objects[object].position, list.objects[object].layer);
@@ -1909,7 +1909,7 @@ fn create_object_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    d: &iron_dunes_data::module::CreateObjectDieModuleData,
+    d: &oxide_hour_data::module::CreateObjectDieModuleData,
     info: &DamageInfo,
 ) -> io::Result<()> {
     if !is_die_applicable(list, object, &d.die.die_mux, info) {
@@ -2014,7 +2014,7 @@ fn crush_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    d: &iron_dunes_data::module::CrushDieModuleData,
+    d: &oxide_hour_data::module::CrushDieModuleData,
     info: &DamageInfo,
 ) -> io::Result<()> {
     if !is_die_applicable(list, object, &d.die.die_mux, info)
@@ -2045,7 +2045,7 @@ fn crush_die(
 pub(crate) fn eject_pilot(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    ocl: Option<iron_dunes_core::name_key::NameKey>,
+    ocl: Option<oxide_hour_core::name_key::NameKey>,
     object: usize,
     source: Option<usize>,
 ) -> io::Result<()> {

@@ -3,29 +3,29 @@
 // in one go (`removeAllContained(FALSE)`), sets the team active and takes off;
 // `TransportsExit` adds `TAKEOFF_AND_EXIT` then `HEAD_OFF_MAP`. A transport
 // without a Chinook keeps `AIMoveAndEvacuateState` and its per-rider exits.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::evacuate::ai_move_to_and_evacuate;
-use iron_dunes_logic::ai::moving::ai_move_to_position;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::reinforce::do_create_reinforcements;
-use iron_dunes_logic::team::{CreateUnitsInfo, TeamFactory};
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::evacuate::ai_move_to_and_evacuate;
+use oxide_hour_logic::ai::moving::ai_move_to_position;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::reinforce::do_create_reinforcements;
+use oxide_hour_logic::team::{CreateUnitsInfo, TeamFactory};
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -240,7 +240,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .unwrap()
 }
 
-fn ai_of(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_of(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -532,10 +532,10 @@ fn a_chinook_not_landed_lands_before_it_evacuates() {
         let trooper = ctx.things.find_index(b"Trooper").unwrap();
         let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
         set_position(list, ctx, rider, [200.0, 200.0, 0.0]).unwrap();
-        iron_dunes_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
+        oxide_hour_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
         assert_eq!(list.objects[rider].contained_by, Some(chinook));
 
-        iron_dunes_logic::ai::evacuate::group_evacuate(
+        oxide_hour_logic::ai::evacuate::group_evacuate(
             list,
             ctx,
             &[chinook],
@@ -550,7 +550,7 @@ fn a_chinook_not_landed_lands_before_it_evacuates() {
         assert_eq!(
             ai_of(list, chinook).chinook_pending,
             Some((
-                iron_dunes_logic::module::AiCommand::Evacuate,
+                oxide_hour_logic::module::AiCommand::Evacuate,
                 CommandSource::Player
             ))
         );
@@ -604,7 +604,7 @@ fn install_script(
     let side = ctx.players.local;
     let mut sides: Vec<Option<&ScriptList>> = vec![None; side + 1];
     sides[side] = Some(&scripts);
-    list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+    list.scripts = Some(oxide_hour_logic::script_engine::new_map(
         &*ctx.teams,
         &mut *ctx.name_keys,
         &mut *ctx.random,
@@ -625,7 +625,7 @@ fn named_exit_all_lands_a_chinook_not_landed_before_it_evacuates() {
         let trooper = ctx.things.find_index(b"Trooper").unwrap();
         let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
         set_position(list, ctx, rider, [200.0, 200.0, 0.0]).unwrap();
-        iron_dunes_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
+        oxide_hour_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
 
         install_script(
             list,
@@ -648,7 +648,7 @@ fn named_exit_all_lands_a_chinook_not_landed_before_it_evacuates() {
         assert_eq!(
             ai_of(list, chinook).chinook_pending,
             Some((
-                iron_dunes_logic::module::AiCommand::Evacuate,
+                oxide_hour_logic::module::AiCommand::Evacuate,
                 CommandSource::Script
             ))
         );
@@ -683,7 +683,7 @@ fn a_landed_chinook_takes_off_before_it_docks() {
         let dock = new_object(list, ctx, hauler, Some(team), 0).unwrap();
         set_position(list, ctx, dock, [300.0, 200.0, 0.0]).unwrap();
         let module = ai_module(list, chinook);
-        iron_dunes_logic::ai::docking::ai_dock(list, ctx, chinook, module, dock, CommandSource::Ai)
+        oxide_hour_logic::ai::docking::ai_dock(list, ctx, chinook, module, dock, CommandSource::Ai)
             .unwrap();
         assert_eq!(
             status_of(list, chinook),
@@ -696,7 +696,7 @@ fn a_landed_chinook_takes_off_before_it_docks() {
         assert_eq!(
             ai_of(list, chinook).chinook_pending,
             Some((
-                iron_dunes_logic::module::AiCommand::Dock(list.objects[dock].id),
+                oxide_hour_logic::module::AiCommand::Dock(list.objects[dock].id),
                 CommandSource::Ai
             ))
         );

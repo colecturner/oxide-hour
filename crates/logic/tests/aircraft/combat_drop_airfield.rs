@@ -7,24 +7,24 @@
 // own layer; an airfield of the same player then admits it only when its
 // space is reserved or its template can reserve an available one
 // (reference/ea-ParkingPlaceBehavior.cpp:222-230).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_object;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_object;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -341,7 +341,7 @@ fn parking_space(
     list: &mut ObjectList,
     airfield: usize,
     module: usize,
-) -> &mut iron_dunes_logic::module::ParkingSpace {
+) -> &mut oxide_hour_logic::module::ParkingSpace {
     let ModuleState::ParkingPlace(state) = &mut list.objects[airfield].modules[module].state else {
         unreachable!("a parking place");
     };
@@ -399,7 +399,7 @@ fn a_friendly_airfield_with_a_free_space_accepts_the_drop() {
         let chinook = spawn(list, ctx, b"DropLifter", mine, [100.0, 100.0, 100.0]);
         assert_eq!(
             parking_space(list, airfield, module).object_in_space,
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
 
         // A built, empty and unreserved space is available for a template
@@ -426,7 +426,7 @@ fn an_airfield_controlled_by_another_player_is_refused_even_with_space() {
         // controlling player refuses it first.
         assert_eq!(
             parking_space(list, enemy_airfield, module).object_in_space,
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
 
         order(list, ctx, chinook, enemy_airfield).expect("a combat drop command");

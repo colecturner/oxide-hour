@@ -2,22 +2,22 @@
 // carrying a payload and a weapon fires that weapon at its target plus its
 // `DropOffset`, destroys the payload, and still leaves the map. The
 // contrast is the ordinary delivery, which puts the payload out.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::weapon::WeaponStatus;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::weapon::WeaponStatus;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -295,7 +295,7 @@ fn found(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> Option<u
 fn deliver_state(
     list: &ObjectList,
     object: usize,
-) -> Option<iron_dunes_logic::ai::deliver::DeliverState> {
+) -> Option<oxide_hour_logic::ai::deliver::DeliverState> {
     list.objects[object]
         .modules
         .iter()
@@ -333,7 +333,7 @@ fn a_fire_weapon_delivery_fires_and_destroys_its_payload() {
             }
             if let Some(plane) = found(list, ctx, b"NapalmPlane") {
                 if deliver_state(list, plane)
-                    == Some(iron_dunes_logic::ai::deliver::DeliverState::HeadOffMap)
+                    == Some(oxide_hour_logic::ai::deliver::DeliverState::HeadOffMap)
                 {
                     saw_head_off_map = true;
                 }

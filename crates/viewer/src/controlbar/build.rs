@@ -45,7 +45,7 @@ pub fn ocl_timer(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -
         .modules
         .iter()
         .find_map(|m| match &m.state {
-            iron_dunes_logic::module::ModuleState::Ocl(s) => Some(s),
+            oxide_hour_logic::module::ModuleState::Ocl(s) => Some(s),
             _ => None,
         })?;
     let now = ctx.frame;
@@ -67,7 +67,7 @@ pub(super) fn equivalent(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool
     }
     let things = ctx.things;
     let (ta, tb) = (&things.templates[a], &things.templates[b]);
-    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+    let from = |t: &oxide_hour_data::thing::ThingTemplate| {
         t.reskinned_from
             .as_deref()
             .and_then(|n| things.find_index(n))
@@ -160,7 +160,7 @@ pub(super) fn requires(
 }
 
 pub(super) fn is_kind(ctx: &NewObjectContext<'_>, template: usize, name: &str) -> bool {
-    let bit = iron_dunes_data::thing::KIND_OF_NAMES
+    let bit = oxide_hour_data::thing::KIND_OF_NAMES
         .iter()
         .position(|kind| *kind == name)
         .expect("a KindOf name");
@@ -178,7 +178,7 @@ pub fn build_bar(
     let o = &list.objects[object];
     let template = o.template;
     let player = client::controlling_player(list, ctx, object);
-    let production = iron_dunes_logic::production::production(list, ctx, object).cloned();
+    let production = oxide_hour_logic::production::production(list, ctx, object).cloned();
     let mut buttons = Vec::new();
     // `evaluateContextUI`: under construction wins, then a garrisonable
     // structure without a command set (`CB_CONTEXT_STRUCTURE_INVENTORY`),
@@ -190,7 +190,7 @@ pub fn build_bar(
         false
     };
     let inventory = (building && command_set_empty)
-        .then(|| iron_dunes_logic::contain::garrison_contain_max(list, ctx, object))
+        .then(|| oxide_hour_logic::contain::garrison_contain_max(list, ctx, object))
         .flatten();
     let ocl = (building && inventory.is_none())
         .then(|| ocl_timer(list, ctx, object))
@@ -270,7 +270,7 @@ pub fn build_bar(
     // `doTransportInventoryUI`: the exit commands past `getContainMax` are
     // hidden; the others take the riders in turn, and those left over stay
     // disabled with the scheme's marker image.
-    let transport_max = iron_dunes_logic::contain::client_contain_max(list, ctx, object);
+    let transport_max = oxide_hour_logic::contain::client_contain_max(list, ctx, object);
     let mut exits = 0;
     let mut riders = riders.peekable();
     for &(slot, b) in &slots {
@@ -450,7 +450,7 @@ pub(super) fn structure_inventory(
     fs: &mut FileSystem,
     buttons: &mut Vec<Button>,
 ) {
-    let riders = iron_dunes_logic::contain::garrison_riders(list, object)
+    let riders = oxide_hour_logic::contain::garrison_riders(list, object)
         .unwrap_or_else(|| client_action::contained(list, object));
     if let Some(exit) = ctx.commands.find_button(b"Command_StructureExit") {
         let shown = usize::try_from(contain_max)
@@ -528,7 +528,7 @@ pub(super) fn make_button(
     let mut needs = Vec::new();
     let mut empty_exit = false;
     let label_of =
-        |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
+        |b: &oxide_hour_data::command::CommandButton| short_name(&b.name).replace('_', " ");
     let (action, label) = if button.options & need_target != 0 {
         // `processCommandUI`: a button needing a target puts the bar
         // in its mode whatever its kind.
@@ -727,7 +727,7 @@ pub(super) fn lacks_science(ctx: &NewObjectContext<'_>, player: usize, b: usize)
     else {
         return false;
     };
-    power.required_science != iron_dunes_data::science::SCIENCE_INVALID
+    power.required_science != oxide_hour_data::science::SCIENCE_INVALID
         && !ctx.players.players[player].has_science(power.required_science)
 }
 

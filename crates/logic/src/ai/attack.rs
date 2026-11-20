@@ -46,10 +46,10 @@ use crate::weapon::{
     compute_bonus, fire_current_weapon_at_position, fire_weapon_at_object, Weapon, WeaponLock,
     WeaponStatus, BONUS_PRE_ATTACK, NO_MAX_SHOTS_LIMIT,
 };
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_PREFIRE_NAMES, WEAPON_RELOAD_NAMES};
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_data::weapon::{WeaponTemplate, WEAPON_PREFIRE_NAMES, WEAPON_RELOAD_NAMES};
 use std::io;
 
 /// A state's `StateReturnType`.

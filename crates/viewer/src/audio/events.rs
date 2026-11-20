@@ -1,6 +1,6 @@
 //! Sound triggers after each logic frame, without changing its state:
 //! - the logic's record of the effects it asked for
-//!   ([`iron_dunes_logic::fx_events`]): every `FXList::doFXObj` and
+//!   ([`oxide_hour_logic::fx_events`]): every `FXList::doFXObj` and
 //!   `doFXPos` of a death (`FXListDie`, `InstantDeathBehavior`, the slow
 //!   death and structure collapse phases, with the death type and list
 //!   the logic chose) and every weapon's `FireFX` or
@@ -12,10 +12,10 @@
 //! - each object's ambient sound for its body damage state
 //!   (`Drawable::startAmbientSound` with `getAmbientSoundByDamage`).
 
-use iron_dunes_data::fx_list::{FxListStore, FxNugget};
-use iron_dunes_logic::fx_events::FxEvent;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
+use oxide_hour_data::fx_list::{FxListStore, FxNugget};
+use oxide_hour_logic::fx_events::FxEvent;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +113,7 @@ pub type OwnedSound = (Vec<u8>, ObjectId, [f32; 3], Option<usize>);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     pub holder: ObjectId,
-    pub slot: iron_dunes_logic::fx_events::HeldSound,
+    pub slot: oxide_hour_logic::fx_events::HeldSound,
     pub start: Option<(Vec<u8>, ObjectId, [f32; 3], bool)>,
 }
 
@@ -167,7 +167,7 @@ pub struct Tracker {
 #[allow(clippy::too_many_arguments)]
 fn damage_fx_sounds(
     events: &[FxEvent],
-    store: &iron_dunes_data::damage_fx::DamageFxStore,
+    store: &oxide_hour_data::damage_fx::DamageFxStore,
     throttle: &mut HashMap<ObjectId, (usize, u32)>,
     frame: u32,
     fx_lists: &FxListStore,
@@ -368,7 +368,7 @@ impl Tracker {
         &mut self,
         list: &ObjectList,
         ctx: &NewObjectContext<'_>,
-        damage_fxs: Option<&iron_dunes_data::damage_fx::DamageFxStore>,
+        damage_fxs: Option<&oxide_hour_data::damage_fx::DamageFxStore>,
         audible: bool,
     ) -> FrameSounds {
         let now = ctx.frame.saturating_sub(1);
@@ -581,13 +581,13 @@ impl Tracker {
                     .behavior_modules
                     .iter()
                     .find_map(|n| match &ctx.things.module_data[n.data].data {
-                        iron_dunes_data::module::ModuleData::MissileAiUpdate(d) => {
+                        oxide_hour_data::module::ModuleData::MissileAiUpdate(d) => {
                             Some(d.ignition_fx)
                         }
                         _ => None,
                     })
                     .flatten();
-                let player = iron_dunes_logic::client::controlling_player(list, ctx, index);
+                let player = oxide_hour_logic::client::controlling_player(list, ctx, index);
                 let gate = FxGate::Obj(object.id);
                 fx_sounds(
                     ctx.fx_lists,
@@ -632,8 +632,8 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_data::fx_list::{FxList, SoundFx};
-    use iron_dunes_logic::fx_events::FxCause;
+    use oxide_hour_data::fx_list::{FxList, SoundFx};
+    use oxide_hour_logic::fx_events::FxCause;
 
     /// A list played on an object carries `doFXObj`'s test of that object,
     /// one played at a position `doFXPos`'s test of its cell, and a
@@ -717,7 +717,7 @@ mod tests {
     /// its cell's shroud test; a victim still there keeps its own test.
     #[test]
     fn damage_fx_on_a_victim_destroyed_that_frame_still_sounds() {
-        use iron_dunes_data::damage_fx::{DamageFx, DamageFxStore, Dfx};
+        use oxide_hour_data::damage_fx::{DamageFx, DamageFxStore, Dfx};
         let mut lists = FxListStore::default();
         lists.lists.insert(
             7,

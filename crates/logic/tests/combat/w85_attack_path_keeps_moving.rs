@@ -12,31 +12,31 @@
 // A first attack that already passes the exit check would ask for that path
 // itself and make the outer attack's request a "too soon" one, which clears
 // the locomotor goal and waits two seconds.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::guard::ai_guard;
-use iron_dunes_logic::ai::hunt::ai_hunt;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::guard::ai_guard;
+use oxide_hour_logic::ai::hunt::ai_hunt;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, CommandSource, GuardMode, GuardStage, GuardState, GuardTarget, LocomotorGoalType,
     ModuleState,
 };
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::pathfind::path::Path;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::pathfind::path::Path;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -225,11 +225,11 @@ fn spawn(
 ) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, Some(team), 0).unwrap();
-    iron_dunes_logic::object::set_position(list, ctx, object, pos).unwrap();
+    oxide_hour_logic::object::set_position(list, ctx, object, pos).unwrap();
     object
 }
 
-fn ai(list: &ObjectList, object: usize, module: usize) -> &iron_dunes_logic::module::AiState {
+fn ai(list: &ObjectList, object: usize, module: usize) -> &oxide_hour_logic::module::AiState {
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
         _ => unreachable!("an AI module"),
@@ -265,11 +265,11 @@ fn an_already_failed_inner_guard_does_not_request_a_second_attack_path() {
         // freshly requested one. The path is old enough for a new request to
         // be queued rather than deferred.
         let mut path = Path::default();
-        path.prepend_node([100.0, 100.0, 0.0], iron_dunes_logic::object::LAYER_GROUND);
+        path.prepend_node([100.0, 100.0, 0.0], oxide_hour_logic::object::LAYER_GROUND);
         path.append_node(
             path.last().expect("a node"),
             [100.0, 300.0, 0.0],
-            iron_dunes_logic::object::LAYER_GROUND,
+            oxide_hour_logic::object::LAYER_GROUND,
         );
         {
             let ModuleState::Ai(state) = &mut list.objects[shooter].modules[module].state else {
@@ -299,11 +299,11 @@ fn an_already_failed_inner_guard_does_not_request_a_second_attack_path() {
         // the outer attack's request is queued rather than deferred.
         update_objects(list, ctx).unwrap();
         let mut aged = Path::default();
-        aged.prepend_node([100.0, 100.0, 0.0], iron_dunes_logic::object::LAYER_GROUND);
+        aged.prepend_node([100.0, 100.0, 0.0], oxide_hour_logic::object::LAYER_GROUND);
         aged.append_node(
             aged.last().expect("a node"),
             [100.0, 300.0, 0.0],
-            iron_dunes_logic::object::LAYER_GROUND,
+            oxide_hour_logic::object::LAYER_GROUND,
         );
         {
             let ModuleState::Ai(state) = &mut list.objects[shooter].modules[module].state else {
@@ -361,11 +361,11 @@ fn a_new_attack_asks_for_its_path_while_the_previous_move_waits() {
         let module = pathfind::ai_module(list, shooter).expect("an AI module");
 
         let mut old = Path::default();
-        old.prepend_node([100.0, 100.0, 0.0], iron_dunes_logic::object::LAYER_GROUND);
+        old.prepend_node([100.0, 100.0, 0.0], oxide_hour_logic::object::LAYER_GROUND);
         old.append_node(
             old.last().expect("a node"),
             [100.0, 300.0, 0.0],
-            iron_dunes_logic::object::LAYER_GROUND,
+            oxide_hour_logic::object::LAYER_GROUND,
         );
         {
             let ModuleState::Ai(state) = &mut list.objects[shooter].modules[module].state else {
@@ -427,11 +427,11 @@ fn a_hunt_attack_asks_for_its_path_while_the_previous_move_waits() {
         // The unit still moves along an old path and waits for the queued
         // search of its previous move.
         let mut old = Path::default();
-        old.prepend_node([100.0, 100.0, 0.0], iron_dunes_logic::object::LAYER_GROUND);
+        old.prepend_node([100.0, 100.0, 0.0], oxide_hour_logic::object::LAYER_GROUND);
         old.append_node(
             old.last().expect("a node"),
             [100.0, 300.0, 0.0],
-            iron_dunes_logic::object::LAYER_GROUND,
+            oxide_hour_logic::object::LAYER_GROUND,
         );
         {
             let ModuleState::Ai(state) = &mut list.objects[shooter].modules[module].state else {

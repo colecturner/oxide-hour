@@ -758,82 +758,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iron-dunes-core"
-version = "1.0.0"
-
-[[package]]
-name = "iron-dunes-data"
-version = "1.0.0"
-dependencies = [
- "iron-dunes-core",
- "iron-dunes-formats",
-]
-
-[[package]]
-name = "iron-dunes-formats"
-version = "1.0.0"
-dependencies = [
- "iron-dunes-core",
-]
-
-[[package]]
-name = "iron-dunes-logic"
-version = "1.0.0"
-dependencies = [
- "iron-dunes-core",
- "iron-dunes-data",
- "iron-dunes-formats",
- "iron-dunes-map",
-]
-
-[[package]]
-name = "iron-dunes-map"
-version = "1.0.0"
-dependencies = [
- "iron-dunes-core",
- "iron-dunes-data",
- "iron-dunes-formats",
-]
-
-[[package]]
-name = "iron-dunes-net"
-version = "1.0.0"
-dependencies = [
- "iron-dunes-formats",
-]
-
-[[package]]
-name = "iron-dunes-tools"
-version = "1.0.0"
-dependencies = [
- "iron-dunes-core",
- "iron-dunes-data",
- "iron-dunes-formats",
- "iron-dunes-logic",
- "iron-dunes-map",
- "iron-dunes-net",
-]
-
-[[package]]
-name = "iron-dunes-viewer"
-version = "1.0.0"
-dependencies = [
- "ab_glyph",
- "cpal",
- "iron-dunes-core",
- "iron-dunes-data",
- "iron-dunes-formats",
- "iron-dunes-logic",
- "iron-dunes-map",
- "iron-dunes-net",
- "iron-dunes-tools",
- "pollster",
- "softbuffer",
- "wgpu",
- "winit",
-]
-
-[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1518,6 +1442,82 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
 dependencies = [
  "ttf-parser",
+]
+
+[[package]]
+name = "oxide-hour-core"
+version = "1.0.0"
+
+[[package]]
+name = "oxide-hour-data"
+version = "1.0.0"
+dependencies = [
+ "oxide-hour-core",
+ "oxide-hour-formats",
+]
+
+[[package]]
+name = "oxide-hour-formats"
+version = "1.0.0"
+dependencies = [
+ "oxide-hour-core",
+]
+
+[[package]]
+name = "oxide-hour-logic"
+version = "1.0.0"
+dependencies = [
+ "oxide-hour-core",
+ "oxide-hour-data",
+ "oxide-hour-formats",
+ "oxide-hour-map",
+]
+
+[[package]]
+name = "oxide-hour-map"
+version = "1.0.0"
+dependencies = [
+ "oxide-hour-core",
+ "oxide-hour-data",
+ "oxide-hour-formats",
+]
+
+[[package]]
+name = "oxide-hour-net"
+version = "1.0.0"
+dependencies = [
+ "oxide-hour-formats",
+]
+
+[[package]]
+name = "oxide-hour-tools"
+version = "1.0.0"
+dependencies = [
+ "oxide-hour-core",
+ "oxide-hour-data",
+ "oxide-hour-formats",
+ "oxide-hour-logic",
+ "oxide-hour-map",
+ "oxide-hour-net",
+]
+
+[[package]]
+name = "oxide-hour-viewer"
+version = "1.0.0"
+dependencies = [
+ "ab_glyph",
+ "cpal",
+ "oxide-hour-core",
+ "oxide-hour-data",
+ "oxide-hour-formats",
+ "oxide-hour-logic",
+ "oxide-hour-map",
+ "oxide-hour-net",
+ "oxide-hour-tools",
+ "pollster",
+ "softbuffer",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

@@ -3,19 +3,19 @@
 // `SUBDUAL_UNRESISTABLE` damage from no source
 // (`reference/ea-CreateObjectDie.cpp:107-124`). A GLA sneak attack start
 // that dies subdued makes a tunnel that is subdued as it appears, so its AI and turret sit out until the damage heals away.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 // The stock start and tunnel bodies (`SubdualDamageCap = 1200` over 1000
 // health), with the start's subdual healing slowed so the cap is still
@@ -150,7 +150,7 @@ fn a_subdued_start_makes_a_subdued_tunnel() {
         .unwrap();
     let start = new_object(&mut list, &mut ctx, thing, own, 0).unwrap();
     let start_id = list.objects[start].id;
-    let subdual = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    let subdual = oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|&n| n == "SUBDUAL_MISSILE")
         .unwrap();
@@ -169,7 +169,7 @@ fn a_subdued_start_makes_a_subdued_tunnel() {
 
     // Then it is shot down from 1000 health, as crafted batch 8's m7
     // start was (its last hit took it from 52.5).
-    let explosion = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    let explosion = oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|&n| n == "EXPLOSION")
         .unwrap();

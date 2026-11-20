@@ -95,10 +95,10 @@ pub(super) fn pose_module(
 pub(super) fn pose_with_turrets(
     skeleton: &crate::models::Skeleton,
     info: Option<&ModelConditionInfo>,
-    name_keys: &iron_dunes_core::name_key::NameKeyGenerator,
+    name_keys: &oxide_hour_core::name_key::NameKeyGenerator,
     angles: [(f32, f32); 2],
     root: &Rows,
-    played: Option<(&iron_dunes_formats::w3d_anim::Animation, f32)>,
+    played: Option<(&oxide_hour_formats::w3d_anim::Animation, f32)>,
     out: &mut Vec<Rows>,
 ) {
     out.clear();
@@ -131,7 +131,7 @@ impl Effects {
         library: &ModelLibrary,
         animator: &Animator,
         index: usize,
-        loc: &iron_dunes_data::module::FxLocInfo,
+        loc: &oxide_hour_data::module::FxLocInfo,
     ) -> [f32; 3] {
         if !loc.is_bone {
             return loc.loc;
@@ -270,7 +270,7 @@ mod pose_tests {
             ],
             names: vec![b"root".to_vec(), b"turret".to_vec(), b"muzzle".to_vec()],
         };
-        let mut name_keys = iron_dunes_core::name_key::NameKeyGenerator::default();
+        let mut name_keys = oxide_hour_core::name_key::NameKeyGenerator::default();
         let mut info = ModelConditionInfo::default();
         info.turrets[0].angle_key = name_keys.name_to_key(b"turret");
         let root = translate(100.0, 50.0, 0.0);
@@ -313,10 +313,10 @@ pub(super) fn wheels_airborne_draw(state: &mut (u32, u32), airborne: bool) {
 /// whose appearance `calcPhysicsXform` gives the wheels' physics
 /// (`LOCO_WHEELS_FOUR`, `LOCO_MOTORCYCLE`).
 pub(super) fn suspended_wheels(
-    o: &iron_dunes_logic::object::Object,
+    o: &oxide_hour_logic::object::Object,
     ctx: &NewObjectContext<'_>,
 ) -> bool {
-    use iron_dunes_data::locomotor::APPEARANCE_NAMES;
+    use oxide_hour_data::locomotor::APPEARANCE_NAMES;
     let Some(ai) = o.modules.iter().rev().find_map(|m| match &m.state {
         ModuleState::Ai(ai) => Some(ai),
         _ => None,

@@ -263,7 +263,7 @@ in `ScriptEngine::xfer`. The port answered true at once;
 `HAS_FINISHED_SPEECH Taunts_Stealth095` (141 frames) is first asked on
 frame 92, so retail reaches DEFEAT on 233, where the port defeated on
 92. `getAudioLengthMS` is read by the host
-(`iron_dunes_tools::audio_length`): a WAVE's `data` bytes times 1000
+(`oxide_hour_tools::audio_length`): a WAVE's `data` bytes times 1000
 over its average bytes per second, whole milliseconds (for IMA ADPCM
 the block count, not the `fact` sample count); an MP3's decoded
 samples; the attack, sound and decay files' lengths summed.

@@ -10,24 +10,24 @@
 //! Weapon values follow the stock 1.04 shape: a leech-range weapon with a
 //! short attack range and a fast shot. A plain gun of the same range is the
 //! contrast: it must still chase a target beyond that range.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::{fire_current_weapon_at_position, Weapon};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::{fire_current_weapon_at_position, Weapon};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionGLA

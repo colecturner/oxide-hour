@@ -1,26 +1,26 @@
 // `JetSlowDeathBehavior`: an airborne jet crashes through its OCL phases and
 // is destroyed, while one on the ground or at deck height only leaves debris.
 // Client FX and the looping audio are omitted.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{JetSlowDeathBehaviorModuleData, ModuleData};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy::process_destroy_list;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{JetSlowDeathBehaviorModuleData, ModuleData};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy::process_destroy_list;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::weapon::WeaponStatus;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::weapon::WeaponStatus;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -362,7 +362,7 @@ fn jet_module(list: &ObjectList, jet: usize) -> usize {
         .expect("a JetSlowDeathBehavior")
 }
 
-fn jet_state(list: &ObjectList, jet: usize) -> &iron_dunes_logic::slow_death::JetState {
+fn jet_state(list: &ObjectList, jet: usize) -> &oxide_hour_logic::slow_death::JetState {
     let module = jet_module(list, jet);
     let ModuleState::SlowDeath(state) = &list.objects[jet].modules[module].state else {
         unreachable!("a JetSlowDeathBehavior")
@@ -566,7 +566,7 @@ fn a_ground_or_deck_height_death_only_scatters_debris() {
 /// for a nugget without one.
 #[test]
 fn an_ocl_nuggets_particle_system_is_recorded_for_its_object() {
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_logic::fx_events::FxEvent;
     with_game(|list, ctx| {
         let team = some_team(ctx);
         let grounded = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 0.0]);
@@ -605,7 +605,7 @@ fn an_ocl_nuggets_particle_system_is_recorded_for_its_object() {
 /// without one notes nothing. The record changes no state.
 #[test]
 fn damage_to_a_body_with_damage_fx_is_recorded_for_the_client() {
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_logic::fx_events::FxEvent;
     with_game(|list, ctx| {
         let team = some_team(ctx);
         let bunker = spawn(list, ctx, b"Bunker", team, [100.0, 100.0, 0.0]);
@@ -647,8 +647,8 @@ fn damage_to_a_body_with_damage_fx_is_recorded_for_the_client() {
 /// structure hit before a dozer gave China's `BASEUNDERATTACK`).
 #[test]
 fn damage_dealt_is_noted_for_the_radar_in_the_order_dealt() {
-    use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+    use oxide_hour_logic::fx_events::FxEvent;
     with_game(|list, ctx| {
         let team = some_team(ctx);
         let bunker = spawn(list, ctx, b"Bunker", team, [100.0, 100.0, 0.0]);

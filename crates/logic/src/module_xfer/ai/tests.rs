@@ -3,7 +3,7 @@
 use super::port::{Blank, Sx};
 use super::*;
 use crate::module::{AttackStage, AttackState, GuardStage, GuardState, HuntState};
-use iron_dunes_core::xfer::{XferLoad, XferSave};
+use oxide_hour_core::xfer::{XferLoad, XferSave};
 use std::io::Cursor;
 
 fn save(f: impl FnOnce(&mut dyn Xfer) -> io::Result<()>) -> Vec<u8> {

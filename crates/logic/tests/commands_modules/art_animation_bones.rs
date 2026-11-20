@@ -2,7 +2,7 @@
 //! morph animations, short orientation channels, and bridge models
 //! without a hierarchy or whose left piece is not a mesh.
 
-use iron_dunes_logic::art::{fast_acos, fast_sin, fast_slerp, ArtLibrary, Matrix3D};
+use oxide_hour_logic::art::{fast_acos, fast_sin, fast_slerp, ArtLibrary, Matrix3D};
 
 fn chunk(id: u32, sub: bool, data: &[u8]) -> Vec<u8> {
     let mut out = id.to_le_bytes().to_vec();

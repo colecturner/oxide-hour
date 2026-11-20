@@ -377,7 +377,7 @@ fn enter_stage(
 
 /// `isAllowPassthroughType`.
 fn passthrough(list: &ObjectList, ctx: &NewObjectContext<'_>, goal: usize, dock_at: usize) -> bool {
-    use iron_dunes_data::module::ModuleData;
+    use oxide_hour_data::module::ModuleData;
     match crate::upgrade::module_data(list, ctx, goal, dock_at) {
         Some(ModuleData::SupplyWarehouseDockUpdate(d)) => d.dock.is_allow_passthrough,
         Some(ModuleData::SupplyCenterDockUpdate(d)) => d.dock.is_allow_passthrough,

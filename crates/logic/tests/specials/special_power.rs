@@ -1,25 +1,25 @@
 // `SpecialPowerModule`'s timer: shared powers fall back to the module's own
 // fields when no controlling player is at hand, and otherwise share one
 // player frame.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::special_power::{do_special_power, SpecialPowerTimer, UplinkStatus};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::special_power::{do_special_power, SpecialPowerTimer, UplinkStatus};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -211,7 +211,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -350,7 +350,7 @@ fn install_script(
         )],
         groups: Vec::new(),
     };
-    list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+    list.scripts = Some(oxide_hour_logic::script_engine::new_map(
         &*ctx.teams,
         &mut *ctx.name_keys,
         &mut *ctx.random,
@@ -566,7 +566,7 @@ fn a_science_wake_makes_a_shared_power_ready_now() {
             )],
             groups: Vec::new(),
         };
-        list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+        list.scripts = Some(oxide_hour_logic::script_engine::new_map(
             &*ctx.teams,
             &mut *ctx.name_keys,
             &mut *ctx.random,
@@ -613,7 +613,7 @@ fn a_brownout_a_new_object_brings_does_not_pause_its_own_powers() {
         // Power returning unpauses only what was paused: the cannon's
         // ready frame does not move (MD_CHI05_Intro's particle cannons).
         ctx.frame = 400;
-        iron_dunes_logic::energy::adjust_power(list, ctx, human, 5, true);
+        oxide_hour_logic::energy::adjust_power(list, ctx, human, 5, true);
         assert_eq!(list.objects[cannon].disabled_mask, 0);
         assert_eq!(timer(list, cannon).paused_count, 0);
         assert_eq!(timer(list, cannon).available_on_frame, 100);

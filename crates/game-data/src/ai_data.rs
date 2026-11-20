@@ -10,8 +10,8 @@ use crate::fields::{
     LOGICFRAMES_PER_SECOND,
 };
 use crate::science::{scan_science, ScienceStore, ScienceType};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType};
 
 /// `MAX_AI_UPGRADES`: the sciences a skill set holds.
 pub const MAX_AI_UPGRADES: usize = 20;

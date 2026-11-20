@@ -6,8 +6,8 @@
 //! `Animation` blocks (2D animation templates).
 use crate::fields::duration_msecs_to_frames;
 use crate::image::ImageCollection;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_unsigned_int, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{scan_unsigned_int, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `Anim2DModeNames`, indexed by `Anim2DMode` (`NONE` being
 /// `ANIM_2D_INVALID`).

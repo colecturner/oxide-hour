@@ -1,4 +1,4 @@
-use iron_dunes_formats::ini::scan_percent_to_real;
+use oxide_hour_formats::ini::scan_percent_to_real;
 
 /// `INI::scanPercentToReal` divides by `100.0f` in the source, but the retail
 /// compiler emits a multiply by the `Real` reciprocal `0.01f`. The oracle

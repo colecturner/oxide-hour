@@ -13,8 +13,8 @@ use crate::fields::{
 use crate::fx_list::FxListStore;
 use crate::radius_decal::{self, RadiusDecalTemplate, SHADOW_NAMES};
 use crate::weapon::WeaponStore;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_int, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{scan_int, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `TheWeaponSlotTypeNamesLookupList`, in `WeaponSlotType` order.

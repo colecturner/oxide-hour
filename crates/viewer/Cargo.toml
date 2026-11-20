@@ -1,5 +1,5 @@
 [package]
-name = "iron-dunes-viewer"
+name = "oxide-hour-viewer"
 version.workspace = true
 edition.workspace = true
 license-file = "../../LICENSE.md"
@@ -7,13 +7,13 @@ publish.workspace = true
 
 [dependencies]
 ab_glyph = "0.2.32"
-iron-dunes-core = { path = "../engine-core" }
-iron-dunes-data = { path = "../game-data" }
-iron-dunes-formats = { path = "../formats" }
-iron-dunes-logic = { path = "../logic" }
-iron-dunes-map = { path = "../map" }
-iron-dunes-net = { path = "../net" }
-iron-dunes-tools = { path = "../port-tools" }
+oxide-hour-core = { path = "../engine-core" }
+oxide-hour-data = { path = "../game-data" }
+oxide-hour-formats = { path = "../formats" }
+oxide-hour-logic = { path = "../logic" }
+oxide-hour-map = { path = "../map" }
+oxide-hour-net = { path = "../net" }
+oxide-hour-tools = { path = "../port-tools" }
 pollster = "0.4.0"
 softbuffer = "0.4.8"
 wgpu = "25.0.2"

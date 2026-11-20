@@ -30,14 +30,14 @@
 
 use super::bank::AudioRandom;
 use super::filter::controlling_player;
-use iron_dunes_data::eva::{Eva as EvaInfos, EVA_MESSAGE_NAMES};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::{ThingTemplate, KIND_OF_NAMES, RADAR_PRIORITY_NAMES};
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_data::eva::{Eva as EvaInfos, EVA_MESSAGE_NAMES};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::{ThingTemplate, KIND_OF_NAMES, RADAR_PRIORITY_NAMES};
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::player::Relationship;
+use oxide_hour_logic::player::Relationship;
 use std::collections::HashMap;
 
 pub const EVA_COUNT: usize = EVA_MESSAGE_NAMES.len();
@@ -373,11 +373,11 @@ pub enum UiNote {
 /// The community `Pathfinder::forceCleanCells` messages among a frame's
 /// events: every player is told.
 fn failover_notes<'a>(
-    events: impl Iterator<Item = &'a iron_dunes_logic::fx_events::FxEvent>,
+    events: impl Iterator<Item = &'a oxide_hour_logic::fx_events::FxEvent>,
 ) -> Vec<UiNote> {
     events
         .filter_map(|e| match *e {
-            iron_dunes_logic::fx_events::FxEvent::PathfindingFailover { frame } => {
+            oxide_hour_logic::fx_events::FxEvent::PathfindingFailover { frame } => {
                 Some(UiNote::PathfindingFailover(frame))
             }
             _ => None,
@@ -394,9 +394,9 @@ fn superweapon_launched(
     local: usize,
     eva: &mut Eva,
 ) {
-    use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
+    use oxide_hour_data::special_power::SPECIAL_POWER_NAMES;
     for event in list.fx_events.iter() {
-        let iron_dunes_logic::fx_events::FxEvent::SuperweaponLaunched {
+        let oxide_hour_logic::fx_events::FxEvent::SuperweaponLaunched {
             power_type,
             player,
             team,
@@ -462,7 +462,7 @@ fn on_radar(template: &ThingTemplate, ctx: &NewObjectContext<'_>) -> bool {
     priority != not_on_radar
 }
 
-fn active_body(object: &Object) -> Option<&iron_dunes_logic::body::ActiveBody> {
+fn active_body(object: &Object) -> Option<&oxide_hour_logic::body::ActiveBody> {
     object.modules.iter().find_map(|m| match &m.state {
         ModuleState::ActiveBody(b) => Some(b),
         _ => None,
@@ -508,7 +508,7 @@ impl Watch {
         ctx: &NewObjectContext<'_>,
         local: usize,
         eva: &mut Eva,
-        misc: &iron_dunes_data::audio::MiscAudio,
+        misc: &oxide_hour_data::audio::MiscAudio,
     ) -> Vec<Notice> {
         let now = ctx.frame.saturating_sub(1);
         let mut out = Vec::new();
@@ -523,7 +523,7 @@ impl Watch {
         // `attemptDamage`'s under-attack events, in the order dealt: the
         // radar's suppression lets the first of a frame's hits through.
         for event in list.fx_events.iter() {
-            let iron_dunes_logic::fx_events::FxEvent::UnderAttack {
+            let oxide_hour_logic::fx_events::FxEvent::UnderAttack {
                 template,
                 team,
                 player,
@@ -589,7 +589,7 @@ impl Watch {
                     let Some(upgrade) = ctx.upgrades.templates.get(u) else {
                         continue;
                     };
-                    let mask = iron_dunes_logic::upgrade::template_mask(upgrade);
+                    let mask = oxide_hour_logic::upgrade::template_mask(upgrade);
                     let done = object.upgrades_completed & mask != 0
                         || players
                             .get(player)
@@ -662,12 +662,12 @@ impl Watch {
         ctx: &NewObjectContext<'_>,
         local: usize,
         eva: &mut Eva,
-        misc: &iron_dunes_data::audio::MiscAudio,
+        misc: &oxide_hour_data::audio::MiscAudio,
         out: &mut Vec<Notice>,
     ) {
         let now = ctx.frame.saturating_sub(1);
         for event in list.fx_events.iter() {
-            let iron_dunes_logic::fx_events::FxEvent::StealthRevealed {
+            let oxide_hour_logic::fx_events::FxEvent::StealthRevealed {
                 position,
                 detector_player,
                 target_player,
@@ -762,7 +762,7 @@ impl Watch {
         local: usize,
         ctx: &NewObjectContext<'_>,
         eva: &mut Eva,
-        misc: &iron_dunes_data::audio::MiscAudio,
+        misc: &oxide_hour_data::audio::MiscAudio,
         out: &mut Vec<Notice>,
     ) {
         let now = ctx.frame.saturating_sub(1);
@@ -809,7 +809,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_data::eva::{EvaCheckInfo, EvaSideSounds};
+    use oxide_hour_data::eva::{EvaCheckInfo, EvaSideSounds};
 
     fn infos() -> EvaInfos {
         let info = |name: &str, priority: u32, between: u32, expire: u32| EvaCheckInfo {
@@ -929,7 +929,7 @@ mod tests {
 
     #[test]
     fn a_pathfinding_failover_is_told_with_its_frame() {
-        use iron_dunes_logic::fx_events::FxEvent;
+        use oxide_hour_logic::fx_events::FxEvent;
         let events = [
             FxEvent::MiscSoundAt {
                 field: "AllCheerSound",

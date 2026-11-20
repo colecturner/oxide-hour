@@ -11,8 +11,8 @@ use crate::fields::{
 };
 use crate::fx_list::FxListStore;
 use crate::player_template::VETERANCY_NAMES;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{
     scan_int, scan_percent_to_real, FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS,
     SEPS_COLON,
 };

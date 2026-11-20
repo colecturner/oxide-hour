@@ -31,11 +31,11 @@
 //! environment.
 
 use crate::models::{ModelInstance, Rows};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::player::Relationship;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_logic::player::Relationship;
 use std::collections::{HashMap, HashSet};
 
 /// `ObjectShroudStatus`, in its order.

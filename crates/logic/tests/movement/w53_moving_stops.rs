@@ -5,27 +5,27 @@
 // 2149-2195, 6221-6280; reference/ea-AIUpdate.cpp:2888-2920,
 // 3351-3410, 3582-3620, 3735-3800; reference/ea-StateMachine.cpp:563-650;
 // reference/ea-AIStateMachine.h:160-166.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::{ai_enter, ai_move_away_from_unit, ai_move_to_position};
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::locomotor::ALLOW_INVALID_POSITION;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiMachine, AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::{ai_enter, ai_move_away_from_unit, ai_move_to_position};
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::locomotor::ALLOW_INVALID_POSITION;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiMachine, AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionChina
@@ -169,7 +169,7 @@ where
         ..WorldHeightMap::default()
     };
     let mut terrain = Terrain::new(&height_map, &[], false);
-    let waypoints: Vec<iron_dunes_map::terrain_logic::Waypoint> = Vec::new();
+    let waypoints: Vec<oxide_hour_map::terrain_logic::Waypoint> = Vec::new();
     terrain.waypoints = &waypoints;
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
@@ -259,7 +259,7 @@ fn an_immobile_units_enter_fails_and_clears_its_enter_flags() {
         let unit = spawn(list, ctx, b"Rifleman", team, [100.0, 100.0, 0.0]);
         let module = ai_module(list, unit);
         assert!(
-            iron_dunes_logic::ai::guard::can_enter_object(
+            oxide_hour_logic::ai::guard::can_enter_object(
                 list,
                 ctx,
                 unit,
@@ -404,7 +404,7 @@ fn a_flight_decks_move_to_position_is_handled_by_its_own_command() {
 /// (`reference/ea-AIUpdate.cpp:3351-3380`, `AIStates.cpp:927-970`).
 #[test]
 fn an_ai_move_of_a_busy_unit_does_not_wake_it() {
-    use iron_dunes_logic::update::{Phase, UpdateRef};
+    use oxide_hour_logic::update::{Phase, UpdateRef};
 
     with_game(|list, ctx, team| {
         let unit = spawn(list, ctx, b"Trooper", team, [55.0, 205.0, 0.0]);
@@ -448,7 +448,7 @@ fn an_ai_move_of_a_busy_unit_does_not_wake_it() {
 
 #[test]
 fn a_unit_already_under_motive_force_takes_the_moving_condition_as_its_move_begins() {
-    let moving = iron_dunes_logic::art::condition_bit("MOVING");
+    let moving = oxide_hour_logic::art::condition_bit("MOVING");
     with_game(|list, ctx, team| {
         let still = spawn(list, ctx, b"Rover", team, [55.0, 205.0, 0.0]);
         let pushed = spawn(list, ctx, b"Rover", team, [55.0, 255.0, 0.0]);

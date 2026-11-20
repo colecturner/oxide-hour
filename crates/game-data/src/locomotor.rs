@@ -9,8 +9,8 @@ use crate::fields::{
     parse_acceleration_real, parse_angle_real, parse_angular_velocity_real, parse_bit_string32,
     parse_duration_real, parse_velocity_real, SECONDS_PER_LOGICFRAME_REAL,
 };
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `TheLocomotorSurfaceTypeNames`, one per bit of `Surfaces`.

@@ -21,18 +21,18 @@ use crate::upgrade::{
     controlling_player, give_upgrade, grant_upgrade, template_mask, update_upgrade_modules,
     UpgradeMask,
 };
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::locomotor::LocomotorStore;
-use iron_dunes_data::module::{GarrisonContainModuleData, ModuleData, MODULEINTERFACE_BODY};
-use iron_dunes_data::player_template::PlayerTemplateStore;
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::special_power::SpecialPowerStore;
-use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
-use iron_dunes_data::upgrade::UpgradeCenter;
-use iron_dunes_data::weapon::WeaponStore;
-use iron_dunes_map::map_object::normalize_angle;
-use iron_dunes_map::script::Script;
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::locomotor::LocomotorStore;
+use oxide_hour_data::module::{GarrisonContainModuleData, ModuleData, MODULEINTERFACE_BODY};
+use oxide_hour_data::player_template::PlayerTemplateStore;
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_data::special_power::SpecialPowerStore;
+use oxide_hour_data::thing::{GeometryInfo, ModuleNugget, ThingFactory, ThingTemplate};
+use oxide_hour_data::upgrade::UpgradeCenter;
+use oxide_hour_data::weapon::WeaponStore;
+use oxide_hour_map::map_object::normalize_angle;
+use oxide_hour_map::script::Script;
 use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
@@ -89,7 +89,7 @@ pub struct DebrisArt {
     /// The anim set picked: initial, flying and final.
     pub anims: Option<[Vec<u8>; 3]>,
     /// The nugget's `FXFinal`.
-    pub fx_final: Option<iron_dunes_core::name_key::NameKey>,
+    pub fx_final: Option<oxide_hour_core::name_key::NameKey>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -687,25 +687,25 @@ pub struct NewObjectContext<'a> {
     /// `TheUpgradeCenter`.
     pub upgrades: &'a UpgradeCenter,
     /// The control bar's command buttons and sets.
-    pub commands: &'a iron_dunes_data::command::CommandButtons,
+    pub commands: &'a oxide_hour_data::command::CommandButtons,
     /// `TheAI`'s `AIData`.
-    pub ai_data: &'a iron_dunes_data::ai_data::AiData,
+    pub ai_data: &'a oxide_hour_data::ai_data::AiData,
     /// `TheWeaponStore`.
     pub weapons: &'a WeaponStore,
     /// `TheObjectCreationListStore`.
-    pub ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
+    pub ocls: &'a oxide_hour_data::ocl::ObjectCreationListStore,
     /// `TheFXListStore`.
-    pub fx_lists: &'a iron_dunes_data::fx_list::FxListStore,
+    pub fx_lists: &'a oxide_hour_data::fx_list::FxListStore,
     /// `TheCrateSystem`.
-    pub crates: &'a iron_dunes_data::crate_data::CrateSystem,
+    pub crates: &'a oxide_hour_data::crate_data::CrateSystem,
     /// `TheRankInfoStore`.
-    pub ranks: &'a iron_dunes_data::rank::RankStore,
+    pub ranks: &'a oxide_hour_data::rank::RankStore,
     /// `TheSpecialPowerStore`.
     pub special_powers: &'a SpecialPowerStore,
     /// `TheScienceStore`.
-    pub sciences: &'a iron_dunes_data::science::ScienceStore,
+    pub sciences: &'a oxide_hour_data::science::ScienceStore,
     /// `TheArmorStore`.
-    pub armors: &'a iron_dunes_data::armor::ArmorStore,
+    pub armors: &'a oxide_hour_data::armor::ArmorStore,
     pub player_templates: &'a PlayerTemplateStore,
     pub body: BodyGlobals,
     pub minefield: MinefieldGlobals,
@@ -1976,7 +1976,7 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
         // box's smaller one.
         let geom = object.geometry;
         let mut radius = geom.major_radius;
-        if geom.geometry_type == iron_dunes_data::thing::GEOMETRY_BOX && radius > geom.minor_radius
+        if geom.geometry_type == oxide_hour_data::thing::GEOMETRY_BOX && radius > geom.minor_radius
         {
             radius = geom.minor_radius;
         }

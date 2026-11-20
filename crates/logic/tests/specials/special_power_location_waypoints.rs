@@ -3,23 +3,23 @@
 // `OCLSpecialPower` delivery that reuses its owner as the transport, and a
 // location-less view object. The values are retail's: `ReloadTime = 3000`
 // is 90 frames at 30 Hz and `ViewObjectDuration = 30000` is 900 frames.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleState, TurretState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::special_power::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleState, TurretState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::special_power::{
     do_special_power, do_special_power_at_location, do_special_power_at_object,
     do_special_power_using_waypoints, set_special_power_view_object_name, SpecialPowerTimer,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -331,7 +331,7 @@ End
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let height_map = WorldHeightMap {
         width: 41,
@@ -374,7 +374,7 @@ End
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, human);
 }
 

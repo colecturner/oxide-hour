@@ -3,20 +3,20 @@
 // angle, the script engine's direction override, the delay-burst point at
 // 90 percent of the average radius, the INITIAL OCL, and the `UpgradeDie`
 // dispatch added alongside it.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine::ScriptEngine;
-use iron_dunes_logic::structure_topple::{StructureTopple, StructureToppleState};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::upgrade::on_build_complete;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine::ScriptEngine;
+use oxide_hour_logic::structure_topple::{StructureTopple, StructureToppleState};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::upgrade::on_build_complete;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -214,11 +214,11 @@ where
         armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
-        minefield: iron_dunes_logic::minefield::MinefieldGlobals::new(&data.global_data),
+        minefield: oxide_hour_logic::minefield::MinefieldGlobals::new(&data.global_data),
         terrain: None,
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, team);
 }
 
@@ -271,7 +271,7 @@ fn spawned_at(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> Vec
     let template = template(ctx, name);
     list.objects
         .iter()
-        .filter(|o| o.id != iron_dunes_logic::object::INVALID_ID && o.template == template)
+        .filter(|o| o.id != oxide_hour_logic::object::INVALID_ID && o.template == template)
         .map(|o| o.position)
         .collect()
 }
@@ -295,7 +295,7 @@ fn structure_topple_die_aims_and_runs_the_initial_phase() {
                 .and_then(|m| m.update)
                 .expect("the topple's update schedule")
                 .next_call_frame(),
-            iron_dunes_logic::update::UPDATE_SLEEP_FOREVER
+            oxide_hour_logic::update::UPDATE_SLEEP_FOREVER
         );
 
         let result = attempt_damage(list, ctx, building, &lethal("NORMAL", Some(attacker)));
@@ -337,7 +337,7 @@ fn structure_topple_die_aims_and_runs_the_initial_phase() {
                 .and_then(|m| m.update)
                 .expect("the topple's update schedule")
                 .next_call_frame(),
-            iron_dunes_logic::update::UPDATE_SLEEP_NONE
+            oxide_hour_logic::update::UPDATE_SLEEP_NONE
         );
     });
 }
@@ -410,7 +410,7 @@ fn death_dispatch_removes_the_producers_granted_upgrade() {
             .upgrades
             .find(b"Upgrade_Armor", ctx.name_keys)
             .expect("Upgrade_Armor");
-        let mask = iron_dunes_logic::upgrade::template_mask(armor);
+        let mask = oxide_hour_logic::upgrade::template_mask(armor);
         assert_ne!(list.objects[producer].upgrades_completed & mask, 0);
         assert!(list.objects[producer]
             .modules

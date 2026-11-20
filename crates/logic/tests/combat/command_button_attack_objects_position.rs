@@ -5,25 +5,25 @@
 //! `CommandButton::isValidObjectTarget` does nothing. Object.cpp,
 //! ControlBar.cpp.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_object;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, AttackStage, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_object;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, AttackStage, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::{Weapon, WeaponLock};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::{Weapon, WeaponLock};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -227,7 +227,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMachine {
+fn machine(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiMachine {
     match &list.objects[object].modules[ai_module(list, object)].state {
         ModuleState::Ai(ai) => ai.machine.as_ref().expect("a machine"),
         _ => unreachable!("an AI module"),
@@ -241,7 +241,7 @@ fn ai_state(list: &ObjectList, object: usize) -> &AiState {
     }
 }
 
-fn attack_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AttackState {
+fn attack_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AttackState {
     match &machine(list, object).state {
         AiStateId::Attack(state) => state,
         other => panic!("not an attack: {other:?}"),
@@ -332,7 +332,7 @@ fn a_target_that_fails_the_relationship_check_does_nothing() {
         let shooter = spawn(list, ctx, b"Shooter", own, [20.0, 100.0, 0.0]);
         let target = spawn(list, ctx, b"Target", neutral, [200.0, 100.0, 0.0]);
         assert_eq!(
-            iron_dunes_logic::contain::relationship(list, ctx, shooter, target),
+            oxide_hour_logic::contain::relationship(list, ctx, shooter, target),
             Relationship::Neutral
         );
         partition::update(list, ctx).unwrap();

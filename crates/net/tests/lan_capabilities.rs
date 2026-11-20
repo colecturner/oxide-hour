@@ -6,9 +6,9 @@
 
 mod ports;
 
-use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanGameStart, LanPreferences};
-use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
-use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_MESH};
+use oxide_hour_net::lan::api::{LanApi, LanConfig, LanEvent, LanGameStart, LanPreferences};
+use oxide_hour_net::lan::game_info::{MapCache, MapMetaData};
+use oxide_hour_net::profile::{Capabilities, NetProfile, CAP_MESH};
 
 const MAP: &[u8] = b"maps\\tournament desert\\tournament desert.map";
 
@@ -212,8 +212,8 @@ fn the_game_plays_only_what_every_peer_shares() {
 /// (the bytes this sends raw, through the same transport framing).
 #[test]
 fn a_port_host_takes_a_retail_joiner_and_starts_retail() {
-    use iron_dunes_net::lan::message::{Accept, GameToJoin, LanMessage, LanMessageType};
-    use iron_dunes_net::transport::Transport;
+    use oxide_hour_net::lan::message::{Accept, GameToJoin, LanMessage, LanMessageType};
+    use oxide_hour_net::transport::Transport;
 
     let port = port(6);
     let host_ip = loopback(41);

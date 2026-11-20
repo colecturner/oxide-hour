@@ -5,9 +5,9 @@ use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition::real_to_int;
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::fields::RandomVariable;
-use iron_dunes_data::module::{BoneFxInfo, BoneFxUpdateModuleData, ModuleData, BONE_FX_MAX_BONES};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::fields::RandomVariable;
+use oxide_hour_data::module::{BoneFxInfo, BoneFxUpdateModuleData, ModuleData, BONE_FX_MAX_BONES};
 use std::io;
 
 /// `BoneFXUpdate`'s logic timers: `m_nextFXFrame` and `m_nextOCLFrame`

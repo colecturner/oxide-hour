@@ -9,8 +9,8 @@ use crate::body::DamageInfo;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
-use iron_dunes_data::module::StructureToppleUpdateModuleData;
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::module::StructureToppleUpdateModuleData;
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::io;
 
 const PI: f32 = std::f32::consts::PI;
@@ -179,8 +179,8 @@ fn begin_structure_topple(
         }
     };
     let mut direction = [
-        iron_dunes_core::fast_math::x87_cos(topple_angle),
-        iron_dunes_core::fast_math::x87_sin(topple_angle),
+        oxide_hour_core::fast_math::x87_cos(topple_angle),
+        oxide_hour_core::fast_math::x87_sin(topple_angle),
     ];
     // `adjustToppleDirection`: a named object's script direction wins.
     if !list.objects[object].name.is_empty() {
@@ -204,9 +204,9 @@ fn begin_structure_topple(
     // The delay burst uses the angle before the script override, as the
     // original does.
     let burst_x =
-        building_pos[0] + explosion_radius * iron_dunes_core::fast_math::x87_cos(topple_angle);
+        building_pos[0] + explosion_radius * oxide_hour_core::fast_math::x87_cos(topple_angle);
     let burst_y =
-        building_pos[1] + explosion_radius * iron_dunes_core::fast_math::x87_sin(topple_angle);
+        building_pos[1] + explosion_radius * oxide_hour_core::fast_math::x87_sin(topple_angle);
     let burst_z = crate::terrain::ground_height(ctx.terrain, burst_x, burst_y);
 
     // `doToppleStartFX`: its FX list is the client's; the INITIAL OCL is
@@ -243,7 +243,7 @@ pub(crate) fn on_die(
     module: usize,
     info: &DamageInfo,
 ) -> io::Result<()> {
-    let Some(iron_dunes_data::module::ModuleData::StructureToppleUpdate(d)) =
+    let Some(oxide_hour_data::module::ModuleData::StructureToppleUpdate(d)) =
         module_data(list, ctx, object, module)
     else {
         unreachable!("a StructureToppleUpdate module");
@@ -315,8 +315,8 @@ fn apply_crushing_damage(
     let topple_angle = crate::terrain::to_angle(topple_direction);
     // The projection of the building's boundary along the fall direction.
     let angle = orientation_angle - topple_angle;
-    let minor_component = geometry.minor_radius * iron_dunes_core::fast_math::x87_cos(angle);
-    let major_component = geometry.major_radius * iron_dunes_core::fast_math::x87_sin(angle);
+    let minor_component = geometry.minor_radius * oxide_hour_core::fast_math::x87_cos(angle);
+    let major_component = geometry.major_radius * oxide_hour_core::fast_math::x87_sin(angle);
     let facing_width =
         (major_component * major_component + minor_component * minor_component).sqrt() / 2.0;
 
@@ -328,11 +328,11 @@ fn apply_crushing_damage(
     let Some(wt) = weapons.get(key) else {
         return Ok(());
     };
-    let max_distance = building_height * (1.0 - iron_dunes_core::fast_math::x87_sin(theta));
+    let max_distance = building_height * (1.0 - oxide_hour_core::fast_math::x87_sin(theta));
     let mut j = last_crushed_location;
     while j < max_distance {
-        let jcos = j * iron_dunes_core::fast_math::x87_cos(topple_angle);
-        let jsin = j * iron_dunes_core::fast_math::x87_sin(topple_angle);
+        let jcos = j * oxide_hour_core::fast_math::x87_cos(topple_angle);
+        let jsin = j * oxide_hour_core::fast_math::x87_sin(topple_angle);
         do_damage_line(
             list,
             ctx,
@@ -346,8 +346,8 @@ fn apply_crushing_damage(
         )?;
         j += WEAPON_SPACING_PERPENDICULAR;
     }
-    let jcos = max_distance * iron_dunes_core::fast_math::x87_cos(topple_angle);
-    let jsin = max_distance * iron_dunes_core::fast_math::x87_sin(topple_angle);
+    let jcos = max_distance * oxide_hour_core::fast_math::x87_cos(topple_angle);
+    let jsin = max_distance * oxide_hour_core::fast_math::x87_sin(topple_angle);
     do_damage_line(
         list,
         ctx,
@@ -385,15 +385,15 @@ fn do_damage_line(
     let mut i = -facing_width;
     while i < facing_width {
         let position = list.objects[object].position;
-        let x = position[0] + jcos + i * iron_dunes_core::fast_math::x87_sin(topple_angle);
-        let y = position[1] + jsin + i * iron_dunes_core::fast_math::x87_cos(topple_angle);
+        let x = position[0] + jcos + i * oxide_hour_core::fast_math::x87_sin(topple_angle);
+        let y = position[1] + jsin + i * oxide_hour_core::fast_math::x87_cos(topple_angle);
         let target = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
         crate::weapon::fire_temp_weapon_at_position(list, ctx, object, wt, target)?;
         i += WEAPON_SPACING_PARALLEL;
     }
     let position = list.objects[object].position;
-    let x = position[0] + jcos + facing_width * iron_dunes_core::fast_math::x87_sin(topple_angle);
-    let y = position[1] + jsin + facing_width * iron_dunes_core::fast_math::x87_cos(topple_angle);
+    let x = position[0] + jcos + facing_width * oxide_hour_core::fast_math::x87_sin(topple_angle);
+    let y = position[1] + jsin + facing_width * oxide_hour_core::fast_math::x87_cos(topple_angle);
     let target = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
     crate::weapon::fire_temp_weapon_at_position(list, ctx, object, wt, target)?;
     let position = list.objects[object].position;
@@ -431,7 +431,7 @@ fn do_topple_done_stuff(
 /// and the subtraction rounds the exact difference once to `Real` (the
 /// precision control is single), instead of rounding the angle first.
 fn topple_angle_minus(direction: [f32; 2], angle: f32) -> f32 {
-    use iron_dunes_core::fast_math::{x87_acos_ext, x87_round_to_f32, X87Dd};
+    use oxide_hour_core::fast_math::{x87_acos_ext, x87_round_to_f32, X87Dd};
     let [x, y] = direction;
     let len = (x * x + y * y).sqrt();
     if len == 0.0 {
@@ -491,7 +491,7 @@ pub(crate) fn update(
             )
         };
         let topple_acceleration = TOPPLE_ACCELERATION_FACTOR
-            * (iron_dunes_core::fast_math::x87_sin(accumulated_angle)
+            * (oxide_hour_core::fast_math::x87_sin(accumulated_angle)
                 * (1.0 - structural_integrity));
         topple_velocity += topple_acceleration;
         // A structural integrity below zero makes no sense.

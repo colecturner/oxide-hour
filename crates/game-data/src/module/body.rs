@@ -7,7 +7,7 @@
 //! Body module data: an object's health.
 use super::ModuleRefs;
 use crate::fields::{parse_damage_type_flags, parse_duration_unsigned_int};
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `ActiveBodyModuleData`, which `ActiveBody`, `HighlanderBody`,
 /// `ImmortalBody` and `StructureBody` read.

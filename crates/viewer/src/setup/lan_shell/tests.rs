@@ -1,5 +1,5 @@
 use super::*;
-use iron_dunes_formats::game_info::{GameSlot, SlotState};
+use oxide_hour_formats::game_info::{GameSlot, SlotState};
 
 #[test]
 fn a_finished_game_names_its_replay_and_desync_report() {
@@ -260,8 +260,8 @@ fn the_profile_line_names_profile_and_rejoin() {
 
 #[test]
 fn the_net_status_shows_disconnects_and_rejoins() {
-    use iron_dunes_net::connection_manager::NetEvent;
-    use iron_dunes_tools::lan_game::two_player_lan_game;
+    use oxide_hour_net::connection_manager::NetEvent;
+    use oxide_hour_tools::lan_game::two_player_lan_game;
     let game = two_player_lan_game(b"maps\\x\\x.map", 1, [1, 2], 8088);
     let start = LanGameStart {
         game,
@@ -271,7 +271,7 @@ fn the_net_status_shows_disconnects_and_rejoins() {
         local_port: 8088,
         seed: 1,
         capabilities: Capabilities::LOCAL,
-        net_profile: iron_dunes_net::profile::NetProfile::Enhanced,
+        net_profile: oxide_hour_net::profile::NetProfile::Enhanced,
     };
     let mut s = NetStatus::for_game(&start);
     assert_eq!(s.banner(), None);

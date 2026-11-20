@@ -59,15 +59,15 @@ use crate::update::UPDATE_SLEEP_NONE;
 /// `ATTITUDE_AGGRESSIVE`.
 const ATTITUDE_AGGRESSIVE: i32 = 2;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_core::xfer::{Xfer, XferMode, XferVersion};
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{
+use oxide_hour_core::xfer::{Xfer, XferMode, XferVersion};
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{
     GarrisonContainModuleData, HealContainModuleData, HelixContainModuleData, ModuleData,
     OpenContainModuleData, OverlordContainModuleData, RiderChangeContainModuleData, RiderInfo,
     TransportContainModuleData, TunnelContainModuleData, MODEL_CONDITION_NAMES,
 };
-use iron_dunes_data::thing::WEAPON_SET_NAMES;
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::thing::WEAPON_SET_NAMES;
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::io;
 
 mod cave;

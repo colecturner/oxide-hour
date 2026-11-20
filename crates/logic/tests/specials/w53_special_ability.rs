@@ -5,22 +5,22 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::special_power::do_special_power_at_object;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::special_power::do_special_power_at_object;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The stock Colonel Burton remote- and timed-charge values from
 /// `WeaponObjects.ini` and `AmericaInfantry.ini`: 5500 frames to unpack,
@@ -229,7 +229,7 @@ fn with_game(f: impl FnOnce(&mut ObjectList, &mut NewObjectContext<'_>, [usize; 
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let team = players.players[human].default_team.unwrap();
     let mut list = ObjectList::default();
@@ -295,7 +295,7 @@ fn with_game(f: impl FnOnce(&mut ObjectList, &mut NewObjectContext<'_>, [usize; 
         set_position(&mut list, &ctx, at, [250.0, 300.0, 0.0]).unwrap();
     }
     set_position(&mut list, &ctx, bunker, [300.0, 300.0, 0.0]).unwrap();
-    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx, [remote, timed, bunker]);
 }
 
@@ -424,11 +424,11 @@ fn a_dormant_always_validate_ability_drops_a_gone_special_object() {
         assert!(!state.active);
         assert_eq!(state.special_object_ids, [charge_id]);
 
-        iron_dunes_logic::destroy::destroy_object(list, ctx, charge).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, charge).unwrap();
         // The end-of-frame destroy pass removes the tracked object; the next
         // update must drop its stale id before the inactive early return,
         // because the original validates first in `update`.
-        iron_dunes_logic::destroy::process_destroy_list(list, ctx).unwrap();
+        oxide_hour_logic::destroy::process_destroy_list(list, ctx).unwrap();
         update_objects(list, ctx).unwrap();
         assert!(special_object_ids(list, bomber, module).is_empty());
     });
@@ -446,7 +446,7 @@ fn remote_charges_are_removed_when_their_owner_is_destroyed_directly() {
         let bomber_id = list.objects[bomber].id;
         assert!(!list.objects[charge].effectively_dead);
 
-        iron_dunes_logic::destroy::destroy_object(list, ctx, bomber).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, bomber).unwrap();
         update_objects(list, ctx).unwrap();
 
         assert!(
@@ -467,7 +467,7 @@ fn timed_charges_persist_when_their_owner_is_destroyed_directly() {
             place_charge(list, ctx, bomber, target, b"TimedCharges", b"TimedCharge");
         let bomber_id = list.objects[bomber].id;
 
-        iron_dunes_logic::destroy::destroy_object(list, ctx, bomber).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, bomber).unwrap();
         update_objects(list, ctx).unwrap();
 
         assert!(list.find(bomber_id).is_none());

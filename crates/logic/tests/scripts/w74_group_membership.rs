@@ -6,20 +6,20 @@
 //! (`reference/ea-AIGroup.cpp:91-115,170-231`, `reference/ea-Object.cpp:
 //! 6306-6335`, `reference/ea-BuildAssistant.cpp:1548-1550`,
 //! `reference/ea-GameLogic.cpp:2670-2726`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::group::AiGroups;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::group::AiGroups;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -271,7 +271,7 @@ fn selling_deselects_selected_objects_out_of_their_persistent_groups() {
             .unwrap()
             .add_object_id(trooper_id);
 
-        iron_dunes_logic::sell::sell_object(list, ctx, depot).unwrap();
+        oxide_hour_logic::sell::sell_object(list, ctx, depot).unwrap();
 
         // The sold structure was in the selection snapshot but is removed
         // from it, and the surviving trooper is copied back to the squad.

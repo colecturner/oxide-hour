@@ -12,10 +12,10 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iron_dunes_net::command::NetLocalStatus;
-use iron_dunes_net::network::MSG_SELF_DESTRUCT;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{run_selftest, selftest_report, SelfTestOptions};
+use oxide_hour_net::command::NetLocalStatus;
+use oxide_hour_net::network::MSG_SELF_DESTRUCT;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{run_selftest, selftest_report, SelfTestOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {

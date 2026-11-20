@@ -31,9 +31,9 @@ use crate::object::{NewObjectContext, ObjectList};
 use crate::object_xfer::{invalid, xfer_object_extras, ObjectsSnapshot};
 use crate::player_xfer::{players_load_post_process, xfer_player_extras, xfer_players};
 use crate::world_xfer::{xfer_slab, xfer_world, SLAB_BLOCK, WORLD_BLOCK};
-use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave};
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave};
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::collections::BTreeSet;
 use std::io::{self, Cursor};
 

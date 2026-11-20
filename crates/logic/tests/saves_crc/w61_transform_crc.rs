@@ -2,9 +2,9 @@
 // objects at frame 100. The expected values are the retail-identical
 // community trace's `getTransformMatrix()` field CRCs in
 // `target/retail-traces/kana/frames/DebugFrame_000100.txt`.
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_logic::art::{orientation_rotation, sin_cos_x87};
-use iron_dunes_logic::terrain::to_angle;
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_logic::art::{orientation_rotation, sin_cos_x87};
+use oxide_hour_logic::terrain::to_angle;
 
 fn transform_crc(angle_bits: u32, position_bits: [u32; 3]) -> u32 {
     let rotation = orientation_rotation(f32::from_bits(angle_bits));

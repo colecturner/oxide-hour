@@ -6,23 +6,23 @@
 //! `CONTINUOUS_FIRE_FAST ATTACKING` muzzle rather than its bare `RUBBLE`
 //! state's origin (z3-sw-bot-2v2, frame 15581).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `WEAPONBONUSCONDITION_CONTINUOUS_FIRE_MEAN` and `_FAST`.
 const BONUS_MEAN: u32 = 1 << 2;
@@ -168,7 +168,7 @@ fn spawn(
 ) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, Some(team), 0).unwrap();
-    iron_dunes_logic::object::set_position(list, ctx, object, pos).unwrap();
+    oxide_hour_logic::object::set_position(list, ctx, object, pos).unwrap();
     object
 }
 
@@ -195,7 +195,7 @@ fn continuous_fire_sets_and_clears_its_model_conditions() {
     with_game(|list, ctx, own, theirs| {
         let battery = spawn(list, ctx, b"Battery", own, [100.0, 100.0, 0.0]);
         let victim = spawn(list, ctx, b"Victim", theirs, [150.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let module = ai_module(list, battery);
         ai_attack_object_with_max_shots(list, ctx, battery, module, victim, 4, CommandSource::Ai)
             .unwrap();

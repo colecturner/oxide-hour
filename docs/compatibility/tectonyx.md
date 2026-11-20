@@ -25,7 +25,7 @@ Patch: forkKAIJU.patch (e6dbb169).
   dispatches it before the dispatcher's prologue, so it touches no
   selection group.
 - Who may send it: the client sends it only when
-  `iron_dunes_tools::kaiju::kaiju_armed` allows. That is a skirmish, or a
+  `oxide_hour_tools::kaiju::kaiju_armed` allows. That is a skirmish, or a
   LAN game whose shared capabilities (the host's `MSG_GAME_START`
   announcement, ANDed with our own) include `CAP_KAIJU` (bit 5, content
   version 2). A retail peer advertises no capabilities, so its presence
@@ -40,7 +40,7 @@ Patch: forkKAIJU.patch (e6dbb169).
   `newObject` does. The arrival effect (`FX_DaisyCutterExplode`) is a
   client FX event and draws nothing.
 - Content: `crates/logic/assets/kaiju/Tectonyx.ini` holds only Object,
-  Weapon, Locomotor and Armor blocks (`iron_dunes_data::load_unit_ini`,
+  Weapon, Locomotor and Armor blocks (`oxide_hour_data::load_unit_ini`,
   read as startup reads them).
   - Its own: 12000 HP, a slow locomotor (Speed 12), CrusherLevel 3, and an
     armor with these damage percentages: DEFAULT 30%, CRUSH 10%, FLAME 20%,
@@ -54,7 +54,7 @@ Patch: forkKAIJU.patch (e6dbb169).
   the logic block stays at version 1 byte for byte. The content is loaded
   only when a frame's command list holds a summon, before that frame runs,
   even if the summon is then ignored. Every driver calls
-  `iron_dunes_logic::kaiju::before_frame`: the replay driver and its live
+  `oxide_hour_logic::kaiju::before_frame`: the replay driver and its live
   seat, the three headless loops, the skirmish and LAN `start_game`
   closures, and the LAN frame loop.
   - The stores the context borrows (things, weapons, locomotors, armors)
@@ -115,7 +115,7 @@ Patch: forkKAIJU.patch (e6dbb169).
 
 Stage 2 (forkKAIJU3, daa3815a): Tectonyx's own model, the built-in art overlay
 and the atomic breath. Port-only, with no retail counterpart.
-- Tectonyx art is built in. `iron_dunes_formats::vfs` resolves a fixed list of
+- Tectonyx art is built in. `oxide_hour_formats::vfs` resolves a fixed list of
   game paths (`Art\W3D\IDTectonyx*.w3d`, `Art\Textures\IDTectonyx_{D,E,DH}.tga`,
   case- and separator-blind) to bytes compiled into the program
   (`vfs/builtin.rs`, `Source::Builtin`) before any loose file or archive. The
@@ -129,7 +129,7 @@ and the atomic breath. Port-only, with no retail counterpart.
 - The 11 files under `crates/logic/assets/kaiju/` (3,081,168 bytes) are
   committed, never converted at build or run time: `IDTectonyx.w3d`, the
   anims `_IDLA`, `_WLKA`, `_ATKA`, `_ATKB`, `_CHGA`, `_DIEA`, the textures
-  `_D`, `_E`, `_DH` and `IDTectBeam.tga`. `iron-dunes-tools glb-to-w3d <glb>
+  `_D`, `_E`, `_DH` and `IDTectBeam.tga`. `oxide-hour-tools glb-to-w3d <glb>
   <out> [name=IDTectonyx] [scale=3.3] [max=1024]` writes them from the
   original `assets/kaiju/tectonyx.glb` (an HTree from the armature, an HLod of
   single-bone skin meshes HOUSECOLOR, SKIN and GLOW with the emissive as an

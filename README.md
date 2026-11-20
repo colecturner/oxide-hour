@@ -49,7 +49,7 @@ third-party dependencies; the client uses `winit`, `softbuffer`, `wgpu` and,
 on Windows, `cpal`.
 
 ```sh
-cargo build --release -p iron-dunes-viewer   # target/release/iron-dunes-viewer
+cargo build --release -p oxide-hour-viewer   # target/release/oxide-hour-viewer
 cargo test --workspace                       # the unit and integration tests
 tools/ci_local.sh                            # the full local CI: fmt, Clippy, fixtures, tests
 ```
@@ -71,8 +71,8 @@ procedure.
 | `crates/map` | map files: terrain, objects, waypoints, sides, teams and scripts |
 | `crates/logic` | the game simulation: objects, modules, AI, pathfinding, scripts, saves |
 | `crates/net` | retail's LAN networking (packets, lobby, lockstep, CRC exchange) and the Enhanced profile |
-| `crates/port-tools` | `iron-dunes-tools`: replays, mission checks, LAN soaks, packs and diagnostics |
-| `crates/viewer` | `iron-dunes-viewer`: the client, with rendering, audio, the shell menus and the playable game |
+| `crates/port-tools` | `oxide-hour-tools`: replays, mission checks, LAN soaks, packs and diagnostics |
+| `crates/viewer` | `oxide-hour-viewer`: the client, with rendering, audio, the shell menus and the playable game |
 | `tools/` | gate, comparison, packaging and fixture scripts |
 | `reference/` | the pinned upstream source files and fixture data the port is checked against |
 | `docs/` | the documentation below |

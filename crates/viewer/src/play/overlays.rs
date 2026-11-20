@@ -25,7 +25,7 @@ pub(super) fn selection_paths(
         if ctx.things.templates[o.template].kind_of & ignored != 0 {
             continue;
         }
-        if let Some(m) = iron_dunes_logic::pathfind::ai_module(list, i) {
+        if let Some(m) = oxide_hour_logic::pathfind::ai_module(list, i) {
             if let ModuleState::Ai(ai) = &o.modules[m].state {
                 if let Some(machine) = &ai.machine {
                     if let AiStateId::FollowPath(f) = &machine.state {
@@ -110,7 +110,7 @@ pub(super) fn path_models(
                  at: Vec3,
                  angle: f32,
                  house: [f32; 3],
-                 anim: Option<(&iron_dunes_formats::w3d_anim::Animation, f32)>| {
+                 anim: Option<(&oxide_hour_formats::w3d_anim::Animation, f32)>| {
         let (s, c) = angle.sin_cos();
         let root: Rows = [
             [c, -s, 0.0, at[0]],

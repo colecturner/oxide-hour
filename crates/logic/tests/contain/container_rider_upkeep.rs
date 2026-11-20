@@ -5,23 +5,23 @@
 // when `MobileGarrison` is set and the container is mobile; a transport heals
 // each hurt rider `maxHealth * healthRegen / 100 * SECONDS_PER_LOGICFRAME_REAL`
 // a frame from the container, leaving full-health riders alone.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, max_health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, max_health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -345,7 +345,7 @@ fn contained_riders(list: &ObjectList, container: usize) -> Vec<usize> {
     }
 }
 
-fn active_body(list: &ObjectList, object: usize) -> &iron_dunes_logic::body::ActiveBody {
+fn active_body(list: &ObjectList, object: usize) -> &oxide_hour_logic::body::ActiveBody {
     let module = list.objects[object].body.expect("a body module");
     match &list.objects[object].modules[module].state {
         ModuleState::ActiveBody(body) => body,
@@ -389,7 +389,7 @@ fn garrison_heal_objects_heals_a_half_health_rider_every_frame() {
         // `healSingleObject` leaves the healing source unset.
         assert_eq!(
             active_body(list, rider).last_damage_source,
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
         assert_eq!(active_body(list, rider).last_healing_timestamp, entry_frame);
 

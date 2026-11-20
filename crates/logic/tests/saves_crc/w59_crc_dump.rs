@@ -7,20 +7,20 @@
 //! `reference/community-AI.cpp:962-1035` and
 //! `reference/community-Player.cpp:4010-4037`.
 
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::ai_data::AiData;
-use iron_dunes_data::weapon::WeaponStore;
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_logic::ai::group::AiGroups;
-use iron_dunes_logic::ai_crc::crc_ai_group_with_debug;
-use iron_dunes_logic::logic_crc::{
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::ai_data::AiData;
+use oxide_hour_data::weapon::WeaponStore;
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_logic::ai::group::AiGroups;
+use oxide_hour_logic::ai_crc::crc_ai_group_with_debug;
+use oxide_hour_logic::logic_crc::{
     format_real_g, logic_crc, set_crc_debug, take_crc_debug, CrcDebug,
 };
-use iron_dunes_logic::object::ObjectList;
-use iron_dunes_logic::pathfind::Pathfinder;
-use iron_dunes_logic::player::PlayerList;
-use iron_dunes_logic::team::player_crc::{crc_player_list, crc_player_list_with_debug};
+use oxide_hour_logic::object::ObjectList;
+use oxide_hour_logic::pathfind::Pathfinder;
+use oxide_hour_logic::player::PlayerList;
+use oxide_hour_logic::team::player_crc::{crc_player_list, crc_player_list_with_debug};
 
 #[test]
 fn real_g_matches_c_printf() {

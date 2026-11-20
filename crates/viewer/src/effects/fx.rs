@@ -352,8 +352,8 @@ impl Effects {
                 // the event is for its sounds.
                 FxEvent::Fx {
                     cause:
-                        iron_dunes_logic::fx_events::FxCause::JetSlowDeath
-                        | iron_dunes_logic::fx_events::FxCause::HelicopterSlowDeath,
+                        oxide_hour_logic::fx_events::FxCause::JetSlowDeath
+                        | oxide_hour_logic::fx_events::FxCause::HelicopterSlowDeath,
                     ..
                 } => {}
                 FxEvent::Fx {
@@ -368,7 +368,7 @@ impl Effects {
                         queued.push((Some(*fx), *position, None, None, None));
                         continue;
                     };
-                    if *cause == iron_dunes_logic::fx_events::FxCause::PropagandaPulse
+                    if *cause == oxide_hour_logic::fx_events::FxCause::PropagandaPulse
                         && self.propaganda_pulse_hidden(list, ctx, id)
                     {
                         continue;

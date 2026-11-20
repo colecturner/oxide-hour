@@ -4,7 +4,7 @@
 //! and rounds their results to `Real`; these cases come from the oracle's
 //! raw-bit logs and the bridge angle in `w61_transform_crc`.
 
-use iron_dunes_core::fast_math::{x87_acos, x87_atan2, x87_atan2_diff, x87_sin, x87_sin_cos};
+use oxide_hour_core::fast_math::{x87_acos, x87_atan2, x87_atan2_diff, x87_sin, x87_sin_cos};
 
 #[test]
 fn towards_angle_sin_cos_matches_the_golden_oracle() {
@@ -104,7 +104,7 @@ fn fast_acos_cases_are_host_independent() {
 
 #[test]
 fn the_bridge_angle_is_host_independent() {
-    let angle = iron_dunes_logic::terrain::to_angle([
+    let angle = oxide_hour_logic::terrain::to_angle([
         f32::from_bits(0x4327_D648),
         f32::from_bits(0x432B_9544),
     ]);

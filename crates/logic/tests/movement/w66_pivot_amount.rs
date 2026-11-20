@@ -4,7 +4,7 @@
 
 #[test]
 fn the_frame_90_pivot_amount_rounds_the_atan2_difference_once() {
-    use iron_dunes_logic::ai::locomotion::atan2_raw;
+    use oxide_hour_logic::ai::locomotion::atan2_raw;
 
     let dx = f32::from_bits(0xC229_2F80); // goal.x - turnPos.x
     let dy = f32::from_bits(0x4234_A120); // goal.y - turnPos.y

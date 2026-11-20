@@ -7,17 +7,17 @@
 //! preserving the health ratio. Other game modes get neither. A campaign
 //! or challenge map's AI objects carry `SOLO_AI_NORMAL` (bit 20) from frame
 //! 1 in retail's per-object CRC dump.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{GameMode, NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{GameMode, NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `WEAPONBONUSCONDITION_SOLO_HUMAN_NORMAL` and `SOLO_AI_NORMAL`.
 const SOLO_HUMAN_NORMAL: u32 = 1 << 17;

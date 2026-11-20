@@ -4,8 +4,8 @@
 //! `m_numWallPieces`); the queue is written from the port's FIFO with head
 //! 0 and tail its length. See `crates/logic/src/pathfind.rs`.
 
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_logic::pathfind::{PathfindCell, Pathfinder};
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_logic::pathfind::{PathfindCell, Pathfinder};
 
 fn crc(pathfinder: &Pathfinder) -> u32 {
     pathfinder.crc(&mut XferCrc::new())

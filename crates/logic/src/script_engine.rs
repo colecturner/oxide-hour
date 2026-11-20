@@ -14,11 +14,11 @@ use crate::object::{NewObjectContext, ObjectList};
 use crate::partition;
 use crate::player::{PlayerList, Relationship};
 use crate::team::TeamFactory;
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_map::script::{Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_map::script::{Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::SidesList;
 use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
@@ -226,7 +226,7 @@ pub struct ScriptEngine {
     pub midway_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     pub finished_special_powers: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     /// `m_acquiredSciences`.
-    pub acquired_sciences: Vec<(usize, iron_dunes_data::science::ScienceType)>,
+    pub acquired_sciences: Vec<(usize, oxide_hour_data::science::ScienceType)>,
     /// `m_completedUpgrades`.
     pub completed_upgrades: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     /// What a `SKIRMISH_SPECIAL_POWER_READY` condition's power parameter
@@ -397,7 +397,7 @@ pub fn time_frozen_by_view(list: &ObjectList) -> bool {
 }
 
 /// Give the list's script engine the audio events' logical draws.
-pub fn set_logical_audio(list: &mut ObjectList, audio: &iron_dunes_data::audio::AudioEvents) {
+pub fn set_logical_audio(list: &mut ObjectList, audio: &oxide_hour_data::audio::AudioEvents) {
     if let Some(engine) = &mut list.scripts {
         engine.logical_audio = Some(Rc::new(logical_audio_draws(audio)));
     }
@@ -412,9 +412,9 @@ pub fn set_logical_audio(list: &mut ObjectList, audio: &iron_dunes_data::audio::
 /// `generatePlayInfo` draws an attack and a decay sound where the event
 /// has any. Pitch, volume and delay use the audio random stream.
 pub fn logical_audio_draws(
-    audio: &iron_dunes_data::audio::AudioEvents,
+    audio: &oxide_hour_data::audio::AudioEvents,
 ) -> HashMap<Vec<u8>, Vec<i32>> {
-    use iron_dunes_data::audio::{AudioType, AUDIO_CONTROL_NAMES};
+    use oxide_hour_data::audio::{AudioType, AUDIO_CONTROL_NAMES};
     let random = 1
         << AUDIO_CONTROL_NAMES
             .iter()
@@ -1683,7 +1683,7 @@ fn evaluate_terms(
 fn evaluate_condition(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    c: &iron_dunes_map::script::Condition,
+    c: &oxide_hour_map::script::Condition,
 ) -> io::Result<bool> {
     match c.condition_type {
         condition::CONDITION_FALSE => Ok(false),

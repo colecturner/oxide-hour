@@ -39,7 +39,7 @@ IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
 The logic tests live in `crates/logic/tests/`, grouped into topic binaries
 (`aircraft`, `ai_skirmish`, `combat`, `contain`, `movement`, `object`, `pools`,
 `scripts` and so on), each a directory of one file per subject. Run one topic
-with `cargo test -p iron-dunes-logic --release --test <topic>`, or the tests of
+with `cargo test -p oxide-hour-logic --release --test <topic>`, or the tests of
 one file with `--test <topic> <file>::`. `skirmish_headless_gate` stays its own
 binary because `tools/skirmish_matrix.sh` runs it. Tests that need the game
 installation read `IRON_DUNES_INSTALL` and skip without it. The LAN tests in
@@ -60,7 +60,7 @@ then names the first sample that differs and the last one that matched.
 A small diagnostic tool is included; run it with no arguments for usage:
 
 ```sh
-cargo run -p iron-dunes-tools
+cargo run -p oxide-hour-tools
 ```
 
 A divergence hunt late in a long replay need not replay the whole game each
@@ -68,8 +68,8 @@ time. Save a checkpoint once, then rerun only the window from it with the
 usual `--crc-dump`, `--until`, `IRON_DUNES_REPLAY_*` and trace options:
 
 ```sh
-iron-dunes-tools replay game.rep --save-at 70000:target/tmp/game-70000.sav
-iron-dunes-tools replay game.rep --resume-from target/tmp/game-70000.sav \
+oxide-hour-tools replay game.rep --save-at 70000:target/tmp/game-70000.sav
+oxide-hour-tools replay game.rep --resume-from target/tmp/game-70000.sav \
   --crc-dump target/tmp/dump --until 70720
 ```
 
@@ -100,7 +100,7 @@ with `PROTON`), in a prefix of their own under `target/windows`:
 ```sh
 tools/windows/wine_prefix.sh       # once: Proton's vkd3d DLLs for d3dcompiler_47
 . tools/windows/wine_env.sh        # maps IRON_DUNES_INSTALL to wine's Z: drive
-wine "$WIN_RELEASE/iron-dunes-viewer.exe" play
+wine "$WIN_RELEASE/oxide-hour-viewer.exe" play
 ```
 
 ## The gate
@@ -134,7 +134,7 @@ multiplayer session, which turns a mission map into a skirmish. Campaign and
 General's Challenge maps are therefore compared without a replay: both sides
 start the map as the debug build's `-file` does, with no input, and log the
 logic CRC of every frame. `tools/mission_oracle.sh` patches a debug oracle
-build so `-replay <map>` starts a single-player game, and `iron-dunes-tools
+build so `-replay <map>` starts a single-player game, and `oxide-hour-tools
 mission-crcs <map> <frames>` does the same in the port;
 `tools/craft_compare.py` finds the first frame that differs. Of the 16
 ShockWave mission maps, all 16 match: the challenge maps and Training01 to
@@ -154,7 +154,7 @@ particle count every hundred frames, which the viewer (watch3d or play)
 prints for the same replay with `IRON_DUNES_PARTICLE_COUNTS=1`; with `2` on
 both sides each priority's count is logged every frame, and on the frames
 listed in `PDUMP` (retail) or `IRON_DUNES_PARTICLE_DUMP` (viewer) every
-particle system's share, by template. `iron-dunes-viewer asset-sweep [OUT]`
+particle system's share, by template. `oxide-hour-viewer asset-sweep [OUT]`
 walks every object template's draw modules through every condition and
 transition state and lists, tab separated, what the drawing names but the
 files lack: models, sub-objects, materials, textures, animations, public and
@@ -204,7 +204,7 @@ the same rules rather than skipping it.
 
 ## Watching a replay
 
-`iron-dunes-viewer` plays a retail replay headless and draws it from above:
+`oxide-hour-viewer` plays a retail replay headless and draws it from above:
 the shaded terrain, water in blue, and every live object in its player's
 colour (structures as outlined squares, units as discs, aircraft over them,
 projectiles as yellow dots, trees as small dark dots). It reads the
@@ -214,7 +214,7 @@ simulation only; frames go to `ffmpeg` as an H.264 video, or to PPM files.
 export IRON_DUNES_INSTALL=".../Command & Conquer Generals - Zero Hour"
 export IRON_DUNES_BASE_INSTALL="$IRON_DUNES_INSTALL/ZH_Generals"
 export IRON_DUNES_REPLAY_CORPUS=.../GeneralsReplays-src/GeneralsZH/1.04
-cargo run --release -p iron-dunes-viewer -- replay \
+cargo run --release -p oxide-hour-viewer -- replay \
   "$IRON_DUNES_REPLAY_CORPUS/Replays/11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep" \
   --out target/viewer/kana.mp4 --until 3000
 ```
@@ -227,13 +227,13 @@ mismatches, so a replay can be watched to its end even where the port has
 diverged from retail. World `+x` is right and `+y` up, matching the map
 preview. Write videos under `target/`, never into the game installation.
 
-`iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
+`oxide_hour_tools::replay::run_replay_observed` (used by the viewer) runs a
 replay and shows a callback the object list, context and height map after
 every frame; `ReplayOptions::continue_on_mismatch` keeps it going past the
 first mismatch.
 
-`iron-dunes-viewer watch REP [--from F] [--speed X] [--scale S]` plays the
-same top-down view live in a window, and `iron-dunes-viewer watch3d REP
+`oxide-hour-viewer watch REP [--from F] [--speed X] [--scale S]` plays the
+same top-down view live in a window, and `oxide-hour-viewer watch3d REP
 [--from F] [--speed X] [--height H]` plays it in 3D: the map's textured,
 blended terrain and water (wgpu on Vulkan), every object its W3D model,
 animated and in its player's colour (a box where none loads), with particle
@@ -247,7 +247,7 @@ out.png` saves the picture at frame F and exits.
 ## Packaging
 
 A whole profile also packs into one file, read in place of the installation
-with the same results: `iron-dunes-tools pack <game dir> <out.idpk> [base game
+with the same results: `oxide-hour-tools pack <game dir> <out.idpk> [base game
 dir]` (honouring the mod settings above) writes it, `pack-check` compares it
 with the directories byte for byte, and `IRON_DUNES_PACK=<file>` (or
 `IRON_DUNES_PROFILE=pack:<file>`) mounts it. `embed-pack <program> <pack>

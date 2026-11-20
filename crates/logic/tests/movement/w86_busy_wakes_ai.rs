@@ -9,23 +9,23 @@
 // `SpecialAbilityUpdate` calls `ai_busy` when unpacking starts. This test
 // gives the unit a future state-machine sleep and a future sleepy-heap
 // wake, then unpacks; `ai_busy` must clear the sleep and wake the AI.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::special_ability::{PackingState, SpecialAbility};
-use iron_dunes_logic::special_power::do_special_power_at_object;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::{Phase, UpdateRef};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::special_ability::{PackingState, SpecialAbility};
+use oxide_hour_logic::special_power::do_special_power_at_object;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::{Phase, UpdateRef};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -290,7 +290,7 @@ fn unpacking_forgets_the_machines_goal() {
         };
         let machine = state.machine.as_ref().expect("a machine");
         assert_eq!(machine.state, AiStateId::Busy);
-        assert_eq!(machine.goal_object, iron_dunes_logic::object::INVALID_ID);
+        assert_eq!(machine.goal_object, oxide_hour_logic::object::INVALID_ID);
         assert_eq!(machine.goal_position, [0.0; 3]);
         assert!(machine.goal_path.is_empty());
     });

@@ -145,10 +145,10 @@ bytes, and runs 3100 more frames with CRCs equal to the untouched run.
 ### Note 335
 
 The logic's game state saves and loads through
-`iron_dunes_logic::snapshot::{save, save_reporting, load}` over
+`oxide_hour_logic::snapshot::{save, save_reporting, load}` over
 `GameState { list, ctx, triggers, waypoints, campaign,
 rank_points_to_add }`, with
-`iron_dunes_tools::logic_snapshot::LogicSnapshot` (`capture`,
+`oxide_hour_tools::logic_snapshot::LogicSnapshot` (`capture`,
 `restore`, `crc`) as the adapter for LAN desync recovery. The blocks
 use retail's layouts where retail has one: TeamFactory, Players (v8),
 GameLogic (v10, with `Object::xfer` v9 and every module class's xfer),

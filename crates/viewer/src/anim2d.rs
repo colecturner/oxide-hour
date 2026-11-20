@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use iron_dunes_logic::object::ObjectId;
+use oxide_hour_logic::object::ObjectId;
 
 use crate::hud::HudFrame;
 use crate::icons::Icon;

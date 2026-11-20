@@ -20,10 +20,10 @@ use crate::script_engine::{
     player_named, remove_all_object_sequential_scripts, set_sequential_timer,
     skirmish_enemy_player, team_named, unit_named, SequentialScript,
 };
-use iron_dunes_data::command::{COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_map::script::ScriptAction;
-use iron_dunes_map::script_templates::{action, ACTION_TEMPLATES};
+use oxide_hour_data::command::{COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_map::script::ScriptAction;
+use oxide_hour_map::script_templates::{action, ACTION_TEMPLATES};
 use std::io;
 
 /// `NO_MAX_SHOTS_LIMIT`.
@@ -139,11 +139,11 @@ fn deposit(ctx: &mut NewObjectContext<'_>, player: usize, amount: u32) {
 /// `damageTeamMembers` and `doNamedDamage`'s damage.
 fn unresistable(amount: f32) -> DamageInfo {
     DamageInfo {
-        damage_type: iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+        damage_type: oxide_hour_data::armor::DAMAGE_TYPE_NAMES
             .iter()
             .position(|&name| name == "UNRESISTABLE")
             .expect("the unresistable damage type"),
-        death_type: iron_dunes_data::armor::DEATH_NAMES
+        death_type: oxide_hour_data::armor::DEATH_NAMES
             .iter()
             .position(|&name| name == "NORMAL")
             .expect("the normal death"),

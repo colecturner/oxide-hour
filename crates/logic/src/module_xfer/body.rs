@@ -10,9 +10,9 @@ use super::{body_module, ModuleXfer, ModuleXferArgs};
 use crate::body::ActiveBody;
 use crate::module::ModuleState;
 use crate::object_xfer::{invalid, version, xfer_bit_names_u32, xfer_enum};
-use iron_dunes_core::xfer::{Coord3D, Xfer, XferMode};
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::thing::ARMOR_SET_NAMES;
+use oxide_hour_core::xfer::{Coord3D, Xfer, XferMode};
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::thing::ARMOR_SET_NAMES;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {

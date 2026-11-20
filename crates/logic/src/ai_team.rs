@@ -27,7 +27,7 @@ use crate::script_engine::{
 use crate::spawn::choose_locomotor_set;
 use crate::team::MAX_GENERIC_SCRIPTS;
 use crate::upgrade::controlling_player;
-use iron_dunes_map::script::Script;
+use oxide_hour_map::script::Script;
 use std::io;
 use std::rc::Rc;
 
@@ -1560,10 +1560,10 @@ mod tests {
     use crate::player::PlayerList;
     use crate::script_engine::new_map;
     use crate::team::TeamFactory;
-    use iron_dunes_core::random::Random;
-    use iron_dunes_data::GameData;
-    use iron_dunes_map::script::{Parameter, Script, ScriptAction, ScriptList};
-    use iron_dunes_map::script_templates::{action, parameter};
+    use oxide_hour_core::random::Random;
+    use oxide_hour_data::GameData;
+    use oxide_hour_map::script::{Parameter, Script, ScriptAction, ScriptList};
+    use oxide_hour_map::script_templates::{action, parameter};
 
     fn team_parameter(name: &[u8]) -> Parameter {
         Parameter {

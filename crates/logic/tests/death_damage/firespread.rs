@@ -1,24 +1,24 @@
 // `FireSpreadUpdate`: a burning object's spreading try makes its embers,
 // ignores what cannot catch fire, and ignites the closest object that can.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::flammable::FlammabilityStatus;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::flammable::FlammabilityStatus;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -394,7 +394,7 @@ fn a_burning_source_ignites_the_nearest_target_on_its_delay_frame() {
     with_game(|list, ctx| {
         let source = make(list, ctx, b"SourceThreeFrames", [100.0, 100.0, 0.0]);
         let target = make(list, ctx, b"Target", [120.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ignite(list, ctx, source);
 
         // The first three updates are frames 0, 1 and 2: still before the
@@ -428,7 +428,7 @@ fn a_source_that_is_not_aflame_never_spreads() {
     with_game(|list, ctx| {
         make(list, ctx, b"SourceOneFrame", [100.0, 100.0, 0.0]);
         let target = make(list, ctx, b"Target", [120.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         for _ in 0..8 {
             step(list, ctx);
@@ -446,7 +446,7 @@ fn a_target_outside_the_spread_range_does_not_ignite() {
     with_game(|list, ctx| {
         let source = make(list, ctx, b"SourceOneFrame", [100.0, 100.0, 0.0]);
         let target = make(list, ctx, b"Target", [400.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ignite(list, ctx, source);
 
         for _ in 0..8 {
@@ -468,7 +468,7 @@ fn aflame_burned_and_nonflammable_targets_are_not_ignited() {
         let burned = make(list, ctx, b"Target", [420.0, 100.0, 0.0]);
         let plain_source = make(list, ctx, b"SourceOneFrame", [700.0, 100.0, 0.0]);
         let plain = make(list, ctx, b"TargetNoFlammable", [720.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         set_flammable_status(list, aflame, 0, FlammabilityStatus::Aflame);
         list.objects[aflame].status |= status_bit("AFLAME");
@@ -500,7 +500,7 @@ fn the_nearest_of_two_targets_is_ignited() {
         let source = make(list, ctx, b"SourceOneFrame", [100.0, 100.0, 0.0]);
         let near = make(list, ctx, b"Target", [110.0, 100.0, 0.0]);
         let far = make(list, ctx, b"Target", [140.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ignite(list, ctx, source);
 
         // The first try is frame 1: it takes the near target, not the far
@@ -524,7 +524,7 @@ fn embers_are_created_on_every_spread_try_only_while_aflame() {
     with_game(|list, ctx| {
         let source = make(list, ctx, b"SourceEmbers", [100.0, 100.0, 0.0]);
         make(list, ctx, b"SourceEmbers", [400.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ignite(list, ctx, source);
 
         // The delay is 60 ms, two frames: the tries are frames 2, 4 and 6.
@@ -541,7 +541,7 @@ fn embers_are_created_on_every_spread_try_only_while_aflame() {
 fn a_delay_below_one_frame_clamps_to_one() {
     with_game(|list, ctx| {
         let source = make(list, ctx, b"SourceZeroDelay", [100.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ignite(list, ctx, source);
 
         // Zero milliseconds is zero frames, clamped to one: a try each frame
@@ -560,7 +560,7 @@ fn the_first_flammable_update_module_is_the_one_ignited() {
     with_game(|list, ctx| {
         let source = make(list, ctx, b"SourceOneFrame", [100.0, 100.0, 0.0]);
         let target = make(list, ctx, b"TargetDuplicate", [120.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ignite(list, ctx, source);
 
         for _ in 0..2 {

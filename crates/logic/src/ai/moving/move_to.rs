@@ -254,7 +254,7 @@ pub(super) fn is_clearing_mines(
     let Some(weapon) = crate::ai::attack::current_weapon_template(list, ctx, object) else {
         return false;
     };
-    weapon.anti_mask & iron_dunes_data::weapon::WEAPON_ANTI_MINE != 0
+    weapon.anti_mask & oxide_hour_data::weapon::WEAPON_ANTI_MINE != 0
 }
 
 /// `StateMachine::internalSetState(AI_MOVE_TO)` with

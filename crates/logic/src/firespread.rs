@@ -11,7 +11,7 @@ use crate::flammable;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_FOREVER;
 use crate::upgrade::module_data;
-use iron_dunes_data::module::{FireSpreadUpdateModuleData, FlammableUpdateModuleData, ModuleData};
+use oxide_hour_data::module::{FireSpreadUpdateModuleData, FlammableUpdateModuleData, ModuleData};
 use std::io;
 
 /// `findUpdateModule` for `FlammableUpdate`: its first module on the object

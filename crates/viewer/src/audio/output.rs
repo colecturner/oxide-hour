@@ -212,7 +212,7 @@ pub fn level_table(samples: &[i16]) -> Vec<(f32, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_formats::audio::decode_wav;
+    use oxide_hour_formats::audio::decode_wav;
 
     #[test]
     fn wav_round_trips_and_levels() {

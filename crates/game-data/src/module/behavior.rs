@@ -16,8 +16,8 @@ use crate::fields::{
     parse_angle_real, parse_ascii_string_vector_append, parse_bit_string32,
     parse_damage_type_flags, parse_duration_unsigned_int, parse_velocity_real,
 };
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, SEPS_COLON};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniErrorKind, IniResult, SEPS_COLON};
 
 /// `PoisonedBehaviorModuleData`, in frames.
 #[derive(Debug, Clone, Default, PartialEq)]

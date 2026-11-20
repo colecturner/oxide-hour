@@ -9,11 +9,11 @@
 //! tests published the name, and no replay ever made the ping: in 15-07-24 at
 //! frame 14876 an AI's A-10 strike made two jets where retail made the ping
 //! first (object 3066) and drew its two `DeletionUpdate` lifetimes.
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::special_power::{
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::special_power::{
     set_special_power_view_object_name, special_power_view_object_name,
 };
-use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+use oxide_hour_tools::headless::{load_game_data, InstallPaths};
 use std::path::PathBuf;
 
 /// Opt-in: `IRON_DUNES_INSTALL=<Zero Hour dir>` [and `IRON_DUNES_BASE_INSTALL`].

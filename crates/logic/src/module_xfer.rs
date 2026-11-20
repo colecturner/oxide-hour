@@ -21,7 +21,7 @@
 use crate::module::{Module, ModuleState};
 use crate::object::{NewObjectContext, Object, ObjectList};
 use crate::object_xfer::{invalid, version};
-use iron_dunes_core::xfer::{Xfer, XferMode};
+use oxide_hour_core::xfer::{Xfer, XferMode};
 use std::io;
 
 mod ai;

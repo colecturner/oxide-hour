@@ -3025,7 +3025,7 @@ first archive winning, matching the engine's mount order; the tool never
 writes into an installation. A missing starting waypoint leaves that slot
 without a starting building instead of reproducing the gate's assertion. The
 crate declares `ai_crc` and `crc_report` companion modules whose files are
-absent from this tree, so `iron-dunes-tools` does not build until they land.
+absent from this tree, so `oxide-hour-tools` does not build until they land.
 
 On the stock maps, 170 run the first three frames of their objects' and players'
 updates, including `startNewGame`'s last partition update and `newMap`. The

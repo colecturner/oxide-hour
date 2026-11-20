@@ -1,6 +1,6 @@
 //! Helpers shared by the INI block tests.
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{IniErrorKind, LoadType};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{IniErrorKind, LoadType};
 
 /// Loads `text` as one INI file, reporting an error's kind and line.
 pub fn load(data: &mut GameData, text: &str) -> Result<(), (IniErrorKind, u32)> {

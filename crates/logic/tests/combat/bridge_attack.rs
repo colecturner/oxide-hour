@@ -5,25 +5,25 @@
 //! `WeaponTemplate::fireWeaponTemplate`, TerrainLogic.cpp/Weapon.cpp/
 //! AIUpdate.cpp/TurretAI.cpp).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::weapon::WeaponTemplate;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::chase::is_goal_pos_within_attack_range;
-use iron_dunes_logic::ai::mood::is_within_attack_range;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{get_bridge_attack_points, Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::weapon::WeaponTemplate;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::chase::is_goal_pos_within_attack_range;
+use oxide_hour_logic::ai::mood::is_within_attack_range;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{get_bridge_attack_points, Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -370,7 +370,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, own, theirs);
 }
 
@@ -406,7 +406,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn turret(list: &ObjectList, object: usize) -> iron_dunes_logic::module::Turret {
+fn turret(list: &ObjectList, object: usize) -> oxide_hour_logic::module::Turret {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai.turrets[0].clone().expect("a turret"),
@@ -414,7 +414,7 @@ fn turret(list: &ObjectList, object: usize) -> iron_dunes_logic::module::Turret 
     }
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -543,7 +543,7 @@ fn contact_weapon_against_a_bridge_requires_a_collision() {
         // Point 1 is (120, 100) and the bridge object is there too.
         let bridge = spawn_bridge(list, ctx, theirs, [120.0, 100.0, 0.0], bridge_info());
         // The collision is looked up in the partition.
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let key = weapon_key(ctx, b"ContactGun");
         let gun = weapon(ctx, key).clone();
         // 3 inside the bridge's bounds is in range (the range is 7.5), but
@@ -553,7 +553,7 @@ fn contact_weapon_against_a_bridge_requires_a_collision() {
             "in range but not touching"
         );
         set_position(list, ctx, shooter, [125.0, 100.0, 0.0]).unwrap();
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         assert!(
             is_within_attack_range(list, ctx, shooter, bridge, &gun).unwrap(),
             "the five-radius body overlaps the two-radius box"
@@ -571,7 +571,7 @@ fn contact_weapon_collision_is_found_within_the_bounding_sphere_in_3d() {
         // z = 20: sqrt(14^2 + 20^2) - 15 = 9.41 is beyond 5 * 1.1.
         let shooter = spawn(list, ctx, b"ContactShooter", own, [100.0, 100.0, 0.0]);
         let target = spawn(list, ctx, b"TallTarget", theirs, [114.0, 100.0, 5.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         assert_eq!(list.objects[target].position, [114.0, 100.0, 5.0]);
         assert_eq!(list.objects[shooter].position, [100.0, 100.0, 0.0]);
         let key = weapon_key(ctx, b"ContactGun");
@@ -582,7 +582,7 @@ fn contact_weapon_collision_is_found_within_the_bounding_sphere_in_3d() {
         );
         // Right below its centre, sqrt(0 + 20^2) - 15 = 5 is within 5.5.
         set_position(list, ctx, shooter, [114.0, 100.0, 0.0]).unwrap();
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         assert!(
             is_within_attack_range(list, ctx, shooter, target, &gun).unwrap(),
             "within the 3D search sphere and colliding"
@@ -617,7 +617,7 @@ fn turret_aims_at_the_nearer_point_3d() {
         // The object's centre is not the aim point: the nearer attack point
         // is (120, 100, 0), 20 from the turret.
         let bridge = spawn_bridge(list, ctx, theirs, [200.0, 150.0, 0.0], bridge_info());
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -653,7 +653,7 @@ fn turret_aim_picks_the_3d_nearer_point() {
         // the second is (197.0 against 980.4): the original's
         // FROM_BOUNDINGSPHERE_3D check must take the second.
         let bridge = spawn_bridge(list, ctx, theirs, [200.0, 150.0, 0.0], sloped_bridge_info());
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -705,8 +705,8 @@ fn attack_path_heads_for_the_nearer_point_3d() {
         // (`findAttackPath` checks line of sight against the chosen point,
         // `reference/ea-AIPathfind.cpp:10700`.)
         let blocker = spawn(list, ctx, b"BridgeBlocker", theirs, [180.0, 90.0, 0.0]);
-        iron_dunes_logic::pathfind::add_object_to_pathfind_map(list, ctx, blocker);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::pathfind::add_object_to_pathfind_map(list, ctx, blocker);
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -744,7 +744,7 @@ fn firing_targets_the_nearer_point_but_damages_the_bridge() {
         // The bridge object sits at its first attack point, so the
         // projectile's object-centred flight end is that point.
         let bridge = spawn_bridge(list, ctx, theirs, [120.0, 100.0, 0.0], bridge_info());
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -797,7 +797,7 @@ fn a_shot_at_a_bridge_uses_the_undersized_minimum() {
         // minimum, 30, would reject the shot; `getMinimumAttackRange` is
         // 27.5.
         let bridge = spawn_bridge(list, ctx, theirs, [134.0, 100.0, 0.0], info);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,

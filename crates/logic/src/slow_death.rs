@@ -19,7 +19,7 @@ use crate::physics::{apply_force, physics_module, ALLOW_BOUNCE, ALLOW_TO_FALL};
 use crate::properties::set_disabled;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     BattleBusSlowDeathBehaviorModuleData, BlastInfo, HelicopterSlowDeathBehaviorModuleData,
     JetSlowDeathBehaviorModuleData, ModuleData, NeutronMissileSlowDeathBehaviorModuleData,
     SlowDeathBehaviorModuleData, DISABLED_HELD,
@@ -296,7 +296,7 @@ fn begin_slow_death(
                 list,
                 ctx,
                 object,
-                iron_dunes_core::fast_math::x87_atan2(force[1], force[0]),
+                oxide_hour_core::fast_math::x87_atan2(force[1], force[0]),
             )?;
             // `getDrawable()->setModelConditionState(EXPLODED_FLAILING)`
             // (`ea-SlowDeathBehavior.cpp:310`): the logic's pristine bones
@@ -588,11 +588,11 @@ fn do_neutron_blast(
         blast.outer_radius,
         |_| Ok(true),
     )?;
-    let damage_type = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    let damage_type = oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|n| *n == "EXPLOSION")
         .expect("a damage type");
-    let death_type = iron_dunes_data::armor::DEATH_NAMES
+    let death_type = oxide_hour_data::armor::DEATH_NAMES
         .iter()
         .position(|n| *n == "EXPLODED")
         .expect("a death type");
@@ -773,10 +773,10 @@ fn begin_helicopter_slow_death(
 /// `m_forwardSpeed` on the stack before storing it (`0x65bef7`-`0x65bf21`),
 /// so the product takes the unrounded extended sine and cosine.
 fn spiral_force(forward_angle: f32, forward_speed: f32) -> [f32; 3] {
-    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_ext(forward_angle);
+    let (sin, cos) = oxide_hour_core::fast_math::x87_sin_cos_ext(forward_angle);
     [
-        iron_dunes_core::fast_math::x87_mul_ext(forward_speed, cos),
-        iron_dunes_core::fast_math::x87_mul_ext(forward_speed, sin),
+        oxide_hour_core::fast_math::x87_mul_ext(forward_speed, cos),
+        oxide_hour_core::fast_math::x87_mul_ext(forward_speed, sin),
         0.0,
     ]
 }
@@ -1052,7 +1052,7 @@ pub(crate) fn update_jet(
 fn jet_fx(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
-    fx: Option<iron_dunes_core::name_key::NameKey>,
+    fx: Option<oxide_hour_core::name_key::NameKey>,
     object: usize,
 ) {
     let cause = crate::fx_events::FxCause::JetSlowDeath;
@@ -1064,7 +1064,7 @@ fn jet_fx(
 fn helicopter_fx(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
-    fx: Option<iron_dunes_core::name_key::NameKey>,
+    fx: Option<oxide_hour_core::name_key::NameKey>,
     object: usize,
 ) {
     let cause = crate::fx_events::FxCause::HelicopterSlowDeath;
@@ -1229,11 +1229,11 @@ pub(crate) fn update_battle_bus(
         }
         if now > bus.penalty_death_frame {
             let info = DamageInfo {
-                damage_type: iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+                damage_type: oxide_hour_data::armor::DAMAGE_TYPE_NAMES
                     .iter()
                     .position(|n| *n == "PENALTY")
                     .expect("a damage type"),
-                death_type: iron_dunes_data::armor::DEATH_NAMES
+                death_type: oxide_hour_data::armor::DEATH_NAMES
                     .iter()
                     .position(|n| *n == "EXTRA_4")
                     .expect("a death type"),

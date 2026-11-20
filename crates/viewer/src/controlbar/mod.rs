@@ -3,7 +3,7 @@
 //! `ControlBar::getCommandAvailability` would restrict them, and a
 //! factory's production queue with each entry's progress. The worker
 //! thread builds a [`Bar`] from the logic's state through the read-only
-//! `iron_dunes_logic::client` queries; the window lays it out, draws it and
+//! `oxide_hour_logic::client` queries; the window lays it out, draws it and
 //! turns clicks into the `GameMessage`s a replay records.
 //!
 //! # Layout
@@ -16,16 +16,16 @@
 
 use crate::chrome::{Chrome, Look};
 use crate::hud::{HudFrame, HudTexture, ImageRef};
-use iron_dunes_data::command::{GUI_COMMAND_NAMES, MAX_COMMANDS_PER_SET};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_formats::ini::{ini_directory_files, LoadType};
-use iron_dunes_formats::texture;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::client;
-use iron_dunes_logic::client_action::{self, Availability};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::object::{
+use oxide_hour_data::command::{GUI_COMMAND_NAMES, MAX_COMMANDS_PER_SET};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_formats::ini::{ini_directory_files, LoadType};
+use oxide_hour_formats::texture;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::client;
+use oxide_hour_logic::client_action::{self, Availability};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::object::{
     NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use std::collections::HashMap;

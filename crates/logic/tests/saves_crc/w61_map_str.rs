@@ -4,10 +4,10 @@
 //! `GameTextManager::initMapStringFile` / `parseMapStringFile`
 //! (`reference/ea-GameText.cpp:1129-1260`) and `GameLogic::loadMapINI`'s
 //! call to it (`reference/ea-GameLogic.cpp:2443-2449`).
-use iron_dunes_data::game_text::{GameText, MapStringTable};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::map_ini::load_map_ini;
+use oxide_hour_data::game_text::{GameText, MapStringTable};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::map_ini::load_map_ini;
 use std::path::PathBuf;
 
 fn wide(text: &str) -> Vec<u16> {

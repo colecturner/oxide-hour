@@ -33,7 +33,7 @@
 # (tools/shockwave_oracle_tree.sh). Nothing is written to the installation.
 #
 # Output: <out dir>/oracle-crcs.txt, one "frame CRC" line per frame.
-# Compare with the port's `iron-dunes-tools mission-crcs` output using
+# Compare with the port's `oxide-hour-tools mission-crcs` output using
 # tools/craft_compare.py.
 set -euo pipefail
 if [ $# -lt 3 ]; then

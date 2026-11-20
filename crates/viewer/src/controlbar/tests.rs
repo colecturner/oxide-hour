@@ -172,7 +172,7 @@ fn buttons_and_queue_hit_where_they_are_laid_out() {
 fn the_icon_animations_load_with_every_frame() {
     // Needs the game's install; skipped without it.
     let Ok(mut fs) =
-        iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+        oxide_hour_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
     else {
         return;
     };
@@ -197,7 +197,7 @@ fn the_icon_animations_load_with_every_frame() {
 fn veterancy_images_load_at_their_mapped_size() {
     // Needs the game's install; skipped without it.
     let Ok(mut fs) =
-        iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+        oxide_hour_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
     else {
         return;
     };
@@ -217,7 +217,7 @@ fn the_secret_units_cameos_are_built_in() {
     // Needs the game's install (the stock images load first); skipped
     // without it.
     let Ok(mut fs) =
-        iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+        oxide_hour_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
     else {
         return;
     };

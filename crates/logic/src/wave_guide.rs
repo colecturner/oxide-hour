@@ -20,8 +20,8 @@ use crate::body::DamageInfo;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::WaveGuideUpdateModuleData;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::WaveGuideUpdateModuleData;
 use std::io;
 
 /// `MAX_WAVEGUIDE_SHAPE_POINTS`.

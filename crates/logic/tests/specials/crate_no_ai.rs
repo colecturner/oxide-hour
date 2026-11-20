@@ -4,25 +4,25 @@
 // target is converted. The AI-present idle case still does nothing because
 // it has no goal object. Targets the derived `isValidToExecute` refuses are
 // left alone before the effect runs.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::thing::WEAPON_SET_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{DozerAction, DozerBuildTask, DozerPrimary, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::thing::WEAPON_SET_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{DozerAction, DozerBuildTask, DozerPrimary, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -322,7 +322,7 @@ where
     };
     // The pathfinder map is not needed by the partition's collision pass,
     // but making it matches a real game's start.
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, human, computer);
 }
 
@@ -420,7 +420,7 @@ fn a_no_ai_hijacker_takes_a_valid_enemy_dozer_and_cancels_its_tasks() {
             computer_team,
             [104.0, 100.0, 0.0],
         );
-        iron_dunes_logic::pathfind::new_map(list, ctx);
+        oxide_hour_logic::pathfind::new_map(list, ctx);
         list.objects[hijacker].name = b"StolenRide".to_vec();
         list.objects[hijacker].veterancy_level = 2;
         list.objects[hijacker].experience = 10;
@@ -451,14 +451,14 @@ fn a_no_ai_hijacker_takes_a_valid_enemy_dozer_and_cancels_its_tasks() {
         };
         let machine = state.machine.as_ref().expect("a state machine");
         // The move to its own position was entered and then idled.
-        assert_eq!(machine.state, iron_dunes_logic::module::AiStateId::Idle);
+        assert_eq!(machine.state, oxide_hour_logic::module::AiStateId::Idle);
         // Idling clears the machine: internalClear zeroes the goal position
         // (StateMachine.cpp:326-331).
         assert_eq!(machine.goal_position, [0.0, 0.0, 0.0]);
         assert!(!state.is_moving);
         assert_eq!(
             state.last_command_source,
-            iron_dunes_logic::module::CommandSource::Ai
+            oxide_hour_logic::module::CommandSource::Ai
         );
         let dozer = state.dozer.as_ref().expect("a dozer's machine");
         assert_eq!(dozer.build_task, None);
@@ -654,8 +654,8 @@ fn an_ai_terrorist_with_another_goal_leaves_the_vehicle_alone() {
 
 #[test]
 fn an_ai_terrorist_going_for_the_vehicle_converts_it() {
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::module::CommandSource;
 
     with_game(|list, ctx, human, computer| {
         let human_team = ctx.players.players[human].default_team.unwrap();
@@ -668,7 +668,7 @@ fn an_ai_terrorist_going_for_the_vehicle_converts_it() {
             computer_team,
             [160.0, 100.0, 0.0],
         );
-        iron_dunes_logic::pathfind::new_map(list, ctx);
+        oxide_hour_logic::pathfind::new_map(list, ctx);
         let ai = module(list, terrorist);
         ai_enter(list, ctx, terrorist, ai, vehicle, CommandSource::Script).unwrap();
         set_position(list, ctx, vehicle, [104.0, 100.0, 0.0]).unwrap();

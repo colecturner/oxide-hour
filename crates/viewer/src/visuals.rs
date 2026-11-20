@@ -16,11 +16,11 @@ use crate::effects::Tracer;
 use crate::models::{ModelLibrary, Rows};
 use crate::render3d::{Decal, DecalBlend, DecalVertex, Streak};
 use crate::shadow::Caster;
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     ModelConditionInfo, ModuleData, W3DModelDrawModuleData, W3DProjectileStreamDrawModuleData,
 };
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     NewObjectContext, Object, ObjectId, ObjectList, LAYER_GROUND, OBJECT_STATUS_DESTROYED,
 };
 use std::collections::HashMap;
@@ -81,7 +81,7 @@ pub fn flash_misses(
 /// The barrel (from 0) the weapon last fired: `privateFireWeapon` moves
 /// to the next barrel once a barrel's `ShotsPerBarrel` are spent, so a
 /// full count means the shot came from the one before.
-pub fn fired_barrel(w: &iron_dunes_logic::weapon::Weapon, ctx: &NewObjectContext<'_>) -> usize {
+pub fn fired_barrel(w: &oxide_hour_logic::weapon::Weapon, ctx: &NewObjectContext<'_>) -> usize {
     let per = ctx
         .weapons
         .get(w.template)
@@ -155,7 +155,7 @@ impl VisualTextures {
         &mut self,
         list: &ObjectList,
         ctx: &NewObjectContext<'_>,
-        fs: &mut iron_dunes_formats::vfs::FileSystem,
+        fs: &mut oxide_hour_formats::vfs::FileSystem,
         library: &mut ModelLibrary,
     ) {
         for &i in &list.registered {
@@ -228,13 +228,13 @@ const MAX_DECAL_SPAN: i32 = 104;
 /// them split as the terrain splits them (`getFlipState`). The draw
 /// window (`drawStartX`..`drawEdgeX`) is the whole map here.
 pub fn queue_decal(
-    map: &iron_dunes_map::height_map::WorldHeightMap,
+    map: &oxide_hour_map::height_map::WorldHeightMap,
     shadow: &ProjectedDecal,
     texture: Option<u32>,
     blend: DecalBlend,
 ) -> Option<Decal> {
-    use iron_dunes_map::height_map::MAP_HEIGHT_SCALE;
-    use iron_dunes_viewer::MAP_XY_FACTOR;
+    use oxide_hour_map::height_map::MAP_HEIGHT_SCALE;
+    use oxide_hour_viewer::MAP_XY_FACTOR;
     let map_scale_inv = 1.0 / MAP_XY_FACTOR;
     let border = map.border_size;
     let [px, py] = shadow.position;
@@ -409,7 +409,7 @@ fn decal_shadow(
     let p = [rows[0][3], rows[1][3], rows[2][3]];
     let layer_height = if o.layer != LAYER_GROUND {
         BRIDGE_OFFSET_FACTOR
-            + iron_dunes_logic::ai::layer_height(list, ctx, p[0], p[1], o.layer).unwrap_or(0.0)
+            + oxide_hour_logic::ai::layer_height(list, ctx, p[0], p[1], o.layer).unwrap_or(0.0)
     } else {
         0.0
     };
@@ -444,7 +444,7 @@ pub fn shadows<'a>(
     let mut casters = Vec::new();
     let mut last = None;
     let immobile = 1u128
-        << iron_dunes_data::thing::KIND_OF_NAMES
+        << oxide_hour_data::thing::KIND_OF_NAMES
             .iter()
             .position(|kind| *kind == "IMMOBILE")
             .expect("a KindOf name");
@@ -452,7 +452,7 @@ pub fn shadows<'a>(
         let o = &list.objects[index];
         let t = &ctx.things.templates[o.template];
         // `Drawable::setShadowsEnabled(false)` from the logic.
-        if iron_dunes_logic::slow_death::shadows_off(list, ctx, index) {
+        if oxide_hour_logic::slow_death::shadows_off(list, ctx, index) {
             last = Some(index);
             continue;
         }
@@ -676,7 +676,7 @@ mod tests {
     #[cfg_attr(debug_assertions, ignore = "loads the installation")]
     fn the_ravage_hides_its_cannon_flash_in_its_ramjet_state() {
         let mod_set = std::env::var_os("IRON_DUNES_MOD_DIR").is_some_and(|v| !v.is_empty());
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             eprintln!("skipped: set IRON_DUNES_INSTALL");
             return;
         };
@@ -685,7 +685,7 @@ mod tests {
             return;
         }
         let mut fs = paths.open_file_system().expect("the game");
-        let data = iron_dunes_tools::headless::load_game_data(&mut fs).expect("game data");
+        let data = oxide_hour_tools::headless::load_game_data(&mut fs).expect("game data");
         let Some(t) = data.things.find_index(b"Spec_ChinaTankBattleMaster") else {
             eprintln!("skipped: not ShockWave (no Spec_ChinaTankBattleMaster)");
             return;
@@ -728,7 +728,7 @@ mod tests {
     #[test]
     #[cfg_attr(debug_assertions, ignore = "loads the installation")]
     fn stock_ranger_and_marauder_flashes_resolve_to_a_shown_flash() {
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             eprintln!("skipped: set IRON_DUNES_INSTALL");
             return;
         };
@@ -737,7 +737,7 @@ mod tests {
             return;
         }
         let mut fs = paths.open_file_system().expect("the game");
-        let data = iron_dunes_tools::headless::load_game_data(&mut fs).expect("game data");
+        let data = oxide_hour_tools::headless::load_game_data(&mut fs).expect("game data");
         let mut library = ModelLibrary::new();
         for template in [&b"AmericaInfantryRanger"[..], b"GLATankMarauder"] {
             let t = data.things.find_index(template).expect("a stock template");

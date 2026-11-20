@@ -18,7 +18,7 @@ use crate::death::status_bit;
 use crate::module::{AiStateId, DeployStage, GuardStage, LocomotorGoalType, TurretState};
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_data::module::DeployStyleAiUpdateModuleData;
+use oxide_hour_data::module::DeployStyleAiUpdateModuleData;
 use std::io;
 
 /// `AIStateMachine::isInAttackState`.

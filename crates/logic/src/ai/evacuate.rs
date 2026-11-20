@@ -25,7 +25,7 @@ use crate::module::{
 };
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND};
 use crate::terrain::ground_height;
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use oxide_hour_map::map_object::MAP_XY_FACTOR;
 use std::io;
 
 /// `OBJECT_STATUS_RIDER8`, which `ChinookHeadOffMapState` sets so the move

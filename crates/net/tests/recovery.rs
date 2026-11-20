@@ -1,4 +1,4 @@
-//! Desync recovery ([`iron_dunes_net::recovery`]) between two networks on
+//! Desync recovery ([`oxide_hour_net::recovery`]) between two networks on
 //! loopback, with a fake logic whose whole state is a byte vector, on a
 //! fake 1 ms clock:
 //!
@@ -15,18 +15,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
-use iron_dunes_formats::replay::ReplayArgument;
-use iron_dunes_net::command::GameMessage;
-use iron_dunes_net::frame_metrics::NetworkTiming;
-use iron_dunes_net::link_sim::{link_filter, LinkSpec};
-use iron_dunes_net::network::{Network, MSG_FRAME_TICK, MSG_LOGIC_CRC};
-use iron_dunes_net::profile::NetProfile;
-use iron_dunes_net::recovery::{
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_formats::replay::ReplayArgument;
+use oxide_hour_net::command::GameMessage;
+use oxide_hour_net::frame_metrics::NetworkTiming;
+use oxide_hour_net::link_sim::{link_filter, LinkSpec};
+use oxide_hour_net::network::{Network, MSG_FRAME_TICK, MSG_LOGIC_CRC};
+use oxide_hour_net::profile::NetProfile;
+use oxide_hour_net::recovery::{
     is_recovery_packet, Recovery, RecoveryConfig, RecoveryEvent, RecoveryFailure, RecoveryRole,
     StateSnapshot,
 };
-use iron_dunes_net::transport::{Transport, TransportMessage};
+use oxide_hour_net::transport::{Transport, TransportMessage};
 
 const LOCALHOST: u32 = 0x7f00_0001;
 const MSG_TEST_COMMAND: i32 = 1001;

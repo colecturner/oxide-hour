@@ -11,8 +11,8 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{run_two_peer_selftest, LanGameSummary, SelfTestOptions};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{run_two_peer_selftest, LanGameSummary, SelfTestOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {

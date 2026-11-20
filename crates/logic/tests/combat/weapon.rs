@@ -1,20 +1,20 @@
 // FireWeaponUpdate, a weapon's shots, and the damage they deal.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::flammable::FlammabilityStatus;
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::flammable::FlammabilityStatus;
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::SidesList;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionCivilian
@@ -638,9 +638,9 @@ fn a_held_slave_is_set_free_to_be_flung_by_its_slow_death() {
     let sinker = new_object(&mut list, &mut ctx, sinker, None, 0).unwrap();
     list.objects[firer].position = [100.0, 100.0, 0.0];
     list.objects[sinker].position = [120.0, 100.0, 0.0];
-    let held = 1 << iron_dunes_data::module::DISABLED_HELD;
+    let held = 1 << oxide_hour_data::module::DISABLED_HELD;
     list.objects[sinker].disabled_mask |= held;
-    list.objects[sinker].disabled_till_frame[iron_dunes_data::module::DISABLED_HELD] = 0x3fff_ffff;
+    list.objects[sinker].disabled_till_frame[oxide_hour_data::module::DISABLED_HELD] = 0x3fff_ffff;
     partition::update(&mut list, &mut ctx).unwrap();
 
     // Hit on frame 1, it is set free and leaves the ground.

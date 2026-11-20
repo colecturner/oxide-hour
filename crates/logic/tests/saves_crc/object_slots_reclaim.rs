@@ -3,21 +3,21 @@
 // and a deleted object's slot is never reused. The freed slots read as a
 // removed object, the slots still in use keep their objects, and the list
 // walks only the slots in use.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::game_logic::{place_map_objects, PlacementOptions};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, INVALID_ID};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::map_object::MapObject;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::game_logic::{place_map_objects, PlacementOptions};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList, INVALID_ID};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::map_object::MapObject;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica

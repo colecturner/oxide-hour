@@ -15,9 +15,9 @@ use crate::object::{
 use crate::pathfind::remove_object_from_pathfind_map;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{ModuleData, ToppleUpdateModuleData};
-use iron_dunes_map::map_object::normalize_angle;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{ModuleData, ToppleUpdateModuleData};
+use oxide_hour_map::map_object::normalize_angle;
 use std::io;
 
 const PI: f32 = std::f32::consts::PI;
@@ -134,12 +134,12 @@ pub(crate) fn topple_object(
     }
     let angular_velocity = speed * d.initial_velocity_percent;
     let cur_angle_x = normalize_angle(list.objects[object].orientation)?;
-    let mut topple_angle = normalize_angle(iron_dunes_core::fast_math::x87_atan2(dir[1], dir[0]))?;
+    let mut topple_angle = normalize_angle(oxide_hour_core::fast_math::x87_atan2(dir[1], dir[0]))?;
     if d.topple_left_or_right_only {
         topple_angle =
             angle_closest_to(cur_angle_x + PI / 2.0, cur_angle_x - PI / 2.0, topple_angle)?;
-        dir[0] = iron_dunes_core::fast_math::x87_cos(topple_angle);
-        dir[1] = iron_dunes_core::fast_math::x87_sin(topple_angle);
+        dir[0] = oxide_hour_core::fast_math::x87_cos(topple_angle);
+        dir[1] = oxide_hour_core::fast_math::x87_sin(topple_angle);
         remove_object_from_pathfind_map(list, ctx, object)?;
     }
     let desired_angle_x = angle_closest_to(

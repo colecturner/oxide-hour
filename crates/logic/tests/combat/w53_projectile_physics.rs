@@ -7,23 +7,23 @@
 // (`reference/ea-ParachuteContain.cpp:656-670`) and disables the object
 // with `DISABLED_FREEFALL` until it lands. A braking object keeps moving
 // in z unless it is KINDOF_PROJECTILE (`:673-687`), whatever its modules.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::physics::{Physics, IS_IN_FREEFALL};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::physics::{Physics, IS_IN_FREEFALL};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `OBJECT_STATUS_PARACHUTING`.
 const OBJECT_STATUS_PARACHUTING: u128 = 1 << 8;
@@ -251,10 +251,10 @@ fn spawn(
     {
         list.sleepy_updates.set_wake_frame(
             &mut list.objects,
-            iron_dunes_logic::update::UpdateRef { object, module },
+            oxide_hour_logic::update::UpdateRef { object, module },
             ctx.frame,
             0,
-            iron_dunes_logic::update::Phase::Physics,
+            oxide_hour_logic::update::Phase::Physics,
         );
     }
     object
@@ -436,7 +436,7 @@ fn entering_freefall_disables_the_object_until_it_lands() {
             0,
             "above the ground, `IS_IN_FREEFALL` sets `DISABLED_FREEFALL`"
         );
-        let freefall = iron_dunes_logic::art::condition_bit("FREEFALL");
+        let freefall = oxide_hour_logic::art::condition_bit("FREEFALL");
         assert_ne!(
             list.objects[object].module_conditions & freefall,
             0,

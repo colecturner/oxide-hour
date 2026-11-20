@@ -6,21 +6,21 @@
 // `base_center + offset.x*c - offset.y*s` rounds the addition first and
 // differs by one ULP at some sites. This test reaches the public placement
 // entry with the 15-07-24 site's inputs and asserts the retail bits.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::base_defense::build_ai_base_defense_structure;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::base_defense::build_ai_base_defense_structure;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -157,7 +157,7 @@ fn with_game(f: impl for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, 
         .ai
         .as_mut()
         .expect("a skirmish computer player");
-    assert_eq!(ai.kind, iron_dunes_logic::player::AiKind::Skirmish);
+    assert_eq!(ai.kind, oxide_hour_logic::player::AiKind::Skirmish);
     ai.base_center = [
         f32::from_bits(BASE_CENTER[0]),
         f32::from_bits(BASE_CENTER[1]),
@@ -175,8 +175,8 @@ fn retail_position(offset: [f32; 2], angle: f32) -> [f32; 2] {
         f32::from_bits(BASE_CENTER[1]),
     ];
     let (s, c) = (
-        iron_dunes_core::fast_math::x87_sin(angle),
-        iron_dunes_core::fast_math::x87_cos(angle),
+        oxide_hour_core::fast_math::x87_sin(angle),
+        oxide_hour_core::fast_math::x87_cos(angle),
     );
     [
         base[0] + (offset[0] * c - offset[1] * s),
@@ -191,8 +191,8 @@ fn left_to_right_position(offset: [f32; 2], angle: f32) -> [f32; 2] {
         f32::from_bits(BASE_CENTER[1]),
     ];
     let (s, c) = (
-        iron_dunes_core::fast_math::x87_sin(angle),
-        iron_dunes_core::fast_math::x87_cos(angle),
+        oxide_hour_core::fast_math::x87_sin(angle),
+        oxide_hour_core::fast_math::x87_cos(angle),
     );
     [
         base[0] + offset[0] * c - offset[1] * s,

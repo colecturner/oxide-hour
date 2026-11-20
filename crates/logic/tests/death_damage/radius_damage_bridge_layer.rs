@@ -6,24 +6,24 @@
 //! A tank on a bridge deck high above the water is therefore not
 //! airborne and takes the damage. In 00-31-22 at frame 8446 a small
 //! radiation field hurt Battlemaster 1002 on a bridge deck in retail.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{
     new_object, set_layer, set_position, NewObjectContext, ObjectList, LAYER_GROUND,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The deck's height, far above `-(3*3)*gravity` = 9 over the ground
 /// height map's water bed.

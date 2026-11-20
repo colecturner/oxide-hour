@@ -35,37 +35,37 @@
 // `ForceSkirmishAI` stays false (`reference/ea-AI.cpp:927`), and the map's
 // civilians keep their own types (`reference/ea-Player.cpp:768-787`). The
 // exact list of skirmish AIs is asserted; it is deliberately not weakened.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::map_cache::MapMetaData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
-use iron_dunes_formats::vfs::{find_archives, FileSystem};
-use iron_dunes_logic::ai_player::new_map as ai_new_map;
-use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::game_logic::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::map_cache::MapMetaData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::ini::{engine_ini_crc, LoadType};
+use oxide_hour_formats::vfs::{find_archives, FileSystem};
+use oxide_hour_logic::ai_player::new_map as ai_new_map;
+use oxide_hour_logic::art::{time_and_weather, ArtLibrary};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::game_logic::{
     add_replay_observer, place_map_objects, prepare_skirmish_game_sides, PlacementOptions,
 };
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleState};
-use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleState};
+use oxide_hour_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{
     has_any_buildings, has_any_units, AiKind, NewGameContext, PlayerList, PlayerType, Relationship,
     VICTORY_NOBUILDINGS,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::terrain_logic::TerrainLogic;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::terrain_logic::TerrainLogic;
 use std::io;
 use std::path::Path;
 
@@ -114,7 +114,7 @@ pub struct SetupReport {
 }
 
 fn set_text(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     dict: &mut Dict,
     name: &[u8],
     value: &[u8],
@@ -127,7 +127,7 @@ fn set_text(
 
 /// `ThingTemplate::isKindOf`: a template's bit for a `KindOf` name.
 fn template_is_kind_of(ctx: &NewObjectContext<'_>, template: usize, name: &str) -> bool {
-    iron_dunes_data::thing::KIND_OF_NAMES
+    oxide_hour_data::thing::KIND_OF_NAMES
         .iter()
         .position(|&kind| kind == name)
         .is_some_and(|bit| ctx.things.templates[template].kind_of & (1 << bit) != 0)
@@ -170,7 +170,7 @@ fn ai_in_attack_state(ctx: &NewObjectContext<'_>, list: &ObjectList, player: usi
 /// Whether a build-list entry names a template of the given `KindOf`.
 fn entry_is_kind_of(
     ctx: &NewObjectContext<'_>,
-    entry: &iron_dunes_map::sides::BuildListInfo,
+    entry: &oxide_hour_map::sides::BuildListInfo,
     name: &str,
 ) -> bool {
     ctx.things
@@ -189,7 +189,7 @@ struct SlotSpec<'a> {
 }
 
 fn slot(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     data: &GameData,
     faction: &[u8],
     spec: SlotSpec<'_>,
@@ -667,7 +667,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
     // starts with neutral and skips the neutral side, so the side's
     // `playerName` is resolved instead of using the side index.
     let mut random = Random::new(0);
-    let scripts = iron_dunes_logic::script_engine::new_map_for_players(
+    let scripts = oxide_hour_logic::script_engine::new_map_for_players(
         &teams,
         &mut map.name_keys,
         &mut random,

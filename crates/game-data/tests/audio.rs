@@ -1,7 +1,7 @@
-use iron_dunes_data::audio::{AudioType, AUDIO_PRIORITY_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{IniErrorKind, LoadType};
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::audio::{AudioType, AUDIO_PRIORITY_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{IniErrorKind, LoadType};
+use oxide_hour_formats::vfs::FileSystem;
 use std::path::Path;
 
 mod common;
@@ -111,7 +111,7 @@ End
     // 1.04's constructor fades 3D sounds over their range with exponent 4.
     assert_eq!(
         settings.range_volume_fade,
-        iron_dunes_data::audio::RangeVolumeFade {
+        oxide_hour_data::audio::RangeVolumeFade {
             enabled: true,
             exponent: 4.0
         }
@@ -120,7 +120,7 @@ End
     load(&mut data, faded).unwrap();
     assert_eq!(
         data.audio.settings.range_volume_fade,
-        iron_dunes_data::audio::RangeVolumeFade {
+        oxide_hour_data::audio::RangeVolumeFade {
             enabled: false,
             exponent: 2.5
         }

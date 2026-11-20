@@ -3,24 +3,24 @@
 //! their facing vectors.  The collision oracle for 18-13-02 844,
 //! 05-01-50 931 and 00-31-22 1351 logs the infantry pair and returns
 //! blocked 0 without reaching the crossing dot test.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, LocomotorGoalType, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, LocomotorGoalType, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -222,8 +222,8 @@ fn crossing_infantry_do_not_block_each_other() {
         }
         // The old crossing test would have blocked: the facing dot is
         // well above 0.25.
-        let (sa, ca) = iron_dunes_core::fast_math::x87_sin_cos(f32::from_bits(0x4015_AC23));
-        let (sb, cb) = iron_dunes_core::fast_math::x87_sin_cos(f32::from_bits(0x3FFD_D82E));
+        let (sa, ca) = oxide_hour_core::fast_math::x87_sin_cos(f32::from_bits(0x4015_AC23));
+        let (sb, cb) = oxide_hour_core::fast_math::x87_sin_cos(f32::from_bits(0x3FFD_D82E));
         let dot = ca * cb + sa * sb;
         assert!(dot > 0.25, "facing dot {dot} is not the crossing case");
     });

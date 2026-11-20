@@ -7,11 +7,11 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
-use iron_dunes_formats::replay::ReplayArgument;
-use iron_dunes_net::command::GameMessage;
-use iron_dunes_net::network::{Network, MSG_FRAME_TICK, MSG_LOGIC_CRC};
-use iron_dunes_net::transport::{Transport, TransportMessage};
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_formats::replay::ReplayArgument;
+use oxide_hour_net::command::GameMessage;
+use oxide_hour_net::network::{Network, MSG_FRAME_TICK, MSG_LOGIC_CRC};
+use oxide_hour_net::transport::{Transport, TransportMessage};
 
 const LOCALHOST: u32 = 0x7f00_0001;
 /// A network-range message type for the test commands.
@@ -295,7 +295,7 @@ fn two_peers_execute_identical_frames() {
 
 /// A deterministic impairment: drops every `drop_every`th packet and
 /// holds every `hold_every`th back until the next batch.
-fn impair(drop_every: u32, hold_every: u32) -> iron_dunes_net::connection_manager::IncomingFilter {
+fn impair(drop_every: u32, hold_every: u32) -> oxide_hour_net::connection_manager::IncomingFilter {
     let mut count = 0u32;
     let mut held: Vec<TransportMessage> = Vec::new();
     Box::new(move |incoming: Vec<TransportMessage>| {

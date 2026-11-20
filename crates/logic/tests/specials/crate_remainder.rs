@@ -2,24 +2,24 @@
 // `UnitCrateCollide`, and the command center, superweapon and supply center
 // sabotage modules. The stock values come from Data\INI\Crate.ini and the
 // stock GLA Saboteur.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::special_power::SpecialPowerTimer;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::special_power::SpecialPowerTimer;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 FXList FX_CratePickup
@@ -372,7 +372,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, human, computer);
 }
 
@@ -398,7 +398,7 @@ fn set_bit(names: &[&str], name: &str) -> u32 {
 }
 
 fn set_ai_goal(list: &mut ObjectList, object: usize, goal: u32) {
-    let module = iron_dunes_logic::pathfind::ai_module(list, object).expect("an AI");
+    let module = oxide_hour_logic::pathfind::ai_module(list, object).expect("an AI");
     let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state else {
         panic!("an AI module");
     };
@@ -437,7 +437,7 @@ fn collect_crate(
     destroy::process_destroy_list(list, ctx).unwrap();
     assert_eq!(
         list.objects[crate_object].id,
-        iron_dunes_logic::object::INVALID_ID
+        oxide_hour_logic::object::INVALID_ID
     );
     money
 }
@@ -507,7 +507,7 @@ fn a_salvage_crate_upgrades_a_weapon_salvager_then_promotes_or_pays_it() {
 /// a sabotage's `doSabotageFeedbackFX` sound at the victim.
 #[test]
 fn crate_pickups_record_their_sounds_and_execute_fx() {
-    use iron_dunes_logic::fx_events::{FxCause, FxEvent};
+    use oxide_hour_logic::fx_events::{FxCause, FxEvent};
     let misc = |list: &ObjectList| -> Vec<(&'static str, u32)> {
         list.fx_events
             .iter()
@@ -630,7 +630,7 @@ fn crate_pickups_record_their_sounds_and_execute_fx() {
             flashes,
             [FxEvent::Flash {
                 object: list.objects[target].id,
-                colour: iron_dunes_logic::fx_events::FlashColour::Selection,
+                colour: oxide_hour_logic::fx_events::FlashColour::Selection,
             }]
         );
     });
@@ -663,8 +663,8 @@ fn a_salvage_crate_prefers_an_armor_upgrade() {
         assert_eq!(body.armor_set_flags & two, 0);
         // `doArmorSet` switches the art with the armor
         // (`SalvageCrateCollide.cpp:212-226`).
-        let art_one = iron_dunes_logic::art::condition_bit("ARMORSET_CRATEUPGRADE_ONE");
-        let art_two = iron_dunes_logic::art::condition_bit("ARMORSET_CRATEUPGRADE_TWO");
+        let art_one = oxide_hour_logic::art::condition_bit("ARMORSET_CRATEUPGRADE_ONE");
+        let art_two = oxide_hour_logic::art::condition_bit("ARMORSET_CRATEUPGRADE_TWO");
         let art = list.objects[salvager].module_conditions & (art_one | art_two);
         assert_eq!(art, art_one);
 

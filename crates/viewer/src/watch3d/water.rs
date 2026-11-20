@@ -60,7 +60,7 @@ pub(crate) fn play_standing_water(
     fs: &mut FileSystem,
     library: &mut ModelLibrary,
 ) -> StandingWater {
-    let mut data = iron_dunes_data::GameData::default();
+    let mut data = oxide_hour_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\Water.ini"[..],
         b"Data\\INI\\Water.ini",
@@ -133,7 +133,7 @@ pub(crate) fn load_water_tracks(
     library: &mut ModelLibrary,
     real_map: Option<&[u8]>,
 ) -> crate::water_tracks::WaterTracks {
-    let mut data = iron_dunes_data::GameData::default();
+    let mut data = oxide_hour_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\Water.ini"[..],
         b"Data\\INI\\Water.ini",

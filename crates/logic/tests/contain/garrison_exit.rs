@@ -5,27 +5,27 @@
 // and drops it to the ground, and is never busy; a transport rider may leave
 // onto a bridge where its locomotor can stand. A garrison that moves or turns
 // forgets its stations and deals them out again.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::deliver::ai_exit;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_layer, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::pathfind::destination::adjust_to_possible_destination;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::DISABLED_HELD;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::deliver::ai_exit;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_layer, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::pathfind::destination::adjust_to_possible_destination;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::DISABLED_HELD;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -193,7 +193,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -226,7 +226,7 @@ where
         ));
         let deck = list.pathfinder.add_bridge(0);
         list.bridges[0].layer = deck;
-        assert_ne!(deck, iron_dunes_logic::object::LAYER_GROUND);
+        assert_ne!(deck, oxide_hour_logic::object::LAYER_GROUND);
     }
     let mut random = Random::new(1);
     let mut ctx = NewObjectContext {
@@ -421,7 +421,7 @@ fn garrison_evac_disposition_sends_riders_to_a_side() {
             let bunker = spawn(list, ctx, b"Bunker", bunker_team, [100.0, 100.0, 0.0]);
             let rider = spawn(list, ctx, b"GI", rider_team, [100.0, 100.0, 0.0]);
             enter_garrison(list, ctx, bunker, rider);
-            iron_dunes_logic::contain::set_evac_disposition(list, bunker, disposition);
+            oxide_hour_logic::contain::set_evac_disposition(list, bunker, disposition);
 
             let module = ai_module(list, rider);
             ai_exit(list, ctx, rider, module).unwrap();
@@ -610,7 +610,7 @@ fn a_transport_on_a_bridge_is_not_in_the_air() {
 fn allowed_to_fall(list: &ObjectList, object: usize) -> bool {
     list.objects[object].modules.iter().any(|m| {
         matches!(&m.state, ModuleState::Physics(p)
-            if p.flags & iron_dunes_logic::physics::ALLOW_TO_FALL != 0)
+            if p.flags & oxide_hour_logic::physics::ALLOW_TO_FALL != 0)
     })
 }
 
@@ -653,7 +653,7 @@ fn a_stale_garrison_exit_order_does_not_remove_a_rider_already_out() {
         list.objects[rider].weapon_bonus_condition |= 1;
 
         let bunker_id = list.objects[bunker].id;
-        iron_dunes_logic::ai::deliver::ai_exit_from(
+        oxide_hour_logic::ai::deliver::ai_exit_from(
             list,
             ctx,
             rider,

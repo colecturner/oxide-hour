@@ -1,7 +1,7 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-use iron_dunes_tools::headless::{
+use oxide_hour_tools::headless::{
     archive_index, find_stock_map, find_stock_map_in, run_scenario, stock_maps, stock_maps_in,
     ArchiveIndex, InstallPaths, ScenarioOptions,
 };

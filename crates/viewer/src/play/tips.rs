@@ -96,7 +96,7 @@ pub(crate) fn tip_identity(
     human: usize,
 ) -> (usize, Option<usize>, Option<usize>) {
     let o = &list.objects[index];
-    let apparent = iron_dunes_logic::client::apparent_controlling_player(list, ctx, index, human);
+    let apparent = oxide_hour_logic::client::apparent_controlling_player(list, ctx, index, human);
     let player = apparent.unwrap_or_else(|| owner(ctx, o));
     if ctx.things.templates[o.template].kind_of & kind_bit("DISGUISER") != 0 {
         if let Some((template, disguise_player)) = disguise(o) {

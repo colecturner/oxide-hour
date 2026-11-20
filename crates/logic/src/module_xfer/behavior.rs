@@ -30,8 +30,8 @@ use crate::module::{ModuleState, ParkingPlace};
 use crate::object::{ObjectId, INVALID_ID};
 use crate::object_xfer::{invalid, version, xfer_enum};
 use crate::weapon::Weapon;
-use iron_dunes_core::xfer::{Coord3D, Xfer, XferMode};
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_core::xfer::{Coord3D, Xfer, XferMode};
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
@@ -681,7 +681,7 @@ fn propaganda_tower_fields(
 fn xfer_template(
     xfer: &mut dyn Xfer,
     template: &mut Option<usize>,
-    things: &iron_dunes_data::thing::ThingFactory,
+    things: &oxide_hour_data::thing::ThingFactory,
     class: &str,
 ) -> io::Result<()> {
     let mut name = template
@@ -865,7 +865,7 @@ fn spawn_fields(
     xfer: &mut dyn Xfer,
     v: u8,
     s: &mut crate::spawn::Spawn,
-    data: &iron_dunes_data::module::SpawnBehaviorModuleData,
+    data: &oxide_hour_data::module::SpawnBehaviorModuleData,
 ) -> io::Result<()> {
     if v >= 2 {
         xfer.xfer_bool(&mut s.initial_burst_times_inited)?;
@@ -937,7 +937,7 @@ fn supply_warehouse_crippling(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
 
     /// Saves with `save`, then loads the bytes into `into` with `load`,
@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn spawn_round_trips() {
-        let data = iron_dunes_data::module::SpawnBehaviorModuleData {
+        let data = oxide_hour_data::module::SpawnBehaviorModuleData {
             spawn_template_names: vec![b"A".to_vec(), b"B".to_vec()],
             ..Default::default()
         };

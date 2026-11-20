@@ -12,8 +12,8 @@ use crate::module::ModuleState;
 use crate::module_xfer::update_module;
 use crate::object_xfer::{invalid, version, xfer_bit_names};
 use crate::production::ProductionEntry;
-use iron_dunes_core::xfer::{Xfer, XferMode};
-use iron_dunes_data::module::{ModuleData, MODEL_CONDITION_NAMES};
+use oxide_hour_core::xfer::{Xfer, XferMode};
+use oxide_hour_data::module::{ModuleData, MODEL_CONDITION_NAMES};
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {

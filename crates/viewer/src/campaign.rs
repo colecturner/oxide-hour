@@ -12,11 +12,11 @@
 //! difficulty with the rank points `initSinglePlayer` took from the local
 //! player's `getSkillPoints`.
 
-use iron_dunes_data::campaign::{Campaign, CampaignManager, Mission};
-use iron_dunes_data::challenge::ChallengeGenerals;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_tools::headless::CampaignGame;
+use oxide_hour_data::campaign::{Campaign, CampaignManager, Mission};
+use oxide_hour_data::challenge::ChallengeGenerals;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_tools::headless::CampaignGame;
 
 #[derive(Debug, Clone, Default)]
 pub struct Campaigns {
@@ -27,7 +27,7 @@ pub struct Campaigns {
 impl Campaigns {
     /// `CampaignManager::init` and `ChallengeGenerals::init`'s INI files.
     pub fn load(fs: &mut FileSystem) -> Self {
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         for name in [
             &b"Data\\INI\\Campaign.ini"[..],
             b"Data\\INI\\ChallengeMode.ini",
@@ -146,7 +146,7 @@ mod tests {
     use super::*;
 
     fn campaigns() -> Campaigns {
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         data.load_ini(
             b"Campaign USA\n  FirstMission M1\n  Mission M1\n    Map a.map\n    NextMission M2\n  End\n  Mission M2\n    Map b.map\n  End\nEnd\n",
             LoadType::Overwrite,

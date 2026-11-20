@@ -44,10 +44,10 @@ use crate::art::object_crc::crc_object_list_with_debug;
 use crate::object::ObjectList;
 use crate::player::PlayerList;
 use crate::team::player_crc::crc_player_list_with_debug;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::ai_data::AiData;
-use iron_dunes_data::weapon::WeaponStore;
-use iron_dunes_formats::ini::XferCrc;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::ai_data::AiData;
+use oxide_hour_data::weapon::WeaponStore;
+use oxide_hour_formats::ini::XferCrc;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 

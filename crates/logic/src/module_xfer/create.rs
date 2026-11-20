@@ -10,7 +10,7 @@
 use super::{create_module, ModuleXfer, ModuleXferArgs};
 use crate::module::ModuleState;
 use crate::object_xfer::{invalid, version};
-use iron_dunes_core::xfer::Xfer;
+use oxide_hour_core::xfer::Xfer;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {

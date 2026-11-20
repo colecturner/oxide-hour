@@ -1,5 +1,5 @@
 //! `soak`: a whole skirmish, headless, the human seat played by
-//! [`iron_dunes_tools::bot::Bot`] against a computer player, until the
+//! [`oxide_hour_tools::bot::Bot`] against a computer player, until the
 //! game is decided or `--frames` pass. Prints one `soak` line: the outcome,
 //! frames, logic milliseconds per frame (mean, p99, max), stalls (frames
 //! over a second), the bot's counts and the final object totals. A panic
@@ -8,8 +8,8 @@
 //!   soak [--map <name>] [--faction <F>] [--ai-faction <F>]
 //!        [--difficulty easy|normal|hard] [--frames <n>] [--seed <n>]
 
-use iron_dunes_tools::bot::{Bot, BotConfig};
-use iron_dunes_tools::headless::{
+use oxide_hour_tools::bot::{Bot, BotConfig};
+use oxide_hour_tools::headless::{
     run_skirmish, InstallPaths, ScenarioOptions, Seat, SkirmishOptions,
 };
 use std::time::{Duration, Instant};

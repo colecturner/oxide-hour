@@ -62,15 +62,15 @@ use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
 use crate::weapon::compute_bonus;
-use iron_dunes_data::locomotor::{
+use oxide_hour_data::locomotor::{
     LocomotorStore, LocomotorTemplate, APPEARANCE_NAMES, BEHAVIOR_Z_NAMES,
 };
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     DozerAiUpdateModuleData, ModuleData, RailedTransportAiUpdateModuleData,
     WorkerAiUpdateModuleData,
 };
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_map::map_object::normalize_angle;
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_map::map_object::normalize_angle;
 use std::io;
 
 /// `OBJECT_STATUS_AIRBORNE_TARGET`, `OBJECT_STATUS_STEALTHED` and
@@ -537,7 +537,7 @@ fn turret_data<'a>(
     object: usize,
     module: usize,
     slot: usize,
-) -> &'a iron_dunes_data::module::TurretAiData {
+) -> &'a oxide_hour_data::module::TurretAiData {
     module_data(list, ctx, object, module)
         .and_then(ModuleData::ai_update)
         .and_then(|d| d.turrets[slot].as_ref())
@@ -1009,7 +1009,7 @@ fn turret_aim_update(
             // (0x77ff7a-0x77ff91); the test and the ground pitch's add
             // x² and y² first.
             let actual = if length > 0.0 {
-                iron_dunes_core::fast_math::x87_asin(z / ((y * y + z * z) + x * x).sqrt())
+                oxide_hour_core::fast_math::x87_asin(z / ((y * y + z * z) + x * x).sqrt())
             } else {
                 0.0
             };
@@ -1086,7 +1086,7 @@ fn turret_aim_position_update(
             // (0x77ff7a-0x77ff91); the test and the ground pitch's add
             // x² and y² first.
             let actual = if length > 0.0 {
-                iron_dunes_core::fast_math::x87_asin(z / ((y * y + z * z) + x * x).sqrt())
+                oxide_hour_core::fast_math::x87_asin(z / ((y * y + z * z) + x * x).sqrt())
             } else {
                 0.0
             };
@@ -1133,7 +1133,7 @@ fn turn_towards_angle(
     object: usize,
     module: usize,
     slot: usize,
-    data: &iron_dunes_data::module::TurretAiData,
+    data: &oxide_hour_data::module::TurretAiData,
     desired: f32,
     rate_modifier: f32,
     rel_thresh: f32,
@@ -1177,7 +1177,7 @@ fn turn_towards_pitch(
     object: usize,
     module: usize,
     slot: usize,
-    data: &iron_dunes_data::module::TurretAiData,
+    data: &oxide_hour_data::module::TurretAiData,
     desired: f32,
     rate_modifier: f32,
 ) -> io::Result<bool> {

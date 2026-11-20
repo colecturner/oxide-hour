@@ -20,8 +20,8 @@
 use super::{update_module, upgrade_mux, ModuleXfer, ModuleXferArgs};
 use crate::module::ModuleState;
 use crate::object_xfer::{invalid, version};
-use iron_dunes_core::xfer::{Coord2D, Coord3D, RGBColor, Xfer, XferMode};
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_core::xfer::{Coord2D, Coord3D, RGBColor, Xfer, XferMode};
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 mod motion;
@@ -296,7 +296,7 @@ fn auto_find_healing(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> 
 /// zero positions and no bones resolved.
 fn bone_fx(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     const STATES: usize = 4; // BODYDAMAGETYPE_COUNT
-    const BONES: usize = iron_dunes_data::module::BONE_FX_MAX_BONES;
+    const BONES: usize = oxide_hour_data::module::BONE_FX_MAX_BONES;
     version(xfer, 1)?;
     update_module(xfer, args)?;
     let s = state!(args, ModuleState::BoneFx(s) => s, "BoneFXUpdate");

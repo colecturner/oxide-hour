@@ -29,10 +29,10 @@ pub mod player_crc;
 
 use crate::dict::{ascii, boolean, int, real};
 use crate::object::ObjectList;
-use iron_dunes_core::dict::Dict;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_core::xfer::{Xfer, XferMode, XferVersion};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::Dict;
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_core::xfer::{Xfer, XferMode, XferVersion};
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -193,7 +193,7 @@ pub struct TeamPrototype {
     /// `m_productionConditionAlwaysFalse`, `m_productionConditionScript` and
     /// that copy's `m_frameToEvaluate`.
     pub production_condition_always_false: bool,
-    pub production_condition_script: Option<std::rc::Rc<iron_dunes_map::script::Script>>,
+    pub production_condition_script: Option<std::rc::Rc<oxide_hour_map::script::Script>>,
     pub production_condition_frame: u32,
 }
 

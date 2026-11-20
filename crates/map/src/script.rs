@@ -9,10 +9,10 @@
 use crate::script_templates::{
     action, condition, parameter, ACTION_TEMPLATES, CONDITION_TEMPLATES,
 };
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_data::weapon::OBJECT_STATUS_NAMES;
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
 
 /// `MAX_PLAYER_COUNT`: the most sides, and script lists, a map holds.

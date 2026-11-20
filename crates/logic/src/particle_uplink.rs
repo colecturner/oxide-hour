@@ -18,7 +18,7 @@ use crate::partition::{objects_in_range_of_position, SightingInfo};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{ModuleData, ParticleUplinkCannonUpdateModuleData};
+use oxide_hour_data::module::{ModuleData, ParticleUplinkCannonUpdateModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_SOLD`.
@@ -460,7 +460,7 @@ fn normalize2(v: [f32; 2]) -> [f32; 2] {
     if len2 == 0.0 {
         v
     } else {
-        let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+        let oolen = oxide_hour_core::fast_math::inv_sqrt(len2);
         [v[0] * oolen, v[1] * oolen]
     }
 }
@@ -503,7 +503,7 @@ fn swath_point(
     building: [f32; 3],
     initial: [f32; 3],
 ) -> [f32; 2] {
-    use iron_dunes_core::fast_math::{
+    use oxide_hour_core::fast_math::{
         x87_acos_ext, x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext, x87_sin_cos_ext_of,
     };
     let span = orbital_death_frame.wrapping_sub(orbital_birth_frame);

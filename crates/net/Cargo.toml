@@ -1,5 +1,5 @@
 [package]
-name = "iron-dunes-net"
+name = "oxide-hour-net"
 version.workspace = true
 edition.workspace = true
 license-file = "../../LICENSE.md"
@@ -9,7 +9,7 @@ publish.workspace = true
 # lobby. Standard library only; GameInfo and the GameMessage argument types
 # come from the formats crate.
 [dependencies]
-iron-dunes-formats = { path = "../formats" }
+oxide-hour-formats = { path = "../formats" }
 
 [lints]
 workspace = true

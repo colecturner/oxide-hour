@@ -2,21 +2,21 @@
 // `RiderChangeContain::onContaining` cases a bike used to stop on: replacing
 // its rider, a rider entry on an AI module derived from `AIUpdateInterface`,
 // and marking a stealthed bike detected.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -275,8 +275,8 @@ where
         sciences: &data.sciences,
         armors: &data.armor,
         player_templates: &data.player_templates,
-        body: iron_dunes_logic::body::BodyGlobals::new(&data.global_data),
-        minefield: iron_dunes_logic::minefield::MinefieldGlobals::new(&data.global_data),
+        body: oxide_hour_logic::body::BodyGlobals::new(&data.global_data),
+        minefield: oxide_hour_logic::minefield::MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
         art: None,
     };
@@ -445,7 +445,7 @@ fn replacing_the_rider_of_a_stealthed_bike_marks_the_bike_detected() {
 
 #[test]
 fn a_rider_hands_its_level_to_the_bike_without_promotion_feedback() {
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_logic::fx_events::FxEvent;
     let promoted = |list: &ObjectList, object: usize| {
         let id = list.objects[object].id;
         list.fx_events.iter().any(|e| {
@@ -457,7 +457,7 @@ fn a_rider_hands_its_level_to_the_bike_without_promotion_feedback() {
         initial_rider(list, ctx, bike);
         let new = spawn(list, ctx, b"Rifleman", mine, [90.0, 100.0, 0.0]);
         // An ordinary level gain gives feedback.
-        iron_dunes_logic::object::set_veterancy_level(list, new, 1, ctx).unwrap();
+        oxide_hour_logic::object::set_veterancy_level(list, new, 1, ctx).unwrap();
         assert!(promoted(list, new));
         list.fx_events.clear();
         // `RiderChangeContain::onContaining`'s `setVeterancyLevel(.., FALSE)`.

@@ -1,18 +1,18 @@
 // `TechBuildingBehavior::onDie`: the captured condition goes and the dead
 // building joins the neutral player's default team, without a die mux check.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::module::MODEL_CONDITION_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::module::MODEL_CONDITION_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::io::ErrorKind;
 
 const OBJECTS: &str = "\
@@ -57,19 +57,19 @@ where
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut sides = SidesList::default();
     for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
-        let mut dict = iron_dunes_core::dict::Dict::default();
+        let mut dict = oxide_hour_core::dict::Dict::default();
         let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
         set(
             b"playerName",
-            iron_dunes_core::dict::DictValue::AsciiString(name.into()),
+            oxide_hour_core::dict::DictValue::AsciiString(name.into()),
         );
         set(
             b"playerIsHuman",
-            iron_dunes_core::dict::DictValue::Bool(human),
+            oxide_hour_core::dict::DictValue::Bool(human),
         );
         set(
             b"playerFaction",
-            iron_dunes_core::dict::DictValue::AsciiString("FactionAmerica".into()),
+            oxide_hour_core::dict::DictValue::AsciiString("FactionAmerica".into()),
         );
         sides.sides.push(SidesInfo {
             dict,

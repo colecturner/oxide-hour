@@ -9,7 +9,7 @@ numbers; cite them as "note NNN".
 ### Note 14
 
 `crates/port-tools/src/replay.rs` and `main.rs` implement
-`iron-dunes-tools replay <file.rep>`: it reads `IRON_DUNES_INSTALL`, an
+`oxide-hour-tools replay <file.rep>`: it reads `IRON_DUNES_INSTALL`, an
 optional `IRON_DUNES_REPLAY_CORPUS` user-map root and
 `IRON_DUNES_REPLAY_FRAMES`, loads `Maps\MapCache.ini` and loose user
 maps, `map.ini`, the REFPACK map, the logical map, terrain and height
@@ -102,7 +102,7 @@ debug oracle build (`tools/mission_oracle/mkmission.py` finds
 `-replay <map>` writes `m_initialFile`. With `-ReplayCRCInterval 1`
 the solo game logs every frame's CRC (community
 `GameLogic.cpp:3762-3789`). Two retail runs agree for 300 frames.
-`iron-dunes-tools mission-crcs <map> <frames> [--high-lod]` is the
+`oxide-hour-tools mission-crcs <map> <frames> [--high-lod]` is the
 port's side; `IRON_DUNES_MISSION_DUMP=dir:from:until` writes
 `DebugFrame` dumps, and `IRON_DUNES_CRC_TRANSFORMS=vel` logs
 physics velocity as `generalszh-or16-vel.exe` does.

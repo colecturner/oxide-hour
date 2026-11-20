@@ -3,8 +3,8 @@
 
 use super::mixer::Listener;
 use super::{camera_listener, output, AudioEngine};
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -68,7 +68,7 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     let mut placed = false;
     // The recorder's slot, whose start the retail camera looks at.
     let local_slot =
-        iron_dunes_formats::replay::parse_replay_header(&std::fs::read(&args.replay)?)?
+        oxide_hour_formats::replay::parse_replay_header(&std::fs::read(&args.replay)?)?
             .local_player_index;
     let (camera, _) = crate::watch3d::camera_defaults(&mut paths.open_file_system()?);
     let mut home: Option<Option<Listener>> = None;
@@ -262,7 +262,7 @@ struct TruckDraws {
 }
 
 impl TruckDraws {
-    fn new(fs: &mut iron_dunes_formats::vfs::FileSystem) -> Self {
+    fn new(fs: &mut oxide_hour_formats::vfs::FileSystem) -> Self {
         let (_, client) = crate::watch3d::camera_defaults(fs);
         let mut effects = crate::effects::Effects::new(fs);
         effects.particles.particle_scale = client.particle_scale;
@@ -280,9 +280,9 @@ impl TruckDraws {
     /// `None`), shrouded for `local` when there is one.
     fn step(
         &mut self,
-        list: &iron_dunes_logic::object::ObjectList,
-        ctx: &iron_dunes_logic::object::NewObjectContext<'_>,
-        fs: &mut iron_dunes_formats::vfs::FileSystem,
+        list: &oxide_hour_logic::object::ObjectList,
+        ctx: &oxide_hour_logic::object::NewObjectContext<'_>,
+        fs: &mut oxide_hour_formats::vfs::FileSystem,
         library: &mut crate::models::ModelLibrary,
         local: Option<usize>,
         region: Option<[f32; 4]>,

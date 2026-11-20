@@ -6,9 +6,9 @@
 //! `MapObject`: the objects, waypoints, lights and scorch marks a map
 //! places, read from `Object` chunks inside `ObjectsList`.
 use crate::height_map::MAP_HEIGHT_SCALE;
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
 use std::f32::consts::PI;
 use std::io;
 

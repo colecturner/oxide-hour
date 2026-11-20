@@ -7,7 +7,7 @@
 //! The `Damage` directory's module classes' `xfer`s.
 use super::{damage_module, ModuleXfer, ModuleXferArgs};
 use crate::object_xfer::version;
-use iron_dunes_core::xfer::Xfer;
+use oxide_hour_core::xfer::Xfer;
 use std::io;
 
 /// `BODYDAMAGETYPE_COUNT` times `DAMAGE_MODULE_MAX_FX`.

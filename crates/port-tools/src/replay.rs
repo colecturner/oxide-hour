@@ -14,44 +14,44 @@
 //! frame and is never used as the computation frame.
 use crate::headless::LiveFrame;
 use crate::headless::{load_game_data, InstallPaths};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::map_cache::scan_user_maps;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::game_info::{
+use oxide_hour_core::random::Random;
+use oxide_hour_data::map_cache::scan_user_maps;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::game_info::{
     parse_ascii_string_to_game_info_with, GameInfo, GameInfoLimits, GameInfoPaths, MAX_SLOTS,
     PLAYERTEMPLATE_OBSERVER,
 };
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_formats::replay::{parse_replay, ReplayArgument, ReplayCommand, ReplayFile};
-use iron_dunes_formats::vfs::{portable_map_path_to_real_map_path, USER_MAP_DIR};
-use iron_dunes_logic::ai_crc::crc_ai_groups_with_debug;
-use iron_dunes_logic::ai_player;
-use iron_dunes_logic::art::object_crc::crc_object_list;
-use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_list::{CommandList, GameMessage, MessageArgument, ScheduledCommand};
-use iron_dunes_logic::dispatch::misc::{self, CrcMismatch};
-use iron_dunes_logic::frame::{update_frame, FrameHooks, LogicCrc};
-use iron_dunes_logic::game_logic::{place_map_objects, PlacementOptions};
-use iron_dunes_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug, ObjectCrcHeader};
-use iron_dunes_logic::map_ini::load_map_ini;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::player::PlayerList;
-use iron_dunes_logic::replay_start::{
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_formats::replay::{parse_replay, ReplayArgument, ReplayCommand, ReplayFile};
+use oxide_hour_formats::vfs::{portable_map_path_to_real_map_path, USER_MAP_DIR};
+use oxide_hour_logic::ai_crc::crc_ai_groups_with_debug;
+use oxide_hour_logic::ai_player;
+use oxide_hour_logic::art::object_crc::crc_object_list;
+use oxide_hour_logic::art::{time_and_weather, ArtLibrary};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_list::{CommandList, GameMessage, MessageArgument, ScheduledCommand};
+use oxide_hour_logic::dispatch::misc::{self, CrcMismatch};
+use oxide_hour_logic::frame::{update_frame, FrameHooks, LogicCrc};
+use oxide_hour_logic::game_logic::{place_map_objects, PlacementOptions};
+use oxide_hour_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug, ObjectCrcHeader};
+use oxide_hour_logic::map_ini::load_map_ini;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::player::PlayerList;
+use oxide_hour_logic::replay_start::{
     map_cache_start_spots, start_replay_game, start_spot_layout, terrain_start_spots,
     ReplayStartInfo,
 };
-use iron_dunes_logic::team::player_crc::crc_player_list;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::terrain_logic::TerrainLogic;
+use oxide_hour_logic::team::player_crc::crc_player_list;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::terrain_logic::TerrainLogic;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ struct RngLogGuard;
 
 impl Drop for RngLogGuard {
     fn drop(&mut self) {
-        iron_dunes_core::random::take_logic_rng_log();
+        oxide_hour_core::random::take_logic_rng_log();
     }
 }
 
@@ -212,7 +212,7 @@ fn recorded_crc_groups(
     let local_name = (local_slot >= 0).then(|| format!("player{local_slot}"));
     let mut groups: Vec<RecordedCrc> = Vec::new();
     for command in commands {
-        if command.message_type != iron_dunes_logic::command_list::MSG_LOGIC_CRC {
+        if command.message_type != oxide_hour_logic::command_list::MSG_LOGIC_CRC {
             continue;
         }
         let Some(ReplayArgument::Integer(value)) = command.arguments.first() else {
@@ -245,8 +245,8 @@ fn recorded_crc_groups(
 fn section_crcs(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
-    ai_overrides: &[iron_dunes_data::ai_data::AiData],
-    ai_base: &iron_dunes_data::ai_data::AiData,
+    ai_overrides: &[oxide_hour_data::ai_data::AiData],
+    ai_base: &oxide_hour_data::ai_data::AiData,
 ) -> Vec<(&'static str, u32)> {
     let mut sections = Vec::new();
     let mut crc = XferCrc::new();
@@ -271,9 +271,9 @@ fn section_crcs(
     crc.xfer_ascii_string(b"MARKER:TheAI");
     list.pathfinder.crc(&mut crc);
     for data in ai_overrides.iter().rev() {
-        iron_dunes_logic::logic_crc::write_taidata(data, &mut crc);
+        oxide_hour_logic::logic_crc::write_taidata(data, &mut crc);
     }
-    iron_dunes_logic::logic_crc::write_taidata(ai_base, &mut crc);
+    oxide_hour_logic::logic_crc::write_taidata(ai_base, &mut crc);
     crc_ai_groups_with_debug(&list.ai_groups, &mut crc, None);
     sections.push(("AI", crc.crc()));
     sections
@@ -380,11 +380,11 @@ impl RoundTrip {
 fn snapshot_of<'s, 'c>(
     list: &'s mut ObjectList,
     ctx: &'s mut NewObjectContext<'c>,
-    triggers: &'s [iron_dunes_map::polygon_trigger::PolygonTrigger],
-    waypoints: &'s [iron_dunes_map::terrain_logic::Waypoint],
-    ai_overrides: &'s [iron_dunes_data::ai_data::AiData],
-    ai_base: &'s iron_dunes_data::ai_data::AiData,
-    kaiju: &'c iron_dunes_logic::kaiju::KaijuCell<'c>,
+    triggers: &'s [oxide_hour_map::polygon_trigger::PolygonTrigger],
+    waypoints: &'s [oxide_hour_map::terrain_logic::Waypoint],
+    ai_overrides: &'s [oxide_hour_data::ai_data::AiData],
+    ai_base: &'s oxide_hour_data::ai_data::AiData,
+    kaiju: &'c oxide_hour_logic::kaiju::KaijuCell<'c>,
 ) -> crate::logic_snapshot::LogicSnapshot<'s, 'c> {
     crate::logic_snapshot::LogicSnapshot {
         list,
@@ -463,7 +463,7 @@ pub struct LiveSeat<'h> {
 /// `TheMultiplayerSettings->getNumColors()` and
 /// `ThePlayerTemplateStore->getPlayerTemplateCount()` of the loaded data,
 /// the sizes `ParseAsciiStringToGameInfo` checks a slot against.
-pub fn game_info_limits(data: &iron_dunes_data::GameData) -> GameInfoLimits {
+pub fn game_info_limits(data: &oxide_hour_data::GameData) -> GameInfoLimits {
     GameInfoLimits {
         num_colors: data.multiplayer.colors.len() as i32,
         player_template_count: data.player_templates.templates.len() as i32,
@@ -483,8 +483,8 @@ pub fn run_replay_file(
     // draws. Retail's `getFrame()` is 0 until the first update.
     let _rng_log_guard = if let Some(path) = &options.rng_log {
         let file = std::fs::File::create(path)?;
-        iron_dunes_core::random::install_logic_rng_log(file);
-        iron_dunes_core::random::set_logic_rng_frame(0);
+        oxide_hour_core::random::install_logic_rng_log(file);
+        oxide_hour_core::random::set_logic_rng_frame(0);
         Some(RngLogGuard)
     } else {
         None
@@ -682,13 +682,13 @@ pub fn run_replay_file(
         }
     }
     list.scripts = Some(scripts);
-    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    oxide_hour_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
 
     // The secret unit's stores, if a summon asks for them
-    // (`iron_dunes_logic::kaiju`); made before the context, which borrows
+    // (`oxide_hour_logic::kaiju`); made before the context, which borrows
     // them from then on.
-    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
+    let kaiju_cell = oxide_hour_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -763,7 +763,7 @@ pub fn run_replay_file(
     // (`reference/ea-GameLogic.cpp:2289-2305`): select each active player's
     // first command center, consuming one temporary AIGroup id per player.
     if is_multiplayer {
-        iron_dunes_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)?;
+        oxide_hour_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)?;
     }
     let live_players = match live.as_deref() {
         Some(seat) => {
@@ -811,9 +811,9 @@ pub fn run_replay_file(
     if let Some(path) = &round_trip.load {
         let bytes = std::fs::read(path)?;
         let mut campaign = crate::save_game::CampaignBlock::default();
-        iron_dunes_logic::kaiju::prepare_snapshot(Some(&kaiju_cell), &mut ctx, &bytes)?;
-        let report = iron_dunes_logic::snapshot::load(
-            &mut iron_dunes_logic::snapshot::GameState {
+        oxide_hour_logic::kaiju::prepare_snapshot(Some(&kaiju_cell), &mut ctx, &bytes)?;
+        let report = oxide_hour_logic::snapshot::load(
+            &mut oxide_hour_logic::snapshot::GameState {
                 list: &mut list,
                 ctx: &mut ctx,
                 triggers: &map.polygon_triggers.triggers,
@@ -904,7 +904,7 @@ pub fn run_replay_file(
     let mut frozen_attempts = 0u32;
 
     for _ in loaded_frame.min(frames)..frames {
-        iron_dunes_core::random::set_logic_rng_frame(ctx.frame);
+        oxide_hour_core::random::set_logic_rng_frame(ctx.frame);
         for (frame, path) in &round_trip.save_at {
             if ctx.frame == *frame {
                 let bytes = snapshot_of(
@@ -997,7 +997,7 @@ pub fn run_replay_file(
         }
         // The secret unit's content, before the frame whose commands
         // first summon it.
-        iron_dunes_logic::kaiju::before_frame(
+        oxide_hour_logic::kaiju::before_frame(
             &kaiju_cell,
             &mut list,
             &mut ctx,
@@ -1109,15 +1109,15 @@ pub fn run_replay_file(
 /// check metadata before running. Kept public so the CLI can report it.
 /// `ParseAsciiStringToGameInfo` of a replay's options with the loaded
 /// `MultiplayerColor` and `PlayerTemplate` store sizes, as retail parses it.
-pub fn replay_game_info(options: &[u8], data: &iron_dunes_data::GameData) -> Option<GameInfo> {
-    let limits = iron_dunes_formats::game_info::GameInfoLimits {
+pub fn replay_game_info(options: &[u8], data: &oxide_hour_data::GameData) -> Option<GameInfo> {
+    let limits = oxide_hour_formats::game_info::GameInfoLimits {
         num_colors: data.multiplayer.colors.len() as i32,
         player_template_count: data.player_templates.templates.len() as i32,
     };
-    iron_dunes_formats::game_info::parse_ascii_string_to_game_info_with(
+    oxide_hour_formats::game_info::parse_ascii_string_to_game_info_with(
         options,
         limits,
-        &iron_dunes_formats::game_info::GameInfoPaths::default(),
+        &oxide_hour_formats::game_info::GameInfoPaths::default(),
     )
 }
 
@@ -1127,7 +1127,7 @@ pub fn replay_map_key(game_info: &GameInfo) -> Option<Vec<u8>> {
 
 /// The `Player_<n>_Start` layout of one cache entry, exposed for tests.
 pub fn layout_for_meta(
-    meta: &iron_dunes_data::map_cache::MapMetaData,
+    meta: &oxide_hour_data::map_cache::MapMetaData,
 ) -> BTreeMap<Vec<u8>, [f32; 2]> {
     map_cache_start_spots(&meta.waypoints)
 }
@@ -1147,7 +1147,7 @@ mod tests {
         };
         let stock = paths
             .clone()
-            .with_profile(iron_dunes_formats::vfs::GameProfile::Stock);
+            .with_profile(oxide_hour_formats::vfs::GameProfile::Stock);
         let mut fs = stock.open_file_system().expect("the game");
         let data = load_game_data(&mut fs).expect("the game data");
         assert_eq!(game_info_limits(&data), GameInfoLimits::default());
@@ -1155,7 +1155,7 @@ mod tests {
         else {
             return;
         };
-        let shockwave = paths.with_profile(iron_dunes_formats::vfs::GameProfile::detect(
+        let shockwave = paths.with_profile(oxide_hour_formats::vfs::GameProfile::detect(
             std::path::PathBuf::from(shockwave),
         ));
         let mut fs = shockwave.open_file_system().expect("ShockWave");
@@ -1164,7 +1164,7 @@ mod tests {
         assert_eq!(limits.player_template_count, 17);
         let options = b"US=1;M=03maps\\death valley [shw];MC=E2D82AC;MS=638486;SD=1;C=100;SR=0;\
 SC=10000;O=N;S=HBot,1A000001,8088,TT,0,8,0,-1,1:CH,1,16,1,-1:X:X:X:X:X:X:;";
-        assert!(iron_dunes_formats::game_info::parse_ascii_string_to_game_info(options).is_none());
+        assert!(oxide_hour_formats::game_info::parse_ascii_string_to_game_info(options).is_none());
         assert!(
             parse_ascii_string_to_game_info_with(options, limits, &GameInfoPaths::default())
                 .is_some()

@@ -12,9 +12,9 @@ use crate::object::{
     NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::module::{ModuleData, UpgradeDieModuleData, UpgradeMuxData};
-use iron_dunes_data::upgrade::{UpgradeCenter, UpgradeTemplate, UPGRADE_TYPE_OBJECT};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_data::module::{ModuleData, UpgradeDieModuleData, UpgradeMuxData};
+use oxide_hour_data::upgrade::{UpgradeCenter, UpgradeTemplate, UPGRADE_TYPE_OBJECT};
 use std::io;
 
 /// `UpgradeMaskType`: a bit per upgrade template, `UPGRADE_MAX_COUNT`
@@ -399,7 +399,7 @@ fn upgrade_implementation(
         // refuses a science that is unknown or not grantable.
         ModuleData::GrantScienceUpgrade(d) => {
             let science = if d.grant_science_name.is_empty() {
-                iron_dunes_data::science::SCIENCE_INVALID
+                oxide_hour_data::science::SCIENCE_INVALID
             } else {
                 ctx.name_keys.name_to_key(&d.grant_science_name)
             };

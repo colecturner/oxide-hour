@@ -4,7 +4,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `Language` and `Video` blocks.
-use iron_dunes_formats::ini::{scan_bool, scan_int, FieldParser, Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{scan_bool, scan_int, FieldParser, Ini, IniResult, SEPS};
 
 /// `FontDesc`.
 #[derive(Debug, Clone, PartialEq)]

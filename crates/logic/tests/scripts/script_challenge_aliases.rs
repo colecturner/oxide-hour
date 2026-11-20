@@ -8,24 +8,24 @@
 // fallback enemy (`reference/ea-ScriptEngine.cpp:5803-5827`). The names come
 // from `reference/ea-Scripts.h:48-49`. Without a challenge they stay ordinary
 // names, as the original comments say for its single-player maps.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -117,7 +117,7 @@ fn script(name: &[u8], actions: Vec<ScriptAction>) -> Script {
 }
 
 fn side(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     name: &str,
     human: bool,
     local: bool,
@@ -494,7 +494,7 @@ fn challenge_enemy_fallback_skips_the_player() {
             .default_team
             .expect("the local player's default team");
         let unit = spawn(list, ctx, team, [105.0, 105.0, 10.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         script_engine::update(list, ctx).unwrap();
 
@@ -517,7 +517,7 @@ fn challenge_enemy_fallback_returns_a_last_the_player() {
             .default_team
             .expect("the local player's default team");
         let unit = spawn(list, ctx, team, [105.0, 105.0, 10.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         script_engine::update(list, ctx).unwrap();
 
@@ -540,7 +540,7 @@ fn without_a_challenge_enemy_fallback_uses_the_player() {
             .default_team
             .expect("the local player's default team");
         let unit = spawn(list, ctx, team, [105.0, 105.0, 10.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         script_engine::update(list, ctx).unwrap();
 

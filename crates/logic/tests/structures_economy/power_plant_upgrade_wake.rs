@@ -8,20 +8,20 @@
 // on it: object 206's upgrade at 1733 wakes its rods, and without that
 // entry the equal-priority AI updates at 1858 pop the turret (object 134)
 // before the worker (object 232) that draws `findPositionAround`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 Upgrade Upgrade_TestRods
@@ -121,7 +121,7 @@ where
         armors: &data.armor,
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
-        minefield: iron_dunes_logic::minefield::MinefieldGlobals::new(&data.global_data),
+        minefield: oxide_hour_logic::minefield::MinefieldGlobals::new(&data.global_data),
         terrain: None,
         art: None,
     };

@@ -4,8 +4,8 @@
 // See LICENSE.md.
 //! `Science` blocks: general's promotions and the prerequisites between them.
 use crate::{parse_label, Label};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, SEPS};
 
 /// `ScienceType`: the name key of the science's name.
 pub type ScienceType = NameKey;

@@ -25,8 +25,8 @@ use crate::pathfind::{valid_surfaces_for_cell_type, PATHFIND_CELL_SIZE_F};
 use crate::physics::{physics_module, unit_direction_2d, Physics, IS_STUNNED};
 use crate::projectile::{build_transform_matrix, normalize, normalize_out_of_line};
 use crate::terrain::ground_height;
-use iron_dunes_data::locomotor::APPEARANCE_NAMES;
-use iron_dunes_map::map_object::normalize_angle;
+use oxide_hour_data::locomotor::APPEARANCE_NAMES;
+use oxide_hour_map::map_object::normalize_angle;
 use std::io;
 
 /// `OBJECT_STATUS_BRAKING` and `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
@@ -80,7 +80,7 @@ pub(super) fn max_lift(ctx: &NewObjectContext<'_>, locomotor: &Locomotor, damage
 
 /// `stdAngleDiff`.
 pub(super) fn std_angle_diff(a1: f32, a2: f32) -> io::Result<f32> {
-    iron_dunes_map::map_object::normalize_angle(a1 - a2)
+    oxide_hour_map::map_object::normalize_angle(a1 - a2)
 }
 
 /// `Locomotor::getMaxTurnRate`: twice as fast ultra-accurate.
@@ -135,14 +135,14 @@ fn calc_slow_down_dist(cur_speed: f32, desired_speed: f32, max_braking: f32) -> 
 /// x87 `FPATAN`: the correctly rounded 64-bit-significand result, then one
 /// rounding to `Real`.
 pub(super) fn atan2(y: f32, x: f32) -> f32 {
-    iron_dunes_core::fast_math::x87_atan2(y, x)
+    oxide_hour_core::fast_math::x87_atan2(y, x)
 }
 
 /// The extended `FPATAN` value rounded to `f64`, for callers that compare
 /// against the oracle's raw bits.  The true x87 value carries 64
 /// significand bits; this `f64` keeps 53 and is only a diagnostic view.
 pub fn atan2_raw(y: f32, x: f32) -> f64 {
-    let value = iron_dunes_core::fast_math::x87_atan2_dd(y, x);
+    let value = oxide_hour_core::fast_math::x87_atan2_dd(y, x);
     value.hi + value.lo
 }
 
@@ -153,7 +153,7 @@ pub fn atan2_raw(y: f32, x: f32) -> f64 {
 /// is one below the tie-to-even `30268B24`), which the f64 value cannot
 /// supply.
 pub fn atan2_diff(y: f32, x: f32, angle: f32) -> f32 {
-    iron_dunes_core::fast_math::x87_atan2_diff(y, x, angle)
+    oxide_hour_core::fast_math::x87_atan2_diff(y, x, angle)
 }
 
 /// The object's physics, which a locomotor needs.
@@ -210,7 +210,7 @@ fn forward_speed_2d(list: &ObjectList, object: usize, physics: &Physics) -> f32 
 /// retail reads a few subnormals (and turns by about one).
 pub(crate) fn x87_forward_speed(last: [f32; 2], stored: &[f32]) -> f32 {
     use crate::physics::x87_round_to_reg24;
-    use iron_dunes_core::fast_math::X87Dd;
+    use oxide_hour_core::fast_math::X87Dd;
     let reg = x87_round_to_reg24(f64::from(last[0]) * f64::from(last[1]), 0.0);
     let mut sum = x87_round_to_reg24(reg * f64::from(reg as f32), 0.0);
     for &v in stored {
@@ -567,7 +567,7 @@ fn rotate_obj_around_loco_pivot(
 /// The products are `x87_mul_ext(1000, ...)` of the extended values,
 /// decided without the series where they can be.
 pub fn towards_angle_desired(goal_angle: f32, pos: [f32; 2]) -> [f32; 2] {
-    let trig = iron_dunes_core::fast_math::X87SinCosExt::new(goal_angle);
+    let trig = oxide_hour_core::fast_math::X87SinCosExt::new(goal_angle);
     [pos[0] + trig.mul_cos(1000.0), pos[1] + trig.mul_sin(1000.0)]
 }
 
@@ -913,7 +913,7 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
     // `Vector3::Dot_Product` adds the z and y products before x
     // (`0x607d2a-0x607d3e`).
     let cosine = (cur_dir[2] * goal_dir[2] + cur_dir[1] * goal_dir[1]) + cur_dir[0] * goal_dir[0];
-    let between = iron_dunes_core::fast_math::x87_acos(cosine.clamp(-1.0, 1.0));
+    let between = oxide_hour_core::fast_math::x87_acos(cosine.clamp(-1.0, 1.0));
     if between.abs() <= max_angle {
         return (between, goal_dir);
     }
@@ -928,11 +928,11 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
     // arithmetic result to `Real`.  `1 - cos` is one rounded subtraction,
     // but every product with sine or cosine uses the unrounded
     // trigonometric result before it is rounded to `Real`.
-    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_dd(max_angle);
+    let (sin, cos) = oxide_hour_core::fast_math::x87_sin_cos_dd(max_angle);
     let sin = sin.round_to_x87();
     let cos = cos.round_to_x87();
-    let one_minus_cos = iron_dunes_core::fast_math::X87Dd::ONE.sub(cos);
-    let d = iron_dunes_core::fast_math::x87_round_to_f32(one_minus_cos.hi, one_minus_cos.lo);
+    let one_minus_cos = oxide_hour_core::fast_math::X87Dd::ONE.sub(cos);
+    let d = oxide_hour_core::fast_math::x87_round_to_f32(one_minus_cos.hi, one_minus_cos.lo);
     let xy = d * y * x;
     let zs = mul_x87_f32(z, sin);
     let zx = d * z * x;
@@ -1654,7 +1654,7 @@ pub(crate) fn circle_over_position(
         atan2_diff(dy, dx, -aim_dir)
     };
     // `x87_mul_ext(turn_radius, ...)` of the extended cosine and sine.
-    let trig = iron_dunes_core::fast_math::X87SinCosExt::new(angle);
+    let trig = oxide_hour_core::fast_math::X87SinCosExt::new(angle);
     let desired = [
         maintain[0] + trig.mul_cos(turn_radius),
         maintain[1] + trig.mul_sin(turn_radius),
@@ -2096,12 +2096,12 @@ mod blocked_turn_tests {
     use crate::player::{NewGameContext, PlayerList};
     use crate::team::TeamFactory;
     use crate::terrain::Terrain;
-    use iron_dunes_core::dict::{Dict, DictValue};
-    use iron_dunes_core::random::Random;
-    use iron_dunes_data::GameData;
-    use iron_dunes_formats::ini::LoadType;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::sides::{SidesInfo, SidesList};
+    use oxide_hour_core::dict::{Dict, DictValue};
+    use oxide_hour_core::random::Random;
+    use oxide_hour_data::GameData;
+    use oxide_hour_formats::ini::LoadType;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::sides::{SidesInfo, SidesList};
 
     const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica

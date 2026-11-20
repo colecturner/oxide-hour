@@ -1,26 +1,26 @@
 // `AISkirmishPlayer::buildSpecificAIBuilding` and its `processBaseBuilding`
 // build-list choice, through the real map build list, INI templates and
 // object lifecycle.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::skirmish_build::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::skirmish_build::{
     build_specific_ai_building, process_skirmish_base_building,
 };
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -421,7 +421,7 @@ fn a_priority_entry_with_no_rebuilds_or_automatic_build_is_built_once() {
             let dozer = object_at(list, ctx, b"Dozer", team, [300.0, 300.0, 10.0]);
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 10;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert_eq!(live_of_template(list, ctx, b"Barracks").len(), 1);
@@ -468,7 +468,7 @@ fn an_under_powered_player_forces_an_automatic_power_plant() {
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 0;
             ctx.players.players[computer].energy_consumption = 10;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert_eq!(live_of_template(list, ctx, b"PowerPlant").len(), 1);
@@ -491,7 +491,7 @@ fn a_different_power_plan_overrides_a_priority_entry() {
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 10;
             ctx.players.players[computer].energy_consumption = 0;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert_eq!(live_of_template(list, ctx, b"PowerPlant").len(), 1);
@@ -523,7 +523,7 @@ fn an_unsafe_location_skips_priority_and_ordinary_entries() {
             ctx.players.players[computer]
                 .relations
                 .insert(human, Relationship::Enemies);
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert!(live_of_template(list, ctx, b"Barracks").is_empty());
@@ -547,7 +547,7 @@ fn a_missing_dozer_while_under_powered_queues_exactly_one() {
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 0;
             ctx.players.players[computer].energy_consumption = 10;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert!(live_of_template(list, ctx, b"Barracks").is_empty());
@@ -602,7 +602,7 @@ fn one_frame_builds_at_most_one_entry_and_updates_the_structure_timer() {
             let _dozer = object_at(list, ctx, b"Dozer", team, [300.0, 300.0, 10.0]);
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 10;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
             ctx.players.players[computer]
                 .ai
                 .as_mut()
@@ -666,7 +666,7 @@ fn a_destroyed_entry_waits_out_the_rebuild_delay() {
             // An old object id that no longer resolves: `AIData`'s default
             // rebuild delay is ten seconds.
             ctx.players.players[computer].build_list[0].object_id = 12_345;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert!(live_of_template(list, ctx, b"Barracks").is_empty());
@@ -717,7 +717,7 @@ fn a_destroyed_priority_entry_adopts_its_hole_and_is_still_selected() {
             ctx.players.players[computer].build_list[0].object_id = prior;
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 10;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             // The old building is gone, but its hole is adopted. The
             // pre-hole-scan `bldg` stays null, so the priority entry is
@@ -750,7 +750,7 @@ fn a_built_entry_is_not_rebuilt() {
             ctx.players.players[computer].build_list[0].object_id = list.objects[built].id;
             ctx.players.players[computer].money = 1_000;
             ctx.players.players[computer].energy_production = 10;
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
 
             ready_and_process(list, ctx, computer).unwrap();
             assert_eq!(live_of_template(list, ctx, b"Barracks").len(), 1);

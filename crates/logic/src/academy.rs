@@ -21,11 +21,11 @@
 //!   `AIGuardState::onEnter` and nothing records a recovered vehicle, so
 //!   tips 21 and 32 are never ruled out.
 
-use iron_dunes_data::thing::ThingTemplate;
+use oxide_hour_data::thing::ThingTemplate;
 
 use crate::game_logic::is_kind_of;
 use crate::object::{NewObjectContext, ObjectList};
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_data::module::ModuleData;
 
 /// `MAX_ADVICE_TIPS`.
 pub const MAX_ADVICE_TIPS: u32 = 1;

@@ -7,24 +7,24 @@
 // reference/ea-Player.cpp:923-955 (qualified `m_playerName`, `pname` team
 // owners), reference/ea-PlayerList.cpp:129-171 (players made from sides),
 // reference/ea-Team.cpp:222-252 (`findPlayerWithNameKey` by team owner).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::game_logic::prepare_skirmish_game_sides;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{AiKind, NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::script::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::game_logic::prepare_skirmish_game_sides;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{AiKind, NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::script::{
     Condition, Parameter, Script, ScriptAction, ScriptList, ScriptTemplateKeys,
 };
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 use std::io;
 use std::path::Path;
 
@@ -370,7 +370,7 @@ fn copied_skirmish_teams_belong_to_the_ai_and_build_team_queues_there() -> io::R
         terrain: None,
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     let barracks = ctx.things.find_index(b"Barracks").unwrap();
     let factory_team = ctx
         .teams

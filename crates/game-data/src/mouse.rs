@@ -4,7 +4,7 @@
 // See LICENSE.md.
 //! `Mouse` and `MouseCursor` blocks.
 use crate::color::{parse_rgba_color_int, RgbaColorInt};
-use iron_dunes_formats::ini::{scan_int, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_formats::ini::{scan_int, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `Mouse::getCursorIndex`'s `CursorININames` in a retail build (without
 /// the demoralize and surrender cursors), indexed by `MouseCursor`.

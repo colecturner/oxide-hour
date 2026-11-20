@@ -20,7 +20,7 @@ use crate::object::{
 };
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{RebuildHoleBehaviorModuleData, RebuildHoleExposeDieModuleData};
+use oxide_hour_data::module::{RebuildHoleBehaviorModuleData, RebuildHoleExposeDieModuleData};
 use std::io;
 
 /// `OBJECT_STATUS_UNSELECTABLE`.
@@ -143,7 +143,7 @@ pub(crate) fn start_rebuild_process(
         s.worker_id
     };
     let worker = list.find(worker_id);
-    let Some(iron_dunes_data::module::ModuleData::RebuildHoleBehavior(d)) =
+    let Some(oxide_hour_data::module::ModuleData::RebuildHoleBehavior(d)) =
         crate::upgrade::module_data(list, ctx, hole, module)
     else {
         unreachable!("a RebuildHoleBehavior");

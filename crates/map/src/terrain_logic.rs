@@ -9,10 +9,10 @@
 use crate::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use crate::logical::LogicalMap;
 use crate::map_object::{MapObject, MAP_XY_FACTOR};
-use iron_dunes_core::dict::DictValue;
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_core::dict::DictValue;
+use oxide_hour_core::fast_math::{fast_float2long_round, fast_float_floor, inv_sqrt};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
 
 /// `K_MAX_HEIGHT`, `getMaxHeightValue`.

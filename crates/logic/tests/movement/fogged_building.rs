@@ -3,22 +3,22 @@
 //! clear, a neutral immobile thing stays fogged, and enemy mines stay
 //! shrouded.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition::{self, CellShroudStatus};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition::{self, CellShroudStatus};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -169,7 +169,7 @@ where
     if let Some(scripts) = &scripts {
         let mut sides: Vec<Option<&ScriptList>> = vec![None; players.players.len()];
         sides[human] = Some(scripts);
-        list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+        list.scripts = Some(oxide_hour_logic::script_engine::new_map(
             &teams,
             &mut keys,
             &mut random,
@@ -275,7 +275,7 @@ fn shrouded(list: &ObjectList, ctx: &NewObjectContext<'_>, viewer: usize, object
 /// `MAP_SWITCH_BORDER` to the second boundary, as a one-shot script for the
 /// human player.
 fn switch_border_script() -> ScriptList {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     ScriptList {
         scripts: vec![Script {
             name: b"SwitchBorder".to_vec(),
@@ -460,7 +460,7 @@ fn a_map_border_switch_keeps_a_seen_building_remembered() {
             assert!(!shrouded(list, ctx, observer, building));
             assert!(ever_seen(list, building, human));
 
-            iron_dunes_logic::script_engine::update(list, ctx).unwrap();
+            oxide_hour_logic::script_engine::update(list, ctx).unwrap();
             assert_eq!(list.partition.active_boundary, 1);
             // The switch resets the manager; let its update put the objects and
             // cells back before asking again.
@@ -519,7 +519,7 @@ fn a_map_border_switch_reveals_the_new_map_for_the_observer() {
                 .position(|p| p.name.as_slice() == b"ReplayObserver")
                 .expect("the observer");
             list.partition.reveal_map_for_player_permanently(observer);
-            iron_dunes_logic::script_engine::update(list, ctx).unwrap();
+            oxide_hour_logic::script_engine::update(list, ctx).unwrap();
             assert_eq!(list.partition.active_boundary, 1);
             for cell in &list.partition.cells {
                 let level = cell.shroud[observer];

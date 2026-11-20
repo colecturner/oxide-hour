@@ -12,17 +12,17 @@
 use super::*;
 
 /// The no-host message: the firewall's ports and this OS's way to open
-/// them ([`iron_dunes_tools::lan_doctor::firewall_hint`], which the doctor
+/// them ([`oxide_hour_tools::lan_doctor::firewall_hint`], which the doctor
 /// prints too), Wi-Fi isolation and direct connect, and the doctor.
 pub(super) fn no_host_lines() -> Vec<String> {
-    let ports = iron_dunes_tools::lan_doctor::DoctorOptions::default();
+    let ports = oxide_hour_tools::lan_doctor::DoctorOptions::default();
     let mut lines = vec![format!(
         "No game or player seen for {} s. If a friend is hosting, something between you \
          blocks the lobby:",
         NO_HOST_HINT_AFTER.as_secs()
     )];
     lines.extend(
-        iron_dunes_tools::lan_doctor::firewall_hint(ports.lobby_port, ports.game_port)
+        oxide_hour_tools::lan_doctor::firewall_hint(ports.lobby_port, ports.game_port)
             .into_iter()
             .map(|line| format!("- {line}")),
     );
@@ -226,11 +226,11 @@ impl Setup {
     }
 
     /// Not in retail: the LAN doctor's checks
-    /// ([`iron_dunes_tools::lan_doctor`]) as lines in the lobby's chat,
+    /// ([`oxide_hour_tools::lan_doctor`]) as lines in the lobby's chat,
     /// with what this lobby has heard. The lobby holds UDP 8086, so the
-    /// broadcast probes are left to `iron-dunes-tools lan-doctor`.
+    /// broadcast probes are left to `oxide-hour-tools lan-doctor`.
     pub(super) fn lan_doctor(&mut self) {
-        use iron_dunes_tools::lan_doctor::{run, DoctorOptions, Level};
+        use oxide_hour_tools::lan_doctor::{run, DoctorOptions, Level};
         let Some(api) = &self.lan.api else { return };
         let local = api.local_ip();
         let options = DoctorOptions {
@@ -256,7 +256,7 @@ impl Setup {
             "This lobby sends no broadcasts (--lan-no-broadcast): use Direct Connect.".to_owned()
         } else if others == 0 && games == 0 {
             "This lobby has heard no other player: broadcast from them does not arrive. \
-             For the full probe, close the lobby and run iron-dunes-tools lan-doctor."
+             For the full probe, close the lobby and run oxide-hour-tools lan-doctor."
                 .to_owned()
         } else {
             format!("This lobby has heard {others} other players and {games} games.")

@@ -5,7 +5,7 @@
 // See LICENSE.md.
 //! `Road` and `Bridge` blocks.
 use crate::color::{parse_rgb_color, RgbColor};
-use iron_dunes_formats::ini::{scan_index_list, scan_int, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_formats::ini::{scan_index_list, scan_int, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `TheBodyDamageTypeNames`, in `BodyDamageType` order.
 pub const BODY_DAMAGE_TYPE_NAMES: [&str; 4] = ["PRISTINE", "DAMAGED", "REALLYDAMAGED", "RUBBLE"];

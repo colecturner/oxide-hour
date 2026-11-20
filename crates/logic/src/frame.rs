@@ -26,8 +26,8 @@ use crate::spawn;
 use crate::stealth;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{ModuleData, DISABLED_HELD};
-use iron_dunes_data::thing::KIND_OF_NAMES;
+use oxide_hour_data::module::{ModuleData, DISABLED_HELD};
+use oxide_hour_data::thing::KIND_OF_NAMES;
 use std::io;
 
 /// `DISABLED_UNDERPOWERED`, `DISABLED_EMP`, `DISABLED_HACKED` and
@@ -56,7 +56,7 @@ fn module_name(list: &ObjectList, ctx: &NewObjectContext<'_>, at: UpdateRef) -> 
 /// module the sleepy loop updates asks), without allocating.
 fn module_name_in<'a>(
     list: &ObjectList,
-    things: &'a iron_dunes_data::thing::ThingFactory,
+    things: &'a oxide_hour_data::thing::ThingFactory,
     at: UpdateRef,
 ) -> std::borrow::Cow<'a, str> {
     let object = &list.objects[at.object];
@@ -1082,10 +1082,10 @@ pub struct FrameHooks<'a> {
     pub crc: Option<&'a mut LogicCrc>,
     /// `AI::m_aiData`'s `map.ini` override links, oldest first, for the AI
     /// section of the logic CRC (`reference/ea-AI.cpp:1001-1027`).
-    pub ai_overrides: &'a [iron_dunes_data::ai_data::AiData],
+    pub ai_overrides: &'a [oxide_hour_data::ai_data::AiData],
     /// The loaded `AIData` the override chain ends with; `None` when the
     /// map has no overrides, so `ctx.ai_data` is that block.
-    pub ai_base: Option<&'a iron_dunes_data::ai_data::AiData>,
+    pub ai_base: Option<&'a oxide_hour_data::ai_data::AiData>,
 }
 
 /// `TheGameInfo->getCRCInterval()` for the frame hook.

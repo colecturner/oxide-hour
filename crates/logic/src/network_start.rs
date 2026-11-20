@@ -29,10 +29,10 @@ use crate::pathfind::{
 use crate::physics::bounding_sphere_radius;
 use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, on_build_complete};
-use iron_dunes_data::challenge::ChallengeGenerals;
-use iron_dunes_data::player_template::MAX_MP_STARTING_UNITS;
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_data::challenge::ChallengeGenerals;
+use oxide_hour_data::player_template::MAX_MP_STARTING_UNITS;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::f32::consts::TAU;
 use std::io;
 
@@ -139,13 +139,13 @@ fn try_starting_position(
     angle: f32,
 ) -> io::Result<Option<[f32; 3]>> {
     let (x, y) = (
-        iron_dunes_core::fast_math::x87_mul_ext(
+        oxide_hour_core::fast_math::x87_mul_ext(
             dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
         ) + center[0],
-        iron_dunes_core::fast_math::x87_mul_ext(
+        oxide_hour_core::fast_math::x87_mul_ext(
             dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
         ) + center[1],
     );
     let pos = [x, y, ground_height(ctx.terrain, x, y)];

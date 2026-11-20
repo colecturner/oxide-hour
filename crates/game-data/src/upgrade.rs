@@ -8,8 +8,8 @@
 use crate::fields::parse_audio_event_rts;
 use crate::player_template::VETERANCY_NAMES;
 use crate::special_power::ACADEMY_CLASSIFICATION_NAMES;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `TheUpgradeTypeNames`, in `UpgradeType` order.
 pub const UPGRADE_TYPE_NAMES: [&str; 2] = ["PLAYER", "OBJECT"];

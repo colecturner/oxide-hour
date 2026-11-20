@@ -6,10 +6,10 @@ use super::*;
 
 #[test]
 fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -59,7 +59,7 @@ fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let carrier = data.things.find_index(b"ReplacingCarrier").unwrap();
     let carrier = new_object(&mut list, &mut ctx, carrier, mine, 0).unwrap();
     set_position(&mut list, &ctx, carrier, [100.0, 100.0, 0.0]).unwrap();
@@ -87,11 +87,11 @@ fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
     // Nothing is queued with the deck full, and no money goes.
     assert_eq!(ctx.players.players[1].money, 1000);
 
-    iron_dunes_logic::body::attempt_damage(
+    oxide_hour_logic::body::attempt_damage(
         &mut list,
         &mut ctx,
         first[0],
-        &iron_dunes_logic::body::DamageInfo {
+        &oxide_hour_logic::body::DamageInfo {
             damage_type: 0,
             death_type: 0,
             source: None,
@@ -132,20 +132,20 @@ fn a_carrier_pays_for_and_builds_a_replacement_for_a_lost_jet() {
 /// A gatherer forced to want supplies runs back and forth from a warehouse
 /// to a center until the warehouse is empty, and then has nothing to do.
 fn gather_a_warehouse_dry(template: &[u8]) -> (u32, AiState) {
-    gather_a_warehouse_dry_as(template, iron_dunes_logic::player::PlayerType::Computer)
+    gather_a_warehouse_dry_as(template, oxide_hour_logic::player::PlayerType::Computer)
 }
 
 fn gather_a_warehouse_dry_as(
     template: &[u8],
-    player_type: iron_dunes_logic::player::PlayerType,
+    player_type: oxide_hour_logic::player::PlayerType,
 ) -> (u32, AiState) {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::SupplyTruckState;
-    use iron_dunes_logic::object::{set_position, INVALID_ID};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::upgrade::on_build_complete;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::SupplyTruckState;
+    use oxide_hour_logic::object::{set_position, INVALID_ID};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::upgrade::on_build_complete;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -235,7 +235,7 @@ fn gather_a_warehouse_dry_as(
             break;
         }
     }
-    if player_type == iron_dunes_logic::player::PlayerType::Human {
+    if player_type == oxide_hour_logic::player::PlayerType::Human {
         assert_eq!(most_boxes, 0);
         return (ctx.players.players[1].money - start_money, state(&list));
     }
@@ -262,7 +262,7 @@ fn gather_a_warehouse_dry_as(
 
 #[test]
 fn a_supply_truck_gathers_a_warehouse_dry_and_goes_idle() {
-    use iron_dunes_logic::module::SupplyTruckState;
+    use oxide_hour_logic::module::SupplyTruckState;
     let (paid, state) = gather_a_warehouse_dry(b"Hauler");
     assert_eq!(paid, 300);
     assert_eq!(state.number_boxes, 0);
@@ -281,7 +281,7 @@ fn an_empty_chinook_gathers_a_warehouse_dry() {
 fn a_human_players_truck_does_not_seek_a_shrouded_warehouse() {
     // Nothing here looks, so all of it is shrouded for the player.
     let (paid, state) =
-        gather_a_warehouse_dry_as(b"Hauler", iron_dunes_logic::player::PlayerType::Human);
+        gather_a_warehouse_dry_as(b"Hauler", oxide_hour_logic::player::PlayerType::Human);
     assert_eq!(paid, 0);
     assert_eq!(state.number_boxes, 0);
 }
@@ -296,9 +296,9 @@ fn a_worker_gathers_a_warehouse_dry_and_acts_as_a_dozer_again() {
 
 #[test]
 fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
-    use iron_dunes_logic::deposit::AutoDeposit;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::ModuleState;
+    use oxide_hour_logic::deposit::AutoDeposit;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::ModuleState;
     let Game {
         mut data,
         mut players,
@@ -378,7 +378,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
     // The boost, once the player has its upgrade; the score counts only
     // the amount.
     let boost = ctx.upgrades.find(b"Upgrade_Boost", ctx.name_keys).unwrap();
-    ctx.players.players[1].upgrades_completed |= iron_dunes_logic::upgrade::template_mask(boost);
+    ctx.players.players[1].upgrades_completed |= oxide_hour_logic::upgrade::template_mask(boost);
     for _ in 0..3 {
         update_objects(&mut list, &mut ctx).unwrap();
     }
@@ -409,7 +409,7 @@ fn an_empty_garrison_and_dock_wait_while_a_derrick_deposits_money() {
 
 #[test]
 fn a_worker_acts_as_a_dozer_and_gets_bored() {
-    use iron_dunes_logic::module::DozerIdle;
+    use oxide_hour_logic::module::DozerIdle;
     run_frames(b"Worker", 9, |list, made, frame| {
         let o = &list.objects[made];
         // Its dozer machine's idle state wants mines cleared from the
@@ -424,7 +424,7 @@ fn a_worker_acts_as_a_dozer_and_gets_bored() {
                 idle_player_number: if frame > 1 { 1 } else { 0 },
                 build_task: None,
                 repair_task: None,
-                primary: iron_dunes_logic::module::DozerPrimary::Idle,
+                primary: oxide_hour_logic::module::DozerPrimary::Idle,
                 goal: 0,
                 goal_position: [0.0; 3],
             }
@@ -435,7 +435,7 @@ fn a_worker_acts_as_a_dozer_and_gets_bored() {
 
 #[test]
 fn supply_trucks_and_chinooks_turn_idle_from_busy() {
-    use iron_dunes_logic::module::{ChinookFlightStatus, SupplyTruckState};
+    use oxide_hour_logic::module::{ChinookFlightStatus, SupplyTruckState};
     for (name, chinook) in [
         (&b"Truck"[..], None),
         (b"Chinook", Some(ChinookFlightStatus::Flying)),

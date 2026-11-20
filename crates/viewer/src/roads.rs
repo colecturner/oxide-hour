@@ -17,9 +17,9 @@
 //! (`updateSegLighting`), and drawn after the terrain, road type by road
 //! type in stacking order (`drawRoads`).
 use crate::render3d::{Decal, DecalBlend, DecalVertex};
-use iron_dunes_data::roads::TerrainRoads;
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_map::map_object::{
+use oxide_hour_data::roads::TerrainRoads;
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_map::map_object::{
     MapObject, FLAG_ROAD_CORNER_ANGLED, FLAG_ROAD_CORNER_TIGHT, FLAG_ROAD_JOIN, MAP_XY_FACTOR,
 };
 use std::f32::consts::PI;
@@ -2108,7 +2108,7 @@ pub fn road_decals(
     types: Option<&TerrainRoads>,
     map: &WorldHeightMap,
     mesh: &crate::terrain3d::Mesh,
-    fs: &mut iron_dunes_formats::vfs::FileSystem,
+    fs: &mut oxide_hour_formats::vfs::FileSystem,
     library: &mut crate::models::ModelLibrary,
 ) -> Vec<Decal> {
     let Some(types) = types else {
@@ -2128,15 +2128,15 @@ pub fn road_decals(
 }
 
 /// `GameData.ini`'s road limits, retail's if it cannot be read.
-fn load_limits(fs: &mut iron_dunes_formats::vfs::FileSystem) -> RoadLimits {
-    let mut data = iron_dunes_data::GameData::default();
+fn load_limits(fs: &mut oxide_hour_formats::vfs::FileSystem) -> RoadLimits {
+    let mut data = oxide_hour_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\GameData.ini"[..],
         b"Data\\INI\\GameData.ini",
     ] {
         let mut bytes = Vec::new();
         if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
-            let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+            let _ = data.load_ini(&bytes, oxide_hour_formats::ini::LoadType::Overwrite, None);
         }
     }
     let g = &data.global_data;
@@ -2158,7 +2158,7 @@ fn load_limits(fs: &mut iron_dunes_formats::vfs::FileSystem) -> RoadLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_map::map_object::{FLAG_ROAD_POINT1, FLAG_ROAD_POINT2};
+    use oxide_hour_map::map_object::{FLAG_ROAD_POINT1, FLAG_ROAD_POINT2};
 
     fn point(x: f32, y: f32, flags: i32) -> MapObject {
         MapObject {
@@ -2190,13 +2190,13 @@ mod tests {
 
     fn two_lane() -> TerrainRoads {
         let mut types = TerrainRoads::default();
-        types.roads.push(iron_dunes_data::roads::TerrainRoadType {
+        types.roads.push(oxide_hour_data::roads::TerrainRoadType {
             name: b"TwoLane".to_vec(),
             id: 1,
             texture: b"TRTwoLane.tga".to_vec(),
             road_width: 35.0,
             road_width_in_texture: 0.9,
-            ..iron_dunes_data::roads::TerrainRoadType::default()
+            ..oxide_hour_data::roads::TerrainRoadType::default()
         });
         types
     }
@@ -2362,7 +2362,7 @@ mod tests {
             point(3.0, 0.0, FLAG_ROAD_POINT2),
             point(4.0, 0.0, FLAG_ROAD_POINT1),
         ];
-        let pairs = iron_dunes_logic::art::road_point_pairs(&objects);
+        let pairs = oxide_hour_logic::art::road_point_pairs(&objects);
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].0.location[0], 2.0);
     }

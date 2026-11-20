@@ -4,7 +4,7 @@ use crate::module::{AiCommand, AiStateId, CommandSource};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{HackInternetAiUpdateModuleData, ModuleData};
+use oxide_hour_data::module::{HackInternetAiUpdateModuleData, ModuleData};
 use std::io;
 
 /// `DISABLED_HACKED`, the second entry of `DISABLED_NAMES`.

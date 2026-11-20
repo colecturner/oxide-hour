@@ -24,9 +24,9 @@ use crate::player::Relationship;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{ModuleData, RailroadBehaviorModuleData};
-use iron_dunes_map::map_object::normalize_angle;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{ModuleData, RailroadBehaviorModuleData};
+use oxide_hour_map::map_object::normalize_angle;
 use std::io;
 use std::rc::Rc;
 
@@ -725,13 +725,13 @@ fn update_position_track_distance(
     let delta = [car_position[0] - turn[0], car_position[1] - turn[1]];
     let dx = puller.tow_hitch_position[0] - turn[0];
     let dy = puller.tow_hitch_position[1] - turn[1];
-    let desired_angle = iron_dunes_core::fast_math::x87_atan2(dy, dx);
+    let desired_angle = oxide_hour_core::fast_math::x87_atan2(dy, dx);
     let transform = object_transform(list, object);
     // `Get_Z_Rotation` returns its `FPATAN` on the x87 stack, so the
     // difference rounds the extended angle's subtraction once to `Real`
     // (`0x6ae804`-`0x6ae810`). Rounding is symmetric, and an exact zero is
     // `+0` as `FSUB` gives it.
-    let diff = -iron_dunes_core::fast_math::x87_atan2_diff(
+    let diff = -oxide_hour_core::fast_math::x87_atan2_diff(
         transform.0[1][0],
         transform.0[0][0],
         desired_angle,

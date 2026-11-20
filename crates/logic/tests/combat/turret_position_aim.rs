@@ -3,26 +3,26 @@
 //! `AIAttackFireWeaponState` (TurretAI.cpp/AIStates.cpp), through the real
 //! INI and object lifecycle.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::chase::ai_attack_position;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::capture::{is_undetected_defector, UNDETECTED_DEFECTOR};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::chase::ai_attack_position;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::capture::{is_undetected_defector, UNDETECTED_DEFECTOR};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, AttackStage, CommandSource, ModuleState, Turret, TurretState,
 };
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -366,7 +366,7 @@ fn spawn(
 ) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, Some(team), 0).unwrap();
-    iron_dunes_logic::object::set_position(list, ctx, object, pos).unwrap();
+    oxide_hour_logic::object::set_position(list, ctx, object, pos).unwrap();
     object
 }
 
@@ -378,7 +378,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -386,18 +386,18 @@ fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiSt
     }
 }
 
-fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMachine {
+fn machine(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiMachine {
     ai_state(list, object).machine.as_ref().expect("a machine")
 }
 
-fn attack_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AttackState {
+fn attack_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AttackState {
     match &machine(list, object).state {
         AiStateId::Attack(state) => state,
         other => panic!("not an attack: {other:?}"),
     }
 }
 
-fn ai_state_mut(list: &mut ObjectList, object: usize) -> &mut iron_dunes_logic::module::AiState {
+fn ai_state_mut(list: &mut ObjectList, object: usize) -> &mut oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &mut list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -660,7 +660,7 @@ fn a_cleared_turret_object_target_does_not_become_a_position_shot() {
 /// opened fire two frames later.
 #[test]
 fn a_turret_fires_on_a_friend_it_is_forced_to_attack() {
-    use iron_dunes_logic::ai::attack::ai_force_attack_object_with_max_shots;
+    use oxide_hour_logic::ai::attack::ai_force_attack_object_with_max_shots;
     with_game(|list, ctx, own| {
         let shooter = spawn(list, ctx, b"TurretTower", own, [100.0, 100.0, 0.0]);
         let friend = spawn(list, ctx, b"TurretTower", own, [150.0, 100.0, 0.0]);

@@ -4,30 +4,30 @@
 // strafe and the howitzer follow-up, and the gattling replacement.
 // Reference: reference/ea-SpectreGunshipDeploymentUpdate.cpp and
 // reference/ea-SpectreGunshipUpdate.cpp.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{
     ModuleData, SpectreGunshipDeploymentUpdateModuleData, SpectreGunshipUpdateModuleData,
 };
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleKind, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleKind, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::spectre::{self, GunshipStatus};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::spectre::{self, GunshipStatus};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -617,7 +617,7 @@ fn air_force_deployment_prefers_the_highest_science_and_fires_the_gunship_power(
         assert_eq!(ctx.players.players[player].sciences.len(), 3);
 
         let power = b"AirF_SuperweaponSpectreGunship";
-        iron_dunes_logic::special_power::do_special_power_at_location(
+        oxide_hour_logic::special_power::do_special_power_at_location(
             list,
             ctx,
             center,
@@ -705,7 +705,7 @@ fn air_force_deployment_uses_the_lowest_science_when_it_is_the_only_one() {
         let science = deployment_data(ctx, list, center, module_one).extra_required_science;
         ctx.players.players[player].sciences.push(science);
 
-        iron_dunes_logic::special_power::do_special_power_at_location(
+        oxide_hour_logic::special_power::do_special_power_at_location(
             list,
             ctx,
             center,
@@ -736,7 +736,7 @@ fn insertion_arc_reaches_the_satellite_then_orbits_and_departs() {
             team,
             [1000.0, 1000.0, 130.0],
         );
-        iron_dunes_logic::special_power::do_special_power_at_location(
+        oxide_hour_logic::special_power::do_special_power_at_location(
             list,
             ctx,
             ship,
@@ -854,13 +854,13 @@ fn override_is_clamped_to_the_attack_ring_without_changing_z() {
             team,
             [200.0, 500.0, 130.0],
         );
-        iron_dunes_logic::special_power::do_special_power_at_location_with_options(
+        oxide_hour_logic::special_power::do_special_power_at_location_with_options(
             list,
             ctx,
             ship,
             b"AirF_SuperweaponSpectreGunship",
             [200.0, 300.0, 0.0],
-            iron_dunes_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+            oxide_hour_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
         )
         .unwrap();
         let module = gunship_module(list, ctx, ship);
@@ -893,7 +893,7 @@ fn gattling_strafe_accumulates_then_the_howitzer_follows() {
         );
         // A command button's power use, not a script's: the initial,
         // override and gattling targets all start at the click.
-        iron_dunes_logic::special_power::do_special_power_at_location_with_options(
+        oxide_hour_logic::special_power::do_special_power_at_location_with_options(
             list,
             ctx,
             ship,
@@ -1021,7 +1021,7 @@ fn orbit_target_scan_filters_and_widens_for_a_computer_player() {
             team,
             [200.0, 500.0, 130.0],
         );
-        iron_dunes_logic::special_power::do_special_power_at_location_with_options(
+        oxide_hour_logic::special_power::do_special_power_at_location_with_options(
             list,
             ctx,
             ship,
@@ -1090,7 +1090,7 @@ fn orbit_target_scan_skips_an_enemy_only_partly_clear_of_fog() {
             team,
             [200.0, 500.0, 130.0],
         );
-        iron_dunes_logic::special_power::do_special_power_at_location_with_options(
+        oxide_hour_logic::special_power::do_special_power_at_location_with_options(
             list,
             ctx,
             ship,
@@ -1140,7 +1140,7 @@ fn attack_goal(
     list: &ObjectList,
     object: usize,
     module: usize,
-) -> iron_dunes_logic::object::ObjectId {
+) -> oxide_hour_logic::object::ObjectId {
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => match ai.machine.as_ref().map(|m| &m.state) {
             Some(AiStateId::Attack(attack)) => attack.goal,
@@ -1178,7 +1178,7 @@ fn wrong_power_is_declined_and_a_second_intent_replaces_the_gattling_id() {
             data,
             b"SuperweaponSpectreGunship",
             Some([200.0, 300.0, 0.0]),
-            iron_dunes_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+            oxide_hour_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
         )
         .unwrap());
         let state = gunship_state(list, ship, module);
@@ -1194,7 +1194,7 @@ fn wrong_power_is_declined_and_a_second_intent_replaces_the_gattling_id() {
             data,
             b"AirF_SuperweaponSpectreGunship",
             Some([200.0, 300.0, 0.0]),
-            iron_dunes_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+            oxide_hour_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
         )
         .unwrap());
         let state = gunship_state(list, ship, module);
@@ -1225,7 +1225,7 @@ fn wrong_power_is_declined_and_a_second_intent_replaces_the_gattling_id() {
             data,
             b"AirF_SuperweaponSpectreGunship",
             Some([200.0, 300.0, 0.0]),
-            iron_dunes_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
+            oxide_hour_logic::particle_uplink::COMMAND_FIRED_BY_SCRIPT,
         )
         .unwrap());
         let state = gunship_state(list, ship, module);
@@ -1267,7 +1267,7 @@ fn the_deployed_gunship_is_selected_for_its_player() {
         );
         grant_deployment_sciences(list, ctx, center, player);
         let groups_before = list.ai_groups.next_group_id();
-        iron_dunes_logic::special_power::do_special_power_at_location(
+        oxide_hour_logic::special_power::do_special_power_at_location(
             list,
             ctx,
             center,

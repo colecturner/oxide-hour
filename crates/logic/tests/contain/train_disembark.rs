@@ -2,26 +2,26 @@
 // car's riders out through their AI, then its trailer's, before clearing
 // its own `disembark` flag. The reference is RailroadGuideAIUpdate.cpp's
 // station branch and `disembark`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::railroad::{ConductorState, Railroad};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::update::{Phase, UpdateRef};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::railroad::{ConductorState, Railroad};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::update::{Phase, UpdateRef};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -302,7 +302,7 @@ fn ai_state(list: &ObjectList, object: usize) -> &AiState {
     }
 }
 
-fn exit_goal(list: &ObjectList, object: usize) -> Option<iron_dunes_logic::object::ObjectId> {
+fn exit_goal(list: &ObjectList, object: usize) -> Option<oxide_hour_logic::object::ObjectId> {
     match ai_state(list, object).machine.as_ref()?.state {
         AiStateId::Exit { goal } => Some(goal),
         _ => None,

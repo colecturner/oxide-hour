@@ -1,10 +1,10 @@
 //! `SidesList::prepareForMP_or_Skirmish`: the map's sides and teams are
 //! saved, then the non-civilian sides are removed from the live list.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::sides::{SidesInfo, SkirmishSides};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::sides::{SidesInfo, SkirmishSides};
 use std::io;
 
 const LABELS: &[&str] = &[

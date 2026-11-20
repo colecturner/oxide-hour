@@ -21,12 +21,12 @@ use crate::command_list::{CommandList, MessageArgument, ScheduledCommand};
 use crate::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::armor::ArmorStore;
-use iron_dunes_data::damage_fx::DamageFxStore;
-use iron_dunes_data::locomotor::LocomotorStore;
-use iron_dunes_data::thing::ThingFactory;
-use iron_dunes_data::weapon::WeaponStore;
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_data::armor::ArmorStore;
+use oxide_hour_data::damage_fx::DamageFxStore;
+use oxide_hour_data::locomotor::LocomotorStore;
+use oxide_hour_data::thing::ThingFactory;
+use oxide_hour_data::weapon::WeaponStore;
 use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::io;
@@ -109,9 +109,9 @@ pub struct KaijuContent {
     pub weapons: WeaponStore,
     pub locomotors: LocomotorStore,
     pub armors: ArmorStore,
-    pub special_powers: iron_dunes_data::special_power::SpecialPowerStore,
-    pub ocls: iron_dunes_data::ocl::ObjectCreationListStore,
-    pub commands: iron_dunes_data::command::CommandButtons,
+    pub special_powers: oxide_hour_data::special_power::SpecialPowerStore,
+    pub ocls: oxide_hour_data::ocl::ObjectCreationListStore,
+    pub commands: oxide_hour_data::command::CommandButtons,
     /// Where the content's load stopped, if it did. The definitions read
     /// before the error stay.
     pub error: Option<String>,
@@ -237,12 +237,12 @@ struct BaseStores<'a> {
     weapons: &'a WeaponStore,
     locomotors: &'a LocomotorStore,
     armors: &'a ArmorStore,
-    fx_lists: &'a iron_dunes_data::fx_list::FxListStore,
-    ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
-    special_powers: &'a iron_dunes_data::special_power::SpecialPowerStore,
-    sciences: &'a iron_dunes_data::science::ScienceStore,
-    commands: &'a iron_dunes_data::command::CommandButtons,
-    upgrades: &'a iron_dunes_data::upgrade::UpgradeCenter,
+    fx_lists: &'a oxide_hour_data::fx_list::FxListStore,
+    ocls: &'a oxide_hour_data::ocl::ObjectCreationListStore,
+    special_powers: &'a oxide_hour_data::special_power::SpecialPowerStore,
+    sciences: &'a oxide_hour_data::science::ScienceStore,
+    commands: &'a oxide_hour_data::command::CommandButtons,
+    upgrades: &'a oxide_hour_data::upgrade::UpgradeCenter,
 }
 
 fn ctx_stores<'a>(ctx: &NewObjectContext<'a>) -> BaseStores<'a> {
@@ -271,7 +271,7 @@ fn load(cell: &KaijuCell<'_>, base: BaseStores<'_>, keys: &mut NameKeyGenerator)
         commands: base.commands.clone(),
         error: None,
     };
-    let parts = iron_dunes_data::UnitIniParts {
+    let parts = oxide_hour_data::UnitIniParts {
         things: &mut content.things,
         weapons: &mut content.weapons,
         locomotors: &mut content.locomotors,
@@ -285,7 +285,7 @@ fn load(cell: &KaijuCell<'_>, base: BaseStores<'_>, keys: &mut NameKeyGenerator)
         damage_fxs: cell.damage_fxs,
         sciences: base.sciences,
     };
-    if let Err(error) = iron_dunes_data::load_unit_ini(CONTENT, parts) {
+    if let Err(error) = oxide_hour_data::load_unit_ini(CONTENT, parts) {
         eprintln!("kaiju: the unit's content stopped loading: {error}");
         content.error = Some(error.to_string());
     }
@@ -366,7 +366,7 @@ pub fn dispatch_summon(
         list,
         ctx,
         object,
-        iron_dunes_data::module::DISABLED_HELD,
+        oxide_hour_data::module::DISABLED_HELD,
         until,
     )?;
     for name in SUMMON_FX {
@@ -426,7 +426,7 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
     };
     let emerging = crate::art::condition_bit("USER_1");
     let digging = crate::art::condition_bit("USER_2");
-    let held = iron_dunes_data::module::DISABLED_HELD;
+    let held = oxide_hour_data::module::DISABLED_HELD;
     let now = ctx.frame;
     if let Some(mark) = ctx.things.find_index(BURROW_MARK) {
         let marks: Vec<usize> = list

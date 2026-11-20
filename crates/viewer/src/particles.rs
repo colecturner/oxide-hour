@@ -14,7 +14,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use crate::models::{multiply, Rows, IDENTITY};
-use iron_dunes_formats::ini::LineReader;
+use oxide_hour_formats::ini::LineReader;
 use std::collections::{BTreeMap, HashMap};
 
 /// `W3DParticleSystemManager::doParticles`' "temporary hack": a system
@@ -215,7 +215,7 @@ const PRIORITY_NAMES: [&str; 14] = [
 
 fn real(token: Option<&str>) -> f32 {
     token
-        .and_then(|t| iron_dunes_formats::ini::scan_real(t.as_bytes()))
+        .and_then(|t| oxide_hour_formats::ini::scan_real(t.as_bytes()))
         .unwrap_or(0.0)
 }
 

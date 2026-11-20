@@ -19,7 +19,7 @@ use crate::partition::objects_in_range_of_position;
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, template_mask};
-use iron_dunes_data::module::PropagandaTowerBehaviorModuleData;
+use oxide_hour_data::module::PropagandaTowerBehaviorModuleData;
 use std::io;
 
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -141,7 +141,7 @@ fn do_scan(
         .find(&data.upgrade_required, ctx.name_keys)
         .is_some_and(|u| {
             let mask = template_mask(u);
-            if u.upgrade_type == iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT {
+            if u.upgrade_type == oxide_hour_data::upgrade::UPGRADE_TYPE_OBJECT {
                 list.objects[object].upgrades_completed & mask != 0
             } else {
                 let player = controlling_player(list, ctx, object);

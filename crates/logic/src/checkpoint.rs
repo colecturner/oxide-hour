@@ -13,7 +13,7 @@ use crate::partition;
 use crate::player::PlayerType;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::PilotFindVehicleUpdateModuleData;
+use oxide_hour_data::module::PilotFindVehicleUpdateModuleData;
 use std::io;
 
 /// How far a gate's minor radius moves each frame.

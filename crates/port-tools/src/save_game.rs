@@ -12,7 +12,7 @@
 //! `CHUNK_Campaign` (`CampaignManager::xfer` version 5),
 //! `CHUNK_GameStateMap` (the embedded map, the ID counter and, for a
 //! skirmish, its `SkirmishGameInfo`), then the logic's blocks as
-//! [`iron_dunes_logic::snapshot::save_blocks`] gives them:
+//! [`oxide_hour_logic::snapshot::save_blocks`] gives them:
 //! `CHUNK_TeamFactory`, `CHUNK_Players`, `CHUNK_GameLogic`,
 //! `CHUNK_ScriptEngine`, `CHUNK_SidesList` and `CHUNK_Partition` in
 //! retail's layouts, with the port's own blocks for what those layouts do
@@ -30,16 +30,16 @@
 //! load to run the same game to the saved frame. Such a save still loads
 //! that way ([`Resume`]).
 use crate::headless::LiveFrame;
-use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave, XferVersion};
-use iron_dunes_formats::save_game::{
+use oxide_hour_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave, XferVersion};
+use oxide_hour_formats::save_game::{
     GameState, GameStateMap, MapDirectories, SaveGameInfo, SkirmishGameInfo, CAMPAIGN_BLOCK_STRING,
     GAME_STATE_BLOCK_STRING, GAME_STATE_MAP_BLOCK_STRING, SAVE_FILE_EOF,
 };
-use iron_dunes_logic::command_list::{CommandList, GameMessage, MessageArgument};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::script_engine::{ScriptView, ViewHook};
-use iron_dunes_logic::snapshot::{self, GameState as LogicState, LoadReport};
-use iron_dunes_map::script::ScriptAction;
+use oxide_hour_logic::command_list::{CommandList, GameMessage, MessageArgument};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::script_engine::{ScriptView, ViewHook};
+use oxide_hour_logic::snapshot::{self, GameState as LogicState, LoadReport};
+use oxide_hour_map::script::ScriptAction;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{self, Cursor};
@@ -568,7 +568,7 @@ pub fn logic_blocks(
 pub fn load_logic(frame: &mut LiveFrame<'_, '_>, save: &SaveGame) -> io::Result<LoadReport> {
     let mut campaign = CampaignBlock::default();
     let bytes = snapshot::frame_blocks(&save.logic)?;
-    iron_dunes_logic::kaiju::prepare_snapshot(frame.kaiju, frame.ctx, &bytes)?;
+    oxide_hour_logic::kaiju::prepare_snapshot(frame.kaiju, frame.ctx, &bytes)?;
     let report = snapshot::load(
         &mut LogicState {
             list: frame.list,
@@ -611,7 +611,7 @@ pub fn blocks(bytes: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_formats::save_game::SaveDate;
+    use oxide_hour_formats::save_game::SaveDate;
 
     fn sample() -> SaveGame {
         SaveGame {

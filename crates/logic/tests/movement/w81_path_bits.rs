@@ -6,7 +6,7 @@
 //! hardware's: they pin the extended-result product rather than a
 //! stored-`Real` one.
 
-use iron_dunes_core::fast_math::{x87_cos, x87_sin};
+use oxide_hour_core::fast_math::{x87_cos, x87_sin};
 
 #[test]
 fn the_base_defense_ring_angle_uses_the_x87_instructions() {
@@ -20,7 +20,7 @@ fn towards_angle_keeps_the_extended_sin_cos_product() {
     // 05-01-50 object 433, frame 931: goal 4015AC23, position
     // 446D29EA 445EA7E2.  `Cos`/`Sin` are inlined with their 64-bit
     // result, so `Cos(angle) * 1000` rounds the extended product once.
-    let desired = iron_dunes_logic::ai::locomotion::towards_angle_desired(
+    let desired = oxide_hour_logic::ai::locomotion::towards_angle_desired(
         f32::from_bits(0x4015_AC23),
         [f32::from_bits(0x446D_29EA), f32::from_bits(0x445E_A7E2)],
     );

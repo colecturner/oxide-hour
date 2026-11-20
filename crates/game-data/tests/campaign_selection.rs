@@ -1,5 +1,5 @@
-use iron_dunes_data::campaign::{GameDifficulty, INVALID_MISSION_NUMBER};
-use iron_dunes_data::GameData;
+use oxide_hour_data::campaign::{GameDifficulty, INVALID_MISSION_NUMBER};
+use oxide_hour_data::GameData;
 
 mod common;
 

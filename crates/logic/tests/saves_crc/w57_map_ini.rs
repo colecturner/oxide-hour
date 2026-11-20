@@ -4,13 +4,13 @@
 //! `MapCache::loadUserMaps` (`reference/ea-MapUtil.cpp:532-742`) and
 //! `GameLogic::loadMapINI` (`reference/ea-GameLogic.cpp:2420-2448`) against
 //! the retail replay corpus. Skips when the corpus is not present.
-use iron_dunes_data::map_cache::{scan_user_maps, DisplayName, MapCache};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::{
+use oxide_hour_data::map_cache::{scan_user_maps, DisplayName, MapCache};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::{
     portable_map_path_to_real_map_path, replay_value_to_portable_map_path, FileSystem, USER_MAP_DIR,
 };
-use iron_dunes_logic::map_ini::load_map_ini;
+use oxide_hour_logic::map_ini::load_map_ini;
 use std::path::{Path, PathBuf};
 
 fn corpus() -> Option<PathBuf> {
@@ -93,12 +93,12 @@ fn user_map_scan_derives_retail_metadata() {
     assert_eq!(
         arctic_meta.extent,
         (
-            iron_dunes_data::fields::Coord3D {
+            oxide_hour_data::fields::Coord3D {
                 x: 0.0,
                 y: 0.0,
                 z: 0.0
             },
-            iron_dunes_data::fields::Coord3D {
+            oxide_hour_data::fields::Coord3D {
                 x: 2200.0,
                 y: 3000.0,
                 z: 0.0
@@ -108,12 +108,12 @@ fn user_map_scan_derives_retail_metadata() {
     assert_eq!(
         tansooo_meta.extent,
         (
-            iron_dunes_data::fields::Coord3D {
+            oxide_hour_data::fields::Coord3D {
                 x: 0.0,
                 y: 0.0,
                 z: 0.0
             },
-            iron_dunes_data::fields::Coord3D {
+            oxide_hour_data::fields::Coord3D {
                 x: 4600.0,
                 y: 4600.0,
                 z: 0.0

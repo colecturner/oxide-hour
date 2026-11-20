@@ -13,8 +13,8 @@
 use super::{kind_of, upgrade_mux_field, ModuleRefs, UpgradeMuxData, MODEL_CONDITION_NAMES};
 use crate::fields::{parse_ascii_string_vector_append, parse_bit_flags};
 use crate::weapon::OBJECT_STATUS_NAMES;
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `TheMaxHealthChangeTypeNames`. The original list has no terminating
 /// null, so an unknown name reads past it; the port reports invalid data.

@@ -1,32 +1,32 @@
 //! Wave 058: the build, economy and beacon dispatcher cases
 //! (`GameLogicDispatch.cpp:1249-1830,1977-1998`).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{health, BodyGlobals};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::economy::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{health, BodyGlobals};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::economy::{
     handle, MSG_CANCEL_UNIT_CREATE, MSG_CANCEL_UPGRADE, MSG_DOZER_CANCEL_CONSTRUCT,
     MSG_PLACE_BEACON, MSG_QUEUE_UNIT_CREATE, MSG_QUEUE_UPGRADE, MSG_REMOVE_BEACON,
     MSG_SELF_DESTRUCT, MSG_SELL, MSG_SET_RALLY_POINT, MSG_TOGGLE_OVERCHARGE,
 };
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::parking_place::{get_rally_point, set_rally_point};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::production::{production, ProductionEntry};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::parking_place::{get_rally_point, set_rally_point};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::production::{production, ProductionEntry};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const HUMAN: usize = 1;
 const ALLY: usize = 2;
@@ -366,7 +366,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx);
 }
@@ -681,7 +681,7 @@ fn purchase_science_spends_points() {
         ctx.players.players[HUMAN].science_purchase_points = 10;
         let group = group_with(list, &[]);
         let mut msg = GameMessage::new(
-            iron_dunes_logic::dispatch::economy::MSG_PURCHASE_SCIENCE,
+            oxide_hour_logic::dispatch::economy::MSG_PURCHASE_SCIENCE,
             HUMAN as i32,
         );
         msg.append_integer_argument(science as i32);
@@ -887,7 +887,7 @@ fn helipad_unit_moves_to_the_parking_exits_rally_point() {
 fn set_rally_point_message_stores_after_the_quick_path_check() {
     with_game(|list, ctx| {
         let factory = create(list, ctx, b"Factory", HUMAN);
-        iron_dunes_logic::object::set_position(list, ctx, factory, [20.0, 20.0, 0.0]).unwrap();
+        oxide_hour_logic::object::set_position(list, ctx, factory, [20.0, 20.0, 0.0]).unwrap();
         let group = group_with(list, &[factory]);
         let mut group = Some(group);
         let mut msg = GameMessage::new(MSG_SET_RALLY_POINT, HUMAN as i32);

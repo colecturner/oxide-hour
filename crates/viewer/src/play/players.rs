@@ -33,8 +33,8 @@ pub(super) fn academy_advice(
     listed: bool,
     text: &generals::Text,
 ) -> Vec<String> {
-    use iron_dunes_logic::academy::{client_random_value, AdviceContext};
-    use iron_dunes_logic::player::GameMode;
+    use oxide_hour_logic::academy::{client_random_value, AdviceContext};
+    use oxide_hour_logic::player::GameMode;
     if !listed
         || !matches!(
             ctx.players.game_mode,
@@ -152,7 +152,7 @@ pub(super) fn player_name(names: &[String], player: usize) -> String {
 pub(super) fn diplomacy_rows(
     ctx: &NewObjectContext<'_>,
     names: &[String],
-    slots: &[iron_dunes_formats::game_info::GameSlot],
+    slots: &[oxide_hour_formats::game_info::GameSlot],
     text: &generals::Text,
 ) -> Vec<diplomacy::Row> {
     let mut rows = Vec::new();
@@ -173,7 +173,7 @@ pub(super) fn diplomacy_rows(
         };
         let alive = !ctx.players.is_defeated.get(index).copied().unwrap_or(false);
         let side = if slot.orig_player_template
-            == iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER
+            == oxide_hour_formats::game_info::PLAYERTEMPLATE_OBSERVER
         {
             text.fetch_shown(b"GUI:Observer")
         } else if slot.player_template < 0 && p.template.is_none() {

@@ -18,7 +18,7 @@ use crate::update::UPDATE_SLEEP_FOREVER;
 use std::io;
 
 /// `OBJECT_STATUS_NONE`, index zero of
-/// [`OBJECT_STATUS_NAMES`](iron_dunes_data::weapon::OBJECT_STATUS_NAMES).
+/// [`OBJECT_STATUS_NAMES`](oxide_hour_data::weapon::OBJECT_STATUS_NAMES).
 pub const OBJECT_STATUS_NONE: usize = 0;
 
 /// `StatusDamageHelper::m_statusToHeal` and `m_frameToHeal`: the status
@@ -27,7 +27,7 @@ pub const OBJECT_STATUS_NONE: usize = 0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusDamageHelper {
     /// An index into
-    /// [`OBJECT_STATUS_NAMES`](iron_dunes_data::weapon::OBJECT_STATUS_NAMES).
+    /// [`OBJECT_STATUS_NAMES`](oxide_hour_data::weapon::OBJECT_STATUS_NAMES).
     pub status_to_heal: usize,
     pub frame_to_heal: u32,
 }
@@ -118,6 +118,6 @@ pub const fn status_mask(status: usize) -> u128 {
 /// `ActiveBody::attemptDamage`'s `DAMAGE_STATUS` case converts a weapon's
 /// damage amount (msec) before passing it to the helper as a Real.
 pub fn status_duration_from_msecs(msecs: f32) -> f32 {
-    let frames = iron_dunes_data::fields::duration_msecs_to_frames(msecs);
+    let frames = oxide_hour_data::fields::duration_msecs_to_frames(msecs);
     crate::partition::real_to_int_ceil(frames) as f32
 }

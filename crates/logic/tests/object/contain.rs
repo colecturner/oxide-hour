@@ -6,15 +6,15 @@ use super::*;
 
 #[test]
 fn caves_of_one_index_are_joined_and_taken_by_whoever_is_inside() {
-    use iron_dunes_logic::ai::deliver::ai_exit;
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::contain::try_to_set_cave_index;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::upgrade::on_build_complete;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::deliver::ai_exit;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::contain::try_to_set_cave_index;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::upgrade::on_build_complete;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -65,7 +65,7 @@ fn caves_of_one_index_are_joined_and_taken_by_whoever_is_inside() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let (grotto, trooper) = (
         data.things.find_index(b"Grotto").unwrap(),
         data.things.find_index(b"Trooper").unwrap(),
@@ -145,15 +145,15 @@ fn caves_of_one_index_are_joined_and_taken_by_whoever_is_inside() {
 
 #[test]
 fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
-    use iron_dunes_logic::ai::deliver::ai_exit;
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::body::{health, max_health};
-    use iron_dunes_logic::destroy::destroy_object;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::deliver::ai_exit;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::body::{health, max_health};
+    use oxide_hour_logic::destroy::destroy_object;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -203,7 +203,7 @@ fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let (warren, trooper) = (
         data.things.find_index(b"Warren").unwrap(),
         data.things.find_index(b"Trooper").unwrap(),
@@ -266,7 +266,7 @@ fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
 
     // Inside, it heals at a share of its health each frame.
     let hurt = max_health(&list.objects[unit]) / 2.0;
-    let info = iron_dunes_logic::body::DamageInfo {
+    let info = oxide_hour_logic::body::DamageInfo {
         damage_type: 0,
         death_type: 0,
         source: None,
@@ -274,7 +274,7 @@ fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
         kill: false,
         status_type: 0,
     };
-    iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, unit, &info).unwrap();
+    oxide_hour_logic::body::attempt_damage(&mut list, &mut ctx, unit, &info).unwrap();
     assert_eq!(health(&list.objects[unit]), hurt);
     run(&mut list, &mut ctx, 5, &|_| false);
     assert!(health(&list.objects[unit]) > hurt);
@@ -312,15 +312,15 @@ fn a_tunnel_system_holds_and_heals_who_enters_until_the_last_tunnel_caves_in() {
 
 #[test]
 fn a_team_shares_its_units_among_its_own_transports() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::AiStateId;
-    use iron_dunes_logic::reinforce::do_create_reinforcements;
-    use iron_dunes_logic::script_actions::do_load_all_transports;
-    use iron_dunes_logic::team::CreateUnitsInfo;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::AiStateId;
+    use oxide_hour_logic::reinforce::do_create_reinforcements;
+    use oxide_hour_logic::script_actions::do_load_all_transports;
+    use oxide_hour_logic::team::CreateUnitsInfo;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -396,7 +396,7 @@ fn a_team_shares_its_units_among_its_own_transports() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let (trooper, truck) = (
         data.things.find_index(b"Trooper").unwrap(),
         data.things.find_index(b"TroopTruck").unwrap(),
@@ -448,13 +448,13 @@ fn a_team_shares_its_units_among_its_own_transports() {
 
 #[test]
 fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
-    use iron_dunes_logic::ai::deliver::ai_exit;
-    use iron_dunes_logic::ai::moving::{ai_enter, ai_move_to_position};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{ChinookFlightStatus, CommandSource, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::deliver::ai_exit;
+    use oxide_hour_logic::ai::moving::{ai_enter, ai_move_to_position};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{ChinookFlightStatus, CommandSource, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -510,7 +510,7 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
     let airlifter = data.things.find_index(b"Airlifter").unwrap();
     let chinook = new_object(&mut list, &mut ctx, airlifter, mine, 0).unwrap();
     let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, chinook, [200.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, unit, [150.0, 200.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -647,12 +647,12 @@ fn a_chinook_lands_for_a_rider_takes_off_and_keeps_an_order_until_it_has() {
 
 #[test]
 fn a_computer_pilot_goes_for_a_vehicle_and_promotes_it() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::player::PlayerType;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::player::PlayerType;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -712,7 +712,7 @@ fn a_computer_pilot_goes_for_a_vehicle_and_promotes_it() {
     pathfind::new_map(&mut list, &ctx);
     let pilot = data.things.find_index(b"Pilot").unwrap();
     let truck = data.things.find_index(b"PromotedTruck").unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     ctx.players.players[1].player_type = PlayerType::Computer;
     let unit = new_object(&mut list, &mut ctx, pilot, mine, 0).unwrap();
     let vehicle = new_object(&mut list, &mut ctx, truck, mine, 0).unwrap();
@@ -729,18 +729,18 @@ fn a_computer_pilot_goes_for_a_vehicle_and_promotes_it() {
     assert_eq!(list.objects[vehicle].veterancy_level, 1);
     update_objects(&mut list, &mut ctx).unwrap();
     assert_ne!(
-        list.objects[unit].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+        list.objects[unit].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
         0
     );
 }
 
 #[test]
 fn an_unmanned_vehicle_is_disabled_and_neutral() {
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::script_actions::set_unmanned;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::script_actions::set_unmanned;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -813,13 +813,13 @@ fn an_unmanned_vehicle_is_disabled_and_neutral() {
 
 #[test]
 fn a_hijacker_may_enter_only_what_it_could_hijack() {
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -877,7 +877,7 @@ fn a_hijacker_may_enter_only_what_it_could_hijack() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let hijacker = data.things.find_index(b"Hijacker").unwrap();
     let truck = data.things.find_index(b"TroopTruck").unwrap();
     let theirs = ctx.players.players[0].default_team;
@@ -910,12 +910,12 @@ fn a_hijacker_may_enter_only_what_it_could_hijack() {
 
 #[test]
 fn a_tunnel_network_guard_returning_to_its_tunnel_goes_in_when_it_touches_it() {
-    use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -967,7 +967,7 @@ fn a_tunnel_network_guard_returning_to_its_tunnel_goes_in_when_it_touches_it() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let warren = data.things.find_index(b"Warren").unwrap();
     let rat = data.things.find_index(b"TunnelRat").unwrap();
     let first = new_object(&mut list, &mut ctx, warren, mine, 0).unwrap();
@@ -1012,14 +1012,14 @@ fn a_tunnel_network_guard_returning_to_its_tunnel_goes_in_when_it_touches_it() {
 
 #[test]
 fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis() {
-    use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage, ModuleState};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage, ModuleState};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1079,7 +1079,7 @@ fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis()
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let warren = data.things.find_index(b"Warren").unwrap();
     let rat = data.things.find_index(b"TunnelRat").unwrap();
     let rookie = data.things.find_index(b"Rookie").unwrap();
@@ -1184,14 +1184,14 @@ fn a_unit_guarding_inside_comes_out_in_a_hurry_for_its_tunnels_own_attack() {
     // victim; `AITNGuardIdleState::update` then calls `exitObjectInAHurry`,
     // whose `doQuickExit` follows [bone end, adjusted end] as the temporary
     // `AI_FOLLOW_EXITPRODUCTION_PATH` while the guard state stays current.
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage, ModuleState};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage, ModuleState};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1252,7 +1252,7 @@ fn a_unit_guarding_inside_comes_out_in_a_hurry_for_its_tunnels_own_attack() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let warren = data.things.find_index(b"ArmedWarren").unwrap();
     let rat = data.things.find_index(b"TunnelRat").unwrap();
     let rookie = data.things.find_index(b"Rookie").unwrap();
@@ -1338,13 +1338,13 @@ fn a_unit_guarding_inside_comes_out_in_a_hurry_for_its_tunnels_own_attack() {
 
 #[test]
 fn a_helix_arms_its_riders_for_garrison_and_lets_them_go_when_it_dies() {
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{CommandSource, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{CommandSource, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1400,7 +1400,7 @@ fn a_helix_arms_its_riders_for_garrison_and_lets_them_go_when_it_dies() {
     let copter = data.things.find_index(b"Copter").unwrap();
     let helix = new_object(&mut list, &mut ctx, copter, mine, 0).unwrap();
     let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, helix, [200.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, unit, [150.0, 200.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -1448,22 +1448,22 @@ fn a_helix_arms_its_riders_for_garrison_and_lets_them_go_when_it_dies() {
     let helix = new_object(&mut list, &mut ctx, copter, mine, 0).unwrap();
     set_position(&mut list, &ctx, helix, [300.0, 300.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, helix).unwrap();
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, helix).unwrap();
     assert_ne!(
-        list.objects[helix].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+        list.objects[helix].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
         0
     );
 }
 
 #[test]
 fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{CommandSource, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{CommandSource, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1522,7 +1522,7 @@ fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
     let lookout = data.things.find_index(b"Lookout").unwrap();
     let building = new_object(&mut list, &mut ctx, lookout, mine, 0).unwrap();
     let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, building, [200.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, unit, [120.0, 200.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -1600,12 +1600,12 @@ fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
 
 #[test]
 fn a_unit_enters_a_garrison_and_the_building_joins_its_player() {
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1665,7 +1665,7 @@ fn a_unit_enters_a_garrison_and_the_building_joins_its_player() {
     let building = new_object(&mut list, &mut ctx, house, theirs, 0).unwrap();
     let unit = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
     let other = new_object(&mut list, &mut ctx, trooper, mine, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, building, [200.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, other, [100.0, 100.0, 0.0]).unwrap();
@@ -1729,19 +1729,19 @@ fn a_unit_enters_a_garrison_and_the_building_joins_its_player() {
         AiStateId::Idle
     ));
     // The last rider gone, the building goes back to its team.
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, unit).unwrap();
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, unit).unwrap();
     assert_eq!(list.objects[building].team, original_team);
 }
 
 #[test]
 fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::reinforce::do_create_reinforcements;
-    use iron_dunes_logic::team::CreateUnitsInfo;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::reinforce::do_create_reinforcements;
+    use oxide_hour_logic::team::CreateUnitsInfo;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -1890,14 +1890,14 @@ fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
 
 #[test]
 fn a_scripted_assault_transport_forgets_its_members_and_walks_its_path() {
-    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::ai::moving::ai_follow_waypoint_path;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -1997,12 +1997,12 @@ fn a_scripted_assault_transport_forgets_its_members_and_walks_its_path() {
 
 #[test]
 fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::player::PlayerType;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::player::PlayerType;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2057,8 +2057,8 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
     let soldier_template = data.things.find_index(b"HurtSoldier").unwrap();
     let pad = new_object(&mut list, &mut ctx, pad_template, player, 0).unwrap();
     let soldier = new_object(&mut list, &mut ctx, soldier_template, player, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, pad, [205.0, 205.0, 0.0]).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, soldier, [105.0, 205.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, pad, [205.0, 205.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, soldier, [105.0, 205.0, 0.0]).unwrap();
     let module = pathfind::ai_module(&list, soldier).unwrap();
     let ai = |list: &ObjectList| -> AiState {
         match &list.objects[soldier].modules[module].state {
@@ -2089,7 +2089,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
     let current = state.current_locomotor.unwrap();
     assert_ne!(
         state.locomotor_set.locomotors[current].flags
-            & iron_dunes_logic::locomotor::ALLOW_INVALID_POSITION,
+            & oxide_hour_logic::locomotor::ALLOW_INVALID_POSITION,
         0
     );
 
@@ -2103,7 +2103,7 @@ fn a_hurt_computer_soldier_heads_into_a_heal_pad() {
     assert_eq!(state.ignore_obstacle, 0);
     assert_eq!(
         state.locomotor_set.locomotors[current].flags
-            & iron_dunes_logic::locomotor::ALLOW_INVALID_POSITION,
+            & oxide_hour_logic::locomotor::ALLOW_INVALID_POSITION,
         0
     );
 }
@@ -2138,7 +2138,7 @@ fn a_dead_transport_kills_a_rider_who_cannot_leave_and_lets_it_out() {
 
 #[test]
 fn a_hurt_unit_looks_for_a_heal_pad_between_its_scan_frames() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let scans = |player_type| {
         let next = std::cell::RefCell::new(Vec::new());
         run_frames_with(
@@ -2223,7 +2223,7 @@ fn a_tunnel_puts_its_spawns_out_at_its_exit() {
     );
     art.borrow_mut().standard_public_bones = vec![b"ExitStart".to_vec(), b"ExitEnd".to_vec()];
     let bit = |name| {
-        let names = iron_dunes_data::module::MODEL_CONDITION_NAMES;
+        let names = oxide_hour_data::module::MODEL_CONDITION_NAMES;
         1u128 << names.iter().position(|&n| n == name).unwrap()
     };
     let (opening, closing) = (bit("DOOR_1_OPENING"), bit("DOOR_1_CLOSING"));
@@ -2274,12 +2274,12 @@ fn a_tunnel_puts_its_spawns_out_at_its_exit() {
 
 #[test]
 fn a_tunnels_spawn_with_an_ai_follows_its_exit_path() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2433,13 +2433,13 @@ fn tunnels_join_their_players_tunnel_system() {
 
 #[test]
 fn a_chinook_told_to_combat_drop_flies_over_the_roof_and_a_rappeller_comes_down() {
-    use iron_dunes_logic::ai::combat_drop::ai_rappel_into;
-    use iron_dunes_logic::command_button::do_command_button_at_object;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, ChinookFlightStatus, CommandSource};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::combat_drop::ai_rappel_into;
+    use oxide_hour_logic::command_button::do_command_button_at_object;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, ChinookFlightStatus, CommandSource};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2489,7 +2489,7 @@ fn a_chinook_told_to_combat_drop_flies_over_the_roof_and_a_rappeller_comes_down(
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let lifter = data.things.find_index(b"DropLifter").unwrap();
     let bunker = data.things.find_index(b"DropBunker").unwrap();
     let rappeller = data.things.find_index(b"Rappeller").unwrap();
@@ -2581,12 +2581,12 @@ fn a_chinook_told_to_combat_drop_flies_over_the_roof_and_a_rappeller_comes_down(
 
 #[test]
 fn a_passenger_of_an_open_transport_shoots_from_inside_it() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2636,7 +2636,7 @@ fn a_passenger_of_an_open_transport_shoots_from_inside_it() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let bus = data.things.find_index(b"OpenBus").unwrap();
     let bunker = data.things.find_index(b"DropBunker").unwrap();
     let bus = new_object(&mut list, &mut ctx, bus, mine, 0).unwrap();
@@ -2674,18 +2674,18 @@ fn a_passenger_of_an_open_transport_shoots_from_inside_it() {
         step(&mut list, &mut ctx);
     }
     assert_eq!(list.objects[rider].contained_by, Some(bus));
-    assert!(iron_dunes_logic::body::health(&list.objects[target]) < 100.0);
+    assert!(oxide_hour_logic::body::health(&list.objects[target]) < 100.0);
 }
 
 #[test]
 fn a_garrisoned_rider_shoots_from_the_fire_point_nearest_its_victim() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2735,7 +2735,7 @@ fn a_garrisoned_rider_shoots_from_the_fire_point_nearest_its_victim() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let house = data.things.find_index(b"CivilianHouse").unwrap();
     let grenadier = data.things.find_index(b"Grenadier").unwrap();
     let bunker = data.things.find_index(b"DropBunker").unwrap();
@@ -2800,12 +2800,12 @@ fn a_garrisoned_rider_shoots_from_the_fire_point_nearest_its_victim() {
     for _ in 0..120 {
         step(&mut list, &mut ctx);
         seen_at_point |= at_point(&list) == Some(true);
-        if iron_dunes_logic::body::health(&list.objects[target]) < 100.0 {
+        if oxide_hour_logic::body::health(&list.objects[target]) < 100.0 {
             break;
         }
     }
     // It took a fire point to shoot from, and hit, without leaving.
     assert!(seen_at_point);
-    assert!(iron_dunes_logic::body::health(&list.objects[target]) < 100.0);
+    assert!(oxide_hour_logic::body::health(&list.objects[target]) < 100.0);
     assert_eq!(list.objects[unit].contained_by, Some(building));
 }

@@ -1,14 +1,14 @@
 #!/bin/bash
 # compare_shell.sh <script> <out dir>
 #
-# Walk the port's shell through a script (`iron-dunes-viewer play
+# Walk the port's shell through a script (`oxide-hour-viewer play
 # --shell-script`) and compare each screen it saves with retail's
 # (<out dir>/retail-NAME.png from tools/retail_shell_screenshots.sh with
 # the same script) by tools/compare_retail.py --shell. Writes
 # <out dir>/port-NAME.png, compare-NAME-side.png, compare-NAME.txt and
 # summary.txt.
 #
-# Environment: VIEWER (default $CARGO_TARGET_DIR/release/iron-dunes-viewer)
+# Environment: VIEWER (default $CARGO_TARGET_DIR/release/oxide-hour-viewer)
 # and SIZE (default the retail shots' size). SKIRMISH_INI: a Skirmish.ini
 # copied into the config dir (IRON_DUNES_CONFIG_DIR, which must then be
 # set) before the run, as tools/retail_shell_screenshots.sh copies it into
@@ -21,7 +21,7 @@ fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$(realpath "$1")
 OUT=$(realpath -m "$2")
-VIEWER=${VIEWER:-${CARGO_TARGET_DIR:-$ROOT/target}/release/iron-dunes-viewer}
+VIEWER=${VIEWER:-${CARGO_TARGET_DIR:-$ROOT/target}/release/oxide-hour-viewer}
 mkdir -p "$OUT"
 if [ -n "${SKIRMISH_INI:-}" ]; then
   : "${IRON_DUNES_CONFIG_DIR:?SKIRMISH_INI needs IRON_DUNES_CONFIG_DIR}"

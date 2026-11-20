@@ -1,9 +1,9 @@
 // `BuildListInfo`'s automatic and priority flags: constructor defaults and
 // the map chunk parser, which has no bits for either.
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::sides::BuildListInfo;
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::sides::BuildListInfo;
 use std::io;
 
 const LABELS: &[&str] = &[

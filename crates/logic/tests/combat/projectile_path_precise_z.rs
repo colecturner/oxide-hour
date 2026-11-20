@@ -6,26 +6,26 @@
 // :3866-3900 (`AIFollowWaypointPathState::computeGoal`), :4014-4097
 // (its `onEnter`) and :4100-4111 (its `onExit`), with
 // reference/ea-Locomotor.h:335 (`setUsePreciseZPos`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::{ai_follow_path, ai_follow_waypoint_path, ai_move_to_position};
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::locomotor::PRECISE_Z_POS;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::{ai_follow_path, ai_follow_waypoint_path, ai_move_to_position};
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::locomotor::PRECISE_Z_POS;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -287,7 +287,7 @@ fn a_projectile_becomes_precise_on_the_last_segment_of_a_longer_path() {
         set_position(list, ctx, shell, last).unwrap();
         // The AI module's first update is not necessarily due on frame 0.
         for _ in 0..4 {
-            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
             if matches!(
                 &ai_state(list, shell)
                     .machine

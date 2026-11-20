@@ -3,8 +3,8 @@
 //! the double click (`SelectionXlat`'s select-all-of-type) and the edge
 //! scroll.
 
-use iron_dunes_logic::dispatch::selection::{MSG_ADD_TEAM0, MSG_CREATE_TEAM0, MSG_SELECT_TEAM0};
-use iron_dunes_logic::object::ObjectId;
+use oxide_hour_logic::dispatch::selection::{MSG_ADD_TEAM0, MSG_CREATE_TEAM0, MSG_SELECT_TEAM0};
+use oxide_hour_logic::object::ObjectId;
 
 /// The message a team key sends: ctrl makes the team from the selection,
 /// shift adds the team to the selection, a bare digit selects it.
@@ -70,7 +70,7 @@ impl DoubleClick {
 }
 
 /// Not in retail: the clicks that summon the port's secret unit
-/// (`iron_dunes_logic::kaiju`). This many left clicks on bare ground...
+/// (`oxide_hour_logic::kaiju`). This many left clicks on bare ground...
 pub const SUMMON_CLICKS: u32 = 30;
 /// ...each this close (world units, on the ground plane) to the run's
 /// first click...

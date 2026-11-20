@@ -4,22 +4,22 @@
 // column is the terrain normal at the mine's position.  Assigning the
 // orientation field directly (the retired implementation) leaves the mine
 // upright.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::{GenerateMinefield, MinefieldGlobals};
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::update_obj_values_from_map_properties;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::{GenerateMinefield, MinefieldGlobals};
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::update_obj_values_from_map_properties;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionChina
@@ -227,7 +227,7 @@ fn a_generated_mine_keeps_the_slope_aligned_transform() {
 
         for id in mines {
             let mine = &list.objects[list.find(id).expect("a generated mine")];
-            let expected = iron_dunes_map::terrain_logic::ground_normal(
+            let expected = oxide_hour_map::terrain_logic::ground_normal(
                 Some(map),
                 mine.position[0],
                 mine.position[1],
@@ -294,7 +294,7 @@ fn a_scooting_mine_is_aligned_at_its_start() {
             );
             let rotation = mine.rotation.expect("an aligned rotation");
             let z = [rotation[0][2], rotation[1][2], rotation[2][2]];
-            let expected = iron_dunes_map::terrain_logic::ground_normal(Some(map), 80.0, 200.0);
+            let expected = oxide_hour_map::terrain_logic::ground_normal(Some(map), 80.0, 200.0);
             assert_eq!(
                 z.map(f32::to_bits),
                 expected.map(f32::to_bits),

@@ -23,12 +23,12 @@ use crate::physics::{self, physics_module};
 use crate::projectile::{build_transform_matrix, detonated_damage, normalize};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::weapon::{handle_projectile_detonation, should_projectile_collide_with};
-use iron_dunes_core::fast_math::inv_sqrt;
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::module::{
+use oxide_hour_core::fast_math::inv_sqrt;
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_data::module::{
     MissileAiUpdateModuleData, ModuleData, NeutronMissileUpdateModuleData,
 };
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::f32::consts::FRAC_PI_2;
 use std::io;
 
@@ -779,8 +779,8 @@ fn normalize_vector_inlined(v: [f32; 3]) -> [f32; 3] {
 /// `Matrix3D::Set(const Vector3&, float)`: a rotation about a unit axis.
 fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
     let (s, c) = (
-        iron_dunes_core::fast_math::x87_sin(angle),
-        iron_dunes_core::fast_math::x87_cos(angle),
+        oxide_hour_core::fast_math::x87_sin(angle),
+        oxide_hour_core::fast_math::x87_cos(angle),
     );
     let [x, y, z] = axis;
     Matrix3D([
@@ -810,8 +810,8 @@ fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
 /// `0x8b77e0` keeps `FSIN` and `FCOS` on the x87 stack, so each product
 /// takes the extended sine and cosine.
 fn rotate_x(m: &mut Matrix3D, theta: f32) {
-    use iron_dunes_core::fast_math::x87_mul_ext as mul;
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos_ext(theta);
+    use oxide_hour_core::fast_math::x87_mul_ext as mul;
+    let (s, c) = oxide_hour_core::fast_math::x87_sin_cos_ext(theta);
     for row in &mut m.0 {
         let (t1, t2) = (row[1], row[2]);
         row[1] = mul(t1, c) + mul(t2, s);
@@ -833,7 +833,7 @@ fn calc_transform(list: &ObjectList, object: usize, pos: [f32; 3], max_turn_rate
 
     let mut c = obj_dir[0] * other_dir[0] + obj_dir[1] * other_dir[1] + obj_dir[2] * other_dir[2];
     c = c.clamp(-1.0, 1.0);
-    let mut angle = iron_dunes_core::fast_math::x87_acos(c);
+    let mut angle = oxide_hour_core::fast_math::x87_acos(c);
     let new_dir = if angle.abs() < max_turn_rate {
         other_dir
     } else {

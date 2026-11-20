@@ -9,7 +9,7 @@
 //! with the alternate mouse it returns false once the current selection's
 //! enemies, allies and civilians are counted (`SelectionInfo.cpp:185-201`).
 
-use iron_dunes_logic::object::ObjectId;
+use oxide_hour_logic::object::ObjectId;
 
 /// How the local player stands to an object: `isLocallyControlled`, else
 /// `Player::getRelationship` with the object's team.

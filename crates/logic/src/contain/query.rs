@@ -109,7 +109,7 @@ pub(crate) fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -
         return true;
     }
     let (ta, tb) = (&things.templates[a], &things.templates[b]);
-    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+    let from = |t: &oxide_hour_data::thing::ThingTemplate| {
         t.reskinned_from
             .as_deref()
             .and_then(|n| things.find_index(n))

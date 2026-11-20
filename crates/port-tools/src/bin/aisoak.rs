@@ -19,10 +19,10 @@
 //! frame about to run in a file (eight ASCII digits), so a stack sampler
 //! can tell which frame each sample caught.
 
-use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState};
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_logic::art::object_crc::crc_object_list;
-use iron_dunes_tools::headless::{run_skirmish_game, InstallPaths, SkirmishGame};
+use oxide_hour_formats::game_info::{GameInfo, GameSlot, SlotState};
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_logic::art::object_crc::crc_object_list;
+use oxide_hour_tools::headless::{run_skirmish_game, InstallPaths, SkirmishGame};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 

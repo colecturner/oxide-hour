@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::vfs::FileSystem;
 
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
@@ -688,14 +688,14 @@ struct ListRow {
 /// `HeaderTemplateManager::init`'s templates (`Data\English\HeaderTemplate.ini`).
 pub(crate) fn header_templates(
     fs: &mut FileSystem,
-) -> Vec<iron_dunes_data::language::HeaderTemplate> {
+) -> Vec<oxide_hour_data::language::HeaderTemplate> {
     let mut bytes = Vec::new();
-    let name = iron_dunes_data::language::header_template_file_name("English");
+    let name = oxide_hour_data::language::header_template_file_name("English");
     if !matches!(fs.copy(&name, &mut bytes), Ok(Some(_))) {
         return Vec::new();
     }
-    let mut data = iron_dunes_data::GameData::default();
-    let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+    let mut data = oxide_hour_data::GameData::default();
+    let _ = data.load_ini(&bytes, oxide_hour_formats::ini::LoadType::Overwrite, None);
     data.header_templates
 }
 
@@ -716,7 +716,7 @@ impl Layout {
         // window's own.
         let templates = header_templates(fs);
         for w in &mut windows {
-            if let Some(t) = iron_dunes_data::language::find_header_template(
+            if let Some(t) = oxide_hour_data::language::find_header_template(
                 &templates,
                 w.header_template.as_bytes(),
             ) {
@@ -1036,7 +1036,7 @@ impl Layout {
     pub fn font_height(&self, i: usize, width: f32) -> i32 {
         let w = &self.windows[i];
         let points = if w.font_adjusted {
-            let language = iron_dunes_data::language::GlobalLanguage::default();
+            let language = oxide_hour_data::language::GlobalLanguage::default();
             language.adjust_font_size(w.font_size.max(1), width as i32)
         } else {
             w.font_size

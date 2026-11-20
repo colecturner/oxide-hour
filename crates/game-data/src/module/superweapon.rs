@@ -15,8 +15,8 @@ use crate::fields::{
 };
 use crate::radius_decal::{self, RadiusDecalTemplate};
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `DAMAGE_LASER`, an index into [`DAMAGE_TYPE_NAMES`].
 const DAMAGE_LASER: usize = 7;

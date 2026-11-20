@@ -4,28 +4,28 @@
 //! start fade (9 frames), a 5000 ms disable (150 frames), a 10 unit
 //! radius, and it spares its controller's structures.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::EmpUpdateModuleData;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleKind, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::properties::{clear_disabled, set_disabled_until, update_emp, DISABLED_HELD};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::EmpUpdateModuleData;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleKind, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::properties::{clear_disabled, set_disabled_until, update_emp, DISABLED_HELD};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `DISABLED_EMP`.
 const DISABLED_EMP: usize = 2;
@@ -255,7 +255,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = (0..players.player_count)
         .find(|&p| p != human && p != 0)
@@ -485,7 +485,7 @@ fn a_disable_particle_system_consumes_the_logic_draws_without_making_particles()
         let mut data = emp_data(list, ctx, emp, module);
         data.disable_fx_particle_system = b"EMPPulseEffect".to_vec();
         let geometry = list.objects[vehicle].geometry;
-        let height = iron_dunes_logic::collide::max_height_above_position(&geometry);
+        let height = oxide_hour_logic::collide::max_height_above_position(&geometry);
         assert_eq!((geometry.major_radius, height), (4.0, 8.0));
         let volume = std::f32::consts::PI
             * (geometry.major_radius * geometry.major_radius)

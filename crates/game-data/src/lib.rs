@@ -61,8 +61,8 @@ pub mod water;
 pub mod weapon;
 pub mod window_transition;
 
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, XferCrc, SEPS};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, XferCrc, SEPS};
 
 /// `theTypeTable` from INI.cpp: every top-level block type, matched
 /// case-sensitively.

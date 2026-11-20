@@ -119,9 +119,9 @@ pub fn crc_mismatch() -> Option<CrcMismatch> {
 pub struct NetworkCrc {
     /// `TheNetwork->getPlayerName(slot)` for each slot, set by the driver
     /// before the frame.
-    pub slot_names: [Vec<u16>; iron_dunes_formats::game_info::MAX_SLOTS],
+    pub slot_names: [Vec<u16>; oxide_hour_formats::game_info::MAX_SLOTS],
     /// `TheNetwork->isPlayerConnected(slot)` for each slot.
-    pub slot_connected: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
+    pub slot_connected: [bool; oxide_hour_formats::game_info::MAX_SLOTS],
     /// Not in retail: the slots whose missing CRC this frame is excused,
     /// set by the driver before the frame from the network (under the
     /// Enhanced profile, a player quitting whose last counted frame is at
@@ -130,7 +130,7 @@ pub struct NetworkCrc {
     /// that executes here, so retail's "Not enough CRCs!" would report a
     /// mismatch nobody has. A CRC missing from any other connected slot is
     /// still a mismatch, as in retail.
-    pub slot_crc_excused: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
+    pub slot_crc_excused: [bool; oxide_hour_formats::game_info::MAX_SLOTS],
     /// `TheNetwork->sawCRCMismatch()`. The validation sets it, and the
     /// driver forwards it with `setSawCRCMismatch`; once set, retail stops
     /// validating (`GameLogic.cpp:2555`).
@@ -148,7 +148,7 @@ pub struct NetworkCrc {
     should_validate: bool,
     /// Not in retail: the slots whose CRC is in [`Self::cached`], for
     /// [`Self::slot_crc_excused`].
-    cached_slots: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
+    cached_slots: [bool; oxide_hour_formats::game_info::MAX_SLOTS],
 }
 
 /// One `processCommandList` CRC validation.
@@ -169,7 +169,7 @@ impl NetworkCrc {
     pub(crate) fn begin_command_list(&mut self) {
         self.cached.clear();
         self.should_validate = false;
-        self.cached_slots = [false; iron_dunes_formats::game_info::MAX_SLOTS];
+        self.cached_slots = [false; oxide_hour_formats::game_info::MAX_SLOTS];
     }
 
     /// Not in retail: every connected slot without a CRC this frame is

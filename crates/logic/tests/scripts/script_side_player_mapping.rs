@@ -10,26 +10,26 @@
 // the player the side names (`reference/ea-ScriptEngine.cpp:5834-5840`),
 // which is what `PLAYER_GIVE_MONEY` and `AI_PLAYER_BUILD_SUPPLY_CENTER`
 // (`reference/ea-ScriptActions.cpp:1106-1111`) act on.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::game_logic::prepare_skirmish_game_sides;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{AiKind, NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::game_logic::prepare_skirmish_game_sides;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{AiKind, NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{
     Condition, Parameter, Script, ScriptAction, ScriptList, ScriptTemplateKeys,
 };
-use iron_dunes_map::script_templates::{action, condition};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::script_templates::{action, condition};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const THIS_PLAYER: &[u8] = b"<This Player>";
 

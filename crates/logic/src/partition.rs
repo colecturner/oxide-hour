@@ -23,14 +23,14 @@ use crate::physics::bounding_sphere_radius;
 use crate::player::{Relationship, MAX_PLAYER_COUNT};
 use crate::terrain::{ground_height, Terrain};
 use crate::upgrade::controlling_player;
-use iron_dunes_core::fast_math::{
+use oxide_hour_core::fast_math::{
     fast_float2long_round, fast_float_ceil, fast_float_floor, fast_float_trunc,
 };
-use iron_dunes_core::xfer::{Coord3D, Snapshot, Xfer, XferMode};
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use oxide_hour_core::xfer::{Coord3D, Snapshot, Xfer, XferMode};
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_map::map_object::MAP_XY_FACTOR;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
@@ -752,8 +752,8 @@ impl PartitionManager {
     /// rotated box.
     fn rect_fill(&mut self, object: usize, center: [f32; 2], half: [f32; 2], angle: f32) {
         let (c, s) = (
-            iron_dunes_core::fast_math::x87_cos(angle),
-            iron_dunes_core::fast_math::x87_sin(angle),
+            oxide_hour_core::fast_math::x87_cos(angle),
+            oxide_hour_core::fast_math::x87_sin(angle),
         );
         let step = self.cell_size * 0.5;
         let (ydx, ydy) = (s * step, -c * step);
@@ -1311,7 +1311,7 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
 struct ContactList {
     contacts: Vec<(usize, usize)>,
     /// Only asked whether a pair is in it; the order is `contacts`'.
-    seen: iron_dunes_data::hash::FastHashSet<(usize, usize)>,
+    seen: oxide_hour_data::hash::FastHashSet<(usize, usize)>,
 }
 
 impl ContactList {
@@ -2267,7 +2267,7 @@ enum Measure {
 
 /// `getZDeltaToCenterPosition`: the height of a geometry's center above
 /// its position.
-fn center_lift(geometry: &iron_dunes_data::thing::GeometryInfo) -> f32 {
+fn center_lift(geometry: &oxide_hour_data::thing::GeometryInfo) -> f32 {
     if GEOMETRY_NAMES[geometry.geometry_type] == "SPHERE" {
         0.0
     } else {

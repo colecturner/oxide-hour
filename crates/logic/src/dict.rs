@@ -4,8 +4,8 @@
 // See LICENSE.md.
 //! `Dict`'s typed getters: a value missing or of another type does not
 //! exist (`None`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKey;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKey;
 
 /// `getAsciiString`.
 pub fn ascii(dict: &Dict, key: NameKey) -> Option<Vec<u8>> {

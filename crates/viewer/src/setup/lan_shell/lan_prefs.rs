@@ -20,7 +20,7 @@
 //! `--lan-auto-*` choices) override what is saved.
 
 use crate::menus::Prefs;
-use iron_dunes_formats::game_info::{GameSlot, SlotState, MAX_SLOTS};
+use oxide_hour_formats::game_info::{GameSlot, SlotState, MAX_SLOTS};
 
 /// `superweaponRestrictionKey`.
 const SUPERWEAPON_KEY: &str = "SuperweaponRestrict";
@@ -94,7 +94,7 @@ impl LanSettings {
         let get = |key: &str| prefs.entries.get(key).map(String::as_str);
         let number = |key: &str| get(key).and_then(|v| v.trim().parse::<i32>().ok());
         let map = get("Map").map(|v| {
-            let bytes = iron_dunes_data::map_cache::quoted_printable_to_ascii(v.as_bytes());
+            let bytes = oxide_hour_data::map_cache::quoted_printable_to_ascii(v.as_bytes());
             String::from_utf8_lossy(&bytes).trim().to_owned()
         });
         let slots = (1..MAX_SLOTS)

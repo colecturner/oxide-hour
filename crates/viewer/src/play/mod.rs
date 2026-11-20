@@ -95,33 +95,33 @@ use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::watch3d::{
     play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
 };
-use iron_dunes_data::game_text::GameText;
-use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES, WEAPON_SET_NAMES};
-use iron_dunes_data::weapon::WEAPON_BONUS_NAMES;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::command_list::{GameMessage, MSG_DO_STOP};
-use iron_dunes_logic::dispatch::economy::{
+use oxide_hour_data::game_text::GameText;
+use oxide_hour_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES, WEAPON_SET_NAMES};
+use oxide_hour_data::weapon::WEAPON_BONUS_NAMES;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::command_list::{GameMessage, MSG_DO_STOP};
+use oxide_hour_logic::dispatch::economy::{
     MSG_CANCEL_UNIT_CREATE, MSG_CANCEL_UPGRADE, MSG_DOZER_CANCEL_CONSTRUCT, MSG_DOZER_CONSTRUCT,
     MSG_QUEUE_UNIT_CREATE, MSG_QUEUE_UPGRADE, MSG_SELF_DESTRUCT, MSG_SELL,
 };
-use iron_dunes_logic::dispatch::selection::{
+use oxide_hour_logic::dispatch::selection::{
     MSG_CREATE_SELECTED_GROUP, MSG_CREATE_SELECTED_GROUP_NO_SOUND, MSG_DESTROY_SELECTED_GROUP,
     MSG_REMOVE_FROM_SELECTED_GROUP,
 };
-use iron_dunes_logic::module::{AiStateId, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_logic::module::{AiStateId, ModuleState};
+use oxide_hour_logic::object::{
     NewObjectContext, Object, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::player::Relationship;
-use iron_dunes_logic::script_engine::ViewHook;
-use iron_dunes_logic::weapon::WeaponStatus;
-use iron_dunes_tools::headless::{
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_logic::player::Relationship;
+use oxide_hour_logic::script_engine::ViewHook;
+use oxide_hour_logic::weapon::WeaponStatus;
+use oxide_hour_tools::headless::{
     run_campaign_game, run_skirmish_game, run_skirmish_with, CampaignGame, GameSetup, InstallPaths,
     LiveFrame, ScenarioOptions, Seat, SkirmishGame, SkirmishOptions,
 };
-use iron_dunes_viewer::{Image, MAP_XY_FACTOR};
+use oxide_hour_viewer::{Image, MAP_XY_FACTOR};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -278,11 +278,11 @@ pub struct PlayArgs {
     /// Logic frames a second: the shell's game speed, else 30.
     pub fps: u32,
     /// A LAN game (the shell's lobby start), played over the game network.
-    pub lan: Option<Box<iron_dunes_net::lan::api::LanGameStart>>,
+    pub lan: Option<Box<oxide_hour_net::lan::api::LanGameStart>>,
     /// A loaded save: its logic blocks load into the game at its first
     /// frame (an older save's journal runs to the saved frame instead),
     /// then the game goes on.
-    pub resume: Option<Box<iron_dunes_tools::save_game::SaveGame>>,
+    pub resume: Option<Box<oxide_hour_tools::save_game::SaveGame>>,
     /// `--replay <file.rep>`: the game is the recording's (its `GameInfo`,
     /// started as playback starts it, its commands queued on their
     /// frames), seen as its local player sees a live game, for comparing
@@ -367,7 +367,7 @@ struct Shared {
     /// Messages for the next frame's command list, oldest first.
     orders: Mutex<Vec<GameMessage>>,
     /// Not in retail: whether this game offers the secret unit's summon
-    /// (`iron_dunes_tools::kaiju::kaiju_armed`), set as the game starts.
+    /// (`oxide_hour_tools::kaiju::kaiju_armed`), set as the game starts.
     kaiju_armed: Mutex<bool>,
     /// The local player's academy records the client makes
     /// (`recordDragSelection`), for the logic thread to add to its stats.
@@ -423,7 +423,7 @@ struct Shared {
     load_request: Mutex<
         Option<(
             crate::save_play::GameStart,
-            Box<iron_dunes_tools::save_game::SaveGame>,
+            Box<oxide_hour_tools::save_game::SaveGame>,
         )>,
     >,
     /// `IRON_DUNES_DEBUG_SAVELOAD`'s CRCs of the frames after the save.

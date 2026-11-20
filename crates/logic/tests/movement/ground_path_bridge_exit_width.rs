@@ -7,20 +7,20 @@
 //! it, those under the deck included, not the deck's. In 00-31-22 a group
 //! ground path left a bridge at another cell, which moved the corner normals
 //! of the column paths and Gattling Tank 1345's goals.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, LAYER_GROUND};
-use iron_dunes_logic::pathfind::search::find_ground_path;
-use iron_dunes_logic::pathfind::{self, PATHFIND_CELL_SIZE_F};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList, LAYER_GROUND};
+use oxide_hour_logic::pathfind::search::find_ground_path;
+use oxide_hour_logic::pathfind::{self, PATHFIND_CELL_SIZE_F};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::sides::SidesList;
 
 /// `PATH_DIAMETER_IN_CELLS`, the diameter `AIGroup` gives a shared ground
 /// path (`crates/logic/src/ai/group.rs`).

@@ -14,7 +14,7 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(super) struct BoneFxClient {
     pub(super) body_state: usize,
-    pub(super) next: [i32; iron_dunes_data::module::BONE_FX_MAX_BONES],
+    pub(super) next: [i32; oxide_hour_data::module::BONE_FX_MAX_BONES],
     pub(super) systems: Vec<u32>,
 }
 
@@ -44,7 +44,7 @@ pub struct BodyAutoSystems {
 }
 
 impl BodyAutoSystems {
-    pub fn of(g: &iron_dunes_data::global_data::GlobalData) -> Self {
+    pub fn of(g: &oxide_hour_data::global_data::GlobalData) -> Self {
         let slot = |p: &Vec<u8>, s: &Vec<u8>, m: i32| (p.clone(), s.clone(), m);
         Self {
             slots: [
@@ -94,9 +94,9 @@ impl BodyAutoSystems {
 pub(crate) fn load_damage_fxs(
     fs: &mut FileSystem,
     ctx: &NewObjectContext<'_>,
-) -> iron_dunes_data::damage_fx::DamageFxStore {
-    use iron_dunes_formats::ini::{Ini, LoadType};
-    let mut store = iron_dunes_data::damage_fx::DamageFxStore::default();
+) -> oxide_hour_data::damage_fx::DamageFxStore {
+    use oxide_hour_formats::ini::{Ini, LoadType};
+    let mut store = oxide_hour_data::damage_fx::DamageFxStore::default();
     let mut name_keys = ctx.name_keys.clone();
     for name in [
         &b"Data\\INI\\Default\\DamageFX.ini"[..],
@@ -108,7 +108,7 @@ pub(crate) fn load_damage_fxs(
         }
         let mut ini = Ini::new(&bytes, LoadType::Overwrite, None);
         let _ = ini.parse_blocks(|block, ini| match block {
-            b"DamageFX" => iron_dunes_data::damage_fx::parse_definition(
+            b"DamageFX" => oxide_hour_data::damage_fx::parse_definition(
                 ini,
                 &mut store,
                 ctx.fx_lists,
@@ -126,11 +126,11 @@ pub(crate) fn load_damage_fxs(
 /// major or minor list (none for no damage) to play on the victim.
 /// `None` for an event other than [`FxEvent::DamageFx`].
 pub(crate) fn damage_fx_list(
-    store: &iron_dunes_data::damage_fx::DamageFxStore,
+    store: &oxide_hour_data::damage_fx::DamageFxStore,
     throttle: &mut HashMap<ObjectId, (usize, u32)>,
     event: &FxEvent,
     now: u32,
-) -> Option<iron_dunes_core::name_key::NameKey> {
+) -> Option<oxide_hour_core::name_key::NameKey> {
     let FxEvent::DamageFx {
         object,
         damage_fx,
@@ -167,7 +167,7 @@ pub(super) const BODY_MAX_BONES: usize = 16;
 
 /// `OBJECT_STATUS_AFLAME`.
 pub(super) fn aflame_bit() -> u128 {
-    iron_dunes_logic::death::status_bit("AFLAME")
+    oxide_hour_logic::death::status_bit("AFLAME")
 }
 
 /// A client call [`superweapon_effects`] leaves to [`Effects`] for want of
@@ -246,7 +246,7 @@ impl Effects {
 
 /// The body's damage state and the last damage's type (an active body's
 /// `getLastDamageInfo` is never null).
-pub(super) fn body_damage(o: &iron_dunes_logic::object::Object) -> (u8, usize) {
+pub(super) fn body_damage(o: &oxide_hour_logic::object::Object) -> (u8, usize) {
     match o.body.map(|m| &o.modules[m].state) {
         Some(ModuleState::ActiveBody(b)) => (b.damage_state, b.last_damage_type),
         _ => (0, 0),
@@ -266,7 +266,7 @@ pub struct Collapse {
 /// Each `StructureCollapseUpdate` module's state.
 pub fn collapse_states(
     ctx: &NewObjectContext<'_>,
-    o: &iron_dunes_logic::object::Object,
+    o: &oxide_hour_logic::object::Object,
 ) -> Vec<Collapse> {
     o.modules
         .iter()
@@ -308,7 +308,7 @@ impl Effects {
         library: &ModelLibrary,
         animator: &Animator,
     ) {
-        use iron_dunes_data::module::BONE_FX_MAX_BONES;
+        use oxide_hour_data::module::BONE_FX_MAX_BONES;
         let now = ctx.frame as i32;
         let mut slots = std::mem::take(&mut self.bone_fx);
         for &index in &list.registered {
@@ -465,7 +465,7 @@ impl Effects {
         let Some(system) = system else {
             return;
         };
-        let bones = iron_dunes_logic::art::multi_logical_bone_positions(
+        let bones = oxide_hour_logic::art::multi_logical_bone_positions(
             list,
             ctx,
             index,
@@ -615,7 +615,7 @@ impl Effects {
                     {
                         continue;
                     }
-                    let loc = iron_dunes_data::module::FxLocInfo {
+                    let loc = oxide_hour_data::module::FxLocInfo {
                         is_bone: true,
                         bone_name: bone.clone(),
                         random_bone: false,

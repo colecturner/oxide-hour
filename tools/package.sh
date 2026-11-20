@@ -108,8 +108,8 @@ REMAP+="$US--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 REMAP+="$US--remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
 
 echo "== Linux release build"
-CARGO_ENCODED_RUSTFLAGS=$REMAP cargo build --release -p iron-dunes-viewer -p iron-dunes-tools
-TOOLS=$CARGO_TARGET_DIR/release/iron-dunes-tools
+CARGO_ENCODED_RUSTFLAGS=$REMAP cargo build --release -p oxide-hour-viewer -p oxide-hour-tools
+TOOLS=$CARGO_TARGET_DIR/release/oxide-hour-tools
 if [ $WINDOWS = 1 ]; then
   echo "== Windows release build"
   SHIM=$TOOLCHAIN/mingw-shim/x86_64-w64-mingw32-dlltool
@@ -119,13 +119,13 @@ if [ $WINDOWS = 1 ]; then
   fi
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=rust-lld \
   CARGO_ENCODED_RUSTFLAGS="-Clinker-flavor=ld.lld$US-Clink-self-contained=yes$US-Cdlltool=$SHIM$US-Clink-arg=--no-insert-timestamp$US$REMAP" \
-    cargo build --release --target x86_64-pc-windows-gnu -p iron-dunes-viewer
+    cargo build --release --target x86_64-pc-windows-gnu -p oxide-hour-viewer
 fi
 
 LINUX_OUT=$DIST/iron-dunes-$VERSION-linux
 WINDOWS_OUT=$DIST/iron-dunes-$VERSION-windows.exe
-VIEWER_LINUX=$CARGO_TARGET_DIR/release/iron-dunes-viewer
-VIEWER_WINDOWS=$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/iron-dunes-viewer.exe
+VIEWER_LINUX=$CARGO_TARGET_DIR/release/oxide-hour-viewer
+VIEWER_WINDOWS=$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/oxide-hour-viewer.exe
 if [ $NOPACK = 1 ]; then
   echo "== asset-free programs"
   LINUX_OUT+=-nopack

@@ -142,7 +142,7 @@ impl App {
         } else if let Some(at) = self.ground(px) {
             if let Some(spot) = self.summon_clicks.ground_click(t, at) {
                 if let Some(human) = *lock(&self.shared.human) {
-                    self.send(iron_dunes_tools::kaiju::summon_message(human, spot));
+                    self.send(oxide_hour_tools::kaiju::summon_message(human, spot));
                     return;
                 }
             }

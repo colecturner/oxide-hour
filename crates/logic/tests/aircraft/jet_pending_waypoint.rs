@@ -6,22 +6,22 @@
 //! a waypoint while it taxied. Once airborne and idle, retail flew to the
 //! waypoint alone; the port had already built the path from the taxi goal to
 //! the waypoint and flew it, accelerating where retail braked.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_follow_path_append;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiCommand, AiState, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_follow_path_append;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiCommand, AiState, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -209,7 +209,7 @@ fn a_jet_shows_its_exhaust_only_while_moving_on_its_air_locomotor() {
         set_position(list, ctx, jet, [100.0, 100.0, 0.0]).unwrap();
         frame(list, ctx);
         frame(list, ctx);
-        let exhaust = iron_dunes_logic::art::condition_bit("JETEXHAUST");
+        let exhaust = oxide_hour_logic::art::condition_bit("JETEXHAUST");
         let module = ai_module(list, jet);
         let physics = list.objects[jet]
             .modules

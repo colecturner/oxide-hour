@@ -1,7 +1,7 @@
 //! The interface state a client shows its local player, as text, for
 //! comparing clients (`tools/lan_ui_compare.sh`): every LAN client of one
 //! game against the others, and each against the same game played back
-//! headless as its slot (`iron-dunes-viewer ui-dump`).
+//! headless as its slot (`oxide-hour-viewer ui-dump`).
 //!
 //! `IRON_DUNES_UI_DUMP=<file>` turns it on in `play` (a LAN game, a
 //! skirmish or a `--replay`), `IRON_DUNES_UI_DUMP_EVERY=<n>` (default 30)
@@ -17,8 +17,8 @@
 
 use super::draw_checks::Checker;
 use super::{Loaders, Snapshot};
-use iron_dunes_logic::object::ObjectId;
-use iron_dunes_tools::headless::LiveFrame;
+use oxide_hour_logic::object::ObjectId;
+use oxide_hour_tools::headless::LiveFrame;
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -281,11 +281,11 @@ pub(crate) fn run(
     out: &Path,
     every: u32,
 ) -> io::Result<String> {
-    use iron_dunes_tools::headless::InstallPaths;
+    use oxide_hour_tools::headless::InstallPaths;
     let paths = InstallPaths::from_env()?;
     let mut fs = paths.open_file_system()?;
     let mut loaders = super::draw_checks::loaders(&mut fs);
-    if let Some(info) = iron_dunes_formats::replay::parse_replay(&std::fs::read(replay)?)?
+    if let Some(info) = oxide_hour_formats::replay::parse_replay(&std::fs::read(replay)?)?
         .header
         .game_info
     {
@@ -296,7 +296,7 @@ pub(crate) fn run(
     let mut radar_watch = (
         crate::audio::eva::Watch::default(),
         crate::audio::eva::Eva::new(Default::default()),
-        iron_dunes_data::audio::MiscAudio::default(),
+        oxide_hour_data::audio::MiscAudio::default(),
     );
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
         let mut shot = super::snapshot(frame, &mut fs, &mut loaders, None, None, false);
@@ -329,7 +329,7 @@ pub(crate) fn run(
 mod tests {
     use super::super::draw_checks::loaders;
     use super::super::{run_replay_seat_as, snapshot};
-    use iron_dunes_tools::headless::{InstallPaths, LiveFrame};
+    use oxide_hour_tools::headless::{InstallPaths, LiveFrame};
 
     /// The 2v2 corpus replay on Flooded Plains: two humans and two computers.
     const REPLAY: &str = "Replays/00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep";
@@ -354,7 +354,7 @@ mod tests {
         };
         let replay = std::path::Path::new(&corpus).join(REPLAY);
         let info =
-            iron_dunes_formats::replay::parse_replay(&std::fs::read(&replay).expect("replay"))
+            oxide_hour_formats::replay::parse_replay(&std::fs::read(&replay).expect("replay"))
                 .expect("a replay")
                 .header
                 .game_info

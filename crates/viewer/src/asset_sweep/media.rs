@@ -24,19 +24,19 @@
 use super::{strip_comment, text, tokens, Finding};
 use crate::audio::bank::{decode_sound, filename_prefix, AUDIO_INIS};
 use crate::particles::{parse_templates, Kind};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::audio::AudioType;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::texture;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::map_object::{
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_data::audio::AudioType;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::texture;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::map_object::{
     FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_ROAD_POINT1, FLAG_ROAD_POINT2,
 };
-use iron_dunes_map::script::ScriptTemplateKeys;
+use oxide_hour_map::script::ScriptTemplateKeys;
 use std::collections::{BTreeMap, BTreeSet};
 
 const TEXTURE_DIRS: [&[u8]; 2] = [b"Data\\English\\Art\\Textures\\", b"Art\\Textures\\"];
@@ -133,7 +133,7 @@ fn terrain(fs: &mut FileSystem, data: &GameData, out: &mut BTreeSet<Finding>) {
 }
 
 /// The audio INIs as `AudioManager::init` reads them.
-fn audio_events(fs: &mut FileSystem) -> iron_dunes_data::audio::AudioEvents {
+fn audio_events(fs: &mut FileSystem) -> oxide_hour_data::audio::AudioEvents {
     let mut data = GameData::default();
     for name in AUDIO_INIS {
         let mut bytes = Vec::new();

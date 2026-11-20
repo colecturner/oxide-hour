@@ -12,7 +12,7 @@
 // Stock bridge corners offset each end along the horizontal left normal of
 // the bridge's direction, so their plane is never vertical; these tests call
 // the public `Bridge` API directly to cover the branch.
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo};
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo};
 
 /// The corner order `getBridgeHeight` uses, with the given corners.
 fn bridge(from_left: [f32; 3], from_right: [f32; 3], to_left: [f32; 3]) -> Bridge {

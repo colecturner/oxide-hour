@@ -9,7 +9,7 @@ use super::{object_status_into, ModuleRefs};
 use crate::ocl::WEAPON_SLOT_NAMES;
 use crate::player_template::VETERANCY_NAMES;
 use crate::science::{scan_science, ScienceType, SCIENCE_INVALID};
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `VeterancyGainCreateModuleData`.
 #[derive(Debug, Clone, PartialEq)]

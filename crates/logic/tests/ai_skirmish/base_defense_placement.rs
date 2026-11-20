@@ -5,25 +5,25 @@
 // blocked site still advances the counter, while an angle past 60 degrees
 // stops the attempt without advancing it. The priority entry keeps the
 // template's placement angle and leaves the AI's build delay alone.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::fields::RADS_PER_DEGREE;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::base_defense::{build_ai_base_defense, build_ai_base_defense_structure};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::fields::RADS_PER_DEGREE;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::base_defense::{build_ai_base_defense, build_ai_base_defense_structure};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -186,7 +186,7 @@ where
             .as_ref()
             .expect("the computer's AI")
             .kind,
-        iron_dunes_logic::player::AiKind::Skirmish
+        oxide_hour_logic::player::AiKind::Skirmish
     );
 
     let height_map = WorldHeightMap {
@@ -515,14 +515,14 @@ fn a_blocked_site_advances_the_counter_without_adding_an_entry() {
             .find_index(b"AmericaPatriotBattery")
             .expect("the defense template");
         assert!(
-            !iron_dunes_logic::build_assistant::is_location_legal_to_build(
+            !oxide_hour_logic::build_assistant::is_location_legal_to_build(
                 list,
                 ctx,
                 site,
                 plan,
                 30.0 * RADS_PER_DEGREE,
-                iron_dunes_logic::build_assistant::TERRAIN_RESTRICTIONS
-                    | iron_dunes_logic::build_assistant::NO_OBJECT_OVERLAP,
+                oxide_hour_logic::build_assistant::TERRAIN_RESTRICTIONS
+                    | oxide_hour_logic::build_assistant::NO_OBJECT_OVERLAP,
                 None,
                 computer,
             )

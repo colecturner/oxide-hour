@@ -17,7 +17,7 @@ use crate::fields::{
 };
 use crate::thing::{kind_of_bit, WEAPON_SET_NAMES};
 use crate::weapon::OBJECT_STATUS_NAMES;
-use iron_dunes_formats::ini::{scan_index_list, scan_int, Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{scan_index_list, scan_int, Ini, IniResult, SEPS};
 
 /// `CONTAIN_MAX_UNKNOWN`: no limit.
 pub const CONTAIN_MAX_UNKNOWN: i32 = -1;

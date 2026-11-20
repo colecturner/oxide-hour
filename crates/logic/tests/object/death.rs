@@ -75,11 +75,11 @@ fn an_instant_death_runs_its_object_creation_list() {
 
 #[test]
 fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -139,13 +139,13 @@ fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
     let copter = data.things.find_index(b"CrashingCopter").unwrap();
     let rubble = data.things.find_index(b"CopterRubble").unwrap();
     let flier = new_object(&mut list, &mut ctx, copter, mine, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, flier, [205.0, 205.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, flier, [205.0, 205.0, 0.0]).unwrap();
     for _ in 0..10 {
         partition::update(&mut list, &mut ctx).unwrap();
         update_objects(&mut list, &mut ctx).unwrap();
     }
     assert!(list.objects[flier].position[2] > 1.0);
-    let info = iron_dunes_logic::body::DamageInfo {
+    let info = oxide_hour_logic::body::DamageInfo {
         damage_type: 0,
         death_type: 0,
         source: None,
@@ -153,10 +153,10 @@ fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
         kill: false,
         status_type: 0,
     };
-    iron_dunes_logic::body::attempt_damage(&mut list, &mut ctx, flier, &info).unwrap();
+    oxide_hour_logic::body::attempt_damage(&mut list, &mut ctx, flier, &info).unwrap();
     assert!(list.objects[flier].effectively_dead);
     let start = list.objects[flier].orientation;
-    let held = 1 << iron_dunes_data::module::DISABLED_HELD;
+    let held = 1 << oxide_hour_data::module::DISABLED_HELD;
     let mut landed = None;
     for frame in 0..300 {
         partition::update(&mut list, &mut ctx).unwrap();
@@ -185,12 +185,12 @@ fn a_dying_helicopter_spirals_down_and_leaves_its_rubble() {
 
 #[test]
 fn a_dying_building_leaves_a_hole_that_heals_while_it_waits() {
-    use iron_dunes_logic::body::{attempt_damage, health, max_health, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::body::{attempt_damage, health, max_health, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -250,8 +250,8 @@ fn a_dying_building_leaves_a_hole_that_heals_while_it_waits() {
     let shack = data.things.find_index(b"RebuildableShack").unwrap();
     let hole = data.things.find_index(b"ShackHole").unwrap();
     let shack = new_object(&mut list, &mut ctx, shack, mine, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, shack, [105.0, 105.0, 0.0]).unwrap();
-    iron_dunes_logic::object::set_orientation(&mut list, &ctx, shack, 1.0).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, shack, [105.0, 105.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_orientation(&mut list, &ctx, shack, 1.0).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     let blow = DamageInfo {
@@ -292,12 +292,12 @@ fn a_dying_building_leaves_a_hole_that_heals_while_it_waits() {
 
 #[test]
 fn a_battle_bus_lives_again_as_a_hulk_until_left_empty() {
-    use iron_dunes_logic::body::{attempt_damage, health, max_health, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::body::{attempt_damage, health, max_health, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -357,7 +357,7 @@ fn a_battle_bus_lives_again_as_a_hulk_until_left_empty() {
     let bus = data.things.find_index(b"UndeadBus").unwrap();
     let rider = data.things.find_index(b"BusRider").unwrap();
     let bus = new_object(&mut list, &mut ctx, bus, mine, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, bus, [105.0, 105.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, bus, [105.0, 105.0, 0.0]).unwrap();
     for _ in 0..3 {
         partition::update(&mut list, &mut ctx).unwrap();
         update_objects(&mut list, &mut ctx).unwrap();
@@ -383,7 +383,7 @@ fn a_battle_bus_lives_again_as_a_hulk_until_left_empty() {
     assert_eq!(health(b), 50.0);
     assert_eq!(health(&list.objects[rider]), 50.0);
     // It is thrown up, then lands held.
-    let held = 1 << iron_dunes_data::module::DISABLED_HELD;
+    let held = 1 << oxide_hour_data::module::DISABLED_HELD;
     let mut highest: f32 = 0.0;
     for _ in 0..60 {
         partition::update(&mut list, &mut ctx).unwrap();

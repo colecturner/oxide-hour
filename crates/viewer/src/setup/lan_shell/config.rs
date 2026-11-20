@@ -21,7 +21,7 @@ impl Setup {
         }
         self.lan.loaded = true;
         self.lan.crcs = InstallPaths::from_env()
-            .and_then(|paths| iron_dunes_tools::lan_game::lan_checksums(&paths))
+            .and_then(|paths| oxide_hour_tools::lan_game::lan_checksums(&paths))
             .map_err(|e| eprintln!("lan: no checksums: {e}"))
             .ok();
         if let Ok(mut crcs) = BUILD_CRCS.lock() {

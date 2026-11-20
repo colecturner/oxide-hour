@@ -22,7 +22,7 @@ use crate::partition::{real_to_int, real_to_int_floor};
 use crate::physics::DISABLED_UNMANNED;
 use crate::player::{PlayerType, Relationship};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::locomotor::APPEARANCE_NAMES;
+use oxide_hour_data::locomotor::APPEARANCE_NAMES;
 use std::io;
 
 /// `MAX_CELLS_TO_TRY`: how many cells the search outward looks at.
@@ -932,10 +932,10 @@ mod tests {
     use crate::player::PlayerList;
     use crate::team::TeamFactory;
     use crate::terrain::{Bridge, BridgeInfo, Terrain};
-    use iron_dunes_core::name_key::NameKeyGenerator;
-    use iron_dunes_core::random::Random;
-    use iron_dunes_data::GameData;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_core::name_key::NameKeyGenerator;
+    use oxide_hour_core::random::Random;
+    use oxide_hour_data::GameData;
+    use oxide_hour_map::height_map::WorldHeightMap;
 
     /// `adjustCoordToCell` calls `getLayerHeight` clipped: a bridge layer
     /// outside the bridge's footprint is ground, not the bridge plane's

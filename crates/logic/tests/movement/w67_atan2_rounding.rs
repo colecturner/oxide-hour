@@ -3,7 +3,7 @@
 
 #[test]
 fn the_oracle_amounts_are_single_rounded() {
-    use iron_dunes_logic::ai::locomotion::atan2_diff;
+    use oxide_hour_logic::ai::locomotion::atan2_diff;
 
     // Kana pivot oracle, frame 90 object 323.
     let dy = f32::from_bits(0x4234_A120);

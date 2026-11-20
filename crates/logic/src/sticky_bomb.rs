@@ -22,8 +22,8 @@ use crate::player::Relationship;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
-use iron_dunes_data::module::{ModuleData, StickyBombUpdateModuleData};
-use iron_dunes_data::thing::GEOMETRY_NAMES;
+use oxide_hour_data::module::{ModuleData, StickyBombUpdateModuleData};
+use oxide_hour_data::thing::GEOMETRY_NAMES;
 use std::io;
 
 /// `LOGICFRAMES_PER_SECOND`.

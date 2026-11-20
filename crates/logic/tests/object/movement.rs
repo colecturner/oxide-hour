@@ -7,7 +7,7 @@ use super::*;
 
 #[test]
 fn a_discrete_circle_keeps_the_last_edge_of_each_row() {
-    use iron_dunes_logic::partition::DiscreteCircle;
+    use oxide_hour_logic::partition::DiscreteCircle;
     let circle = DiscreteCircle::new(0, 0, 2);
     assert_eq!(circle.edges, [(-1, 1, 2), (-2, 2, 1), (-2, 2, 0)]);
     let mut rows = Vec::new();
@@ -20,9 +20,9 @@ fn a_discrete_circle_keeps_the_last_edge_of_each_row() {
 
 #[test]
 fn the_partition_covers_cells_and_its_objects_look_from_them() {
-    use iron_dunes_logic::partition::{self, CellShroudStatus};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::partition::{self, CellShroudStatus};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -138,8 +138,8 @@ fn the_partition_covers_cells_and_its_objects_look_from_them() {
 
 #[test]
 fn collide_tests_follow_the_original_geometry() {
-    use iron_dunes_data::thing::GeometryInfo;
-    use iron_dunes_logic::collide::{collide_test, CollideInfo, CollideLocAndNormal};
+    use oxide_hour_data::thing::GeometryInfo;
+    use oxide_hour_logic::collide::{collide_test, CollideInfo, CollideLocAndNormal};
     let info = |position: [f32; 3], geometry_type, major, minor, angle| CollideInfo {
         position,
         geom: GeometryInfo {
@@ -184,10 +184,10 @@ fn collide_tests_follow_the_original_geometry() {
 
 #[test]
 fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::pathfind::{self, CellType};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::pathfind::{self, CellType};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -332,11 +332,11 @@ fn the_pathfinder_marks_structures_and_picks_the_current_locomotor() {
 
 #[test]
 fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::pathfind::{self, CellFlags};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::pathfind::{self, CellFlags};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -437,15 +437,15 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
     // Moved within the integer position, nothing changes; moved a cell
     // over, it leaves its cell, still its goal, for the next.
     let id = list.objects[made].id;
-    iron_dunes_logic::object::set_position(&mut list, &ctx, made, [105.4, 55.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, made, [105.4, 55.0, 0.0]).unwrap();
     assert_eq!(ai(&list).pathfind_cur_cell, [10, 5]);
-    iron_dunes_logic::object::set_position(&mut list, &ctx, made, [115.0, 55.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, made, [115.0, 55.0, 0.0]).unwrap();
     assert_eq!(ai(&list).pathfind_cur_cell, [11, 5]);
     let old = list.pathfinder.cell(10, 5).unwrap();
     assert_eq!(old.flags, CellFlags::UnitGoal);
     assert_eq!(
         old.info.unwrap().pos_unit,
-        iron_dunes_logic::object::INVALID_ID
+        oxide_hour_logic::object::INVALID_ID
     );
     let new = list.pathfinder.cell(11, 5).unwrap();
     assert_eq!(new.flags, CellFlags::UnitPresentMoving);
@@ -460,10 +460,10 @@ fn an_idle_unit_claims_its_goal_and_moves_onto_it_on_frame_1() {
 
 #[test]
 fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::pathfind::{self, destination};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::pathfind::{self, destination};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -543,13 +543,13 @@ fn an_overlapping_unit_looks_for_the_nearest_cell_it_can_claim() {
 
 #[test]
 fn a_group_marches_in_columns_along_a_ground_path_around_a_ridge() {
-    use iron_dunes_logic::ai::group::group_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::pathfind::search::find_ground_path;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::group::group_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::pathfind::search::find_ground_path;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -649,7 +649,7 @@ fn a_group_marches_in_columns_along_a_ground_path_around_a_ridge() {
     for i in 0..8 {
         let unit = new_object(&mut list, &mut ctx, rookie, team, 0).unwrap();
         let at = [100.0 + i as f32 * 10.0, 100.0, 0.0];
-        iron_dunes_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
+        oxide_hour_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
         group.push(unit);
     }
     partition::update(&mut list, &mut ctx).unwrap();
@@ -699,12 +699,12 @@ fn a_group_marches_in_columns_along_a_ground_path_around_a_ridge() {
 
 #[test]
 fn a_deploy_style_unit_moves_while_it_is_ready_to_move() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{CommandSource, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{CommandSource, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -759,7 +759,7 @@ fn a_deploy_style_unit_moves_while_it_is_ready_to_move() {
     let launcher = data.things.find_index(b"Launcher").unwrap();
     let unit = new_object(&mut list, &mut ctx, launcher, mine, 0).unwrap();
     let at = [100.0, 100.0, 0.0];
-    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     let module = list.objects[unit]
         .modules
@@ -786,12 +786,12 @@ fn a_deploy_style_unit_moves_while_it_is_ready_to_move() {
 
 #[test]
 fn a_unit_moves_out_of_the_way_of_an_allys_path() {
-    use iron_dunes_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiState, CommandSource, ModuleState};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiState, CommandSource, ModuleState};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -918,13 +918,13 @@ fn a_unit_moves_out_of_the_way_of_an_allys_path() {
 
 #[test]
 fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiState, CommandSource, ModuleState};
-    use iron_dunes_logic::object::{set_position, LAYER_GROUND};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiState, CommandSource, ModuleState};
+    use oxide_hour_logic::object::{set_position, LAYER_GROUND};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1039,7 +1039,7 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
     // the ground. The hierarchical search starts from the bridge's ends.
     let leaver = new_object(&mut list, &mut ctx, walker, player, 0).unwrap();
     set_position(&mut list, &ctx, leaver, [315.0, 205.0, 1.0]).unwrap();
-    iron_dunes_logic::object::set_layer(&mut list, &ctx, leaver, deck).unwrap();
+    oxide_hour_logic::object::set_layer(&mut list, &ctx, leaver, deck).unwrap();
     ai_move_to_position(
         &mut list,
         &mut ctx,
@@ -1063,12 +1063,12 @@ fn a_path_climbs_onto_a_bridge_and_leaves_it_by_its_ends() {
 
 #[test]
 fn a_move_waits_for_the_path_the_pathfinder_finds() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, LocomotorGoalType, ModuleState};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, LocomotorGoalType, ModuleState};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1232,10 +1232,10 @@ fn a_move_waits_for_the_path_the_pathfinder_finds() {
 
 #[test]
 fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1329,12 +1329,12 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
     assert_eq!((p.vel[2], list.objects[falling].position[2]), (-2.0, 2.0));
     // It lands next frame, too slowly to be hurt, the ground taking back
     // the speed it had left to fall.
-    let health = iron_dunes_logic::body::health(&list.objects[falling]);
+    let health = oxide_hour_logic::body::health(&list.objects[falling]);
     update_objects(&mut list, &mut ctx).unwrap();
     let (p, _) = physics(&list, falling);
     assert_eq!((p.vel[2], list.objects[falling].position[2]), (-2.0, 0.0));
     assert_eq!(
-        iron_dunes_logic::body::health(&list.objects[falling]),
+        oxide_hour_logic::body::health(&list.objects[falling]),
         health
     );
     update_objects(&mut list, &mut ctx).unwrap();
@@ -1386,13 +1386,13 @@ fn a_hover_unit_lifts_toward_its_preferred_height() {
 
 #[test]
 fn a_unit_in_a_footprint_takes_the_closest_path_out() {
-    use iron_dunes_logic::ai::moving::ai_follow_path;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_follow_path;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1487,12 +1487,12 @@ fn a_unit_in_a_footprint_takes_the_closest_path_out() {
 
 #[test]
 fn a_unit_told_to_move_while_out_of_the_way_finishes_that_first() {
-    use iron_dunes_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::{ai_move_away_from_unit, ai_move_to_position};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,

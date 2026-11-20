@@ -292,7 +292,7 @@ mod tests {
         const SHADOW: [u8; 4] = [128, 128, 128, 255];
         std::fs::write(textures_dir.join("exfire.tga"), tga(EXPLOSION)).unwrap();
         std::fs::write(textures_dir.join("shadow.tga"), tga(SHADOW)).unwrap();
-        let mut fs = iron_dunes_formats::vfs::FileSystem::open(&dir, None).unwrap();
+        let mut fs = oxide_hour_formats::vfs::FileSystem::open(&dir, None).unwrap();
 
         // The window's table, its views each texture's first pixel and its
         // groups the view they were made from.

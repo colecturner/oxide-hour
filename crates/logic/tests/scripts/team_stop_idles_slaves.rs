@@ -9,24 +9,24 @@
 //! its ten members twice more through the nexus, drawing their idle
 //! offsets, and the port, idling only the team's members, drew 20 fewer.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The stock angry mob's block, with the ratio under test substituted.
 fn objects(squirrelliness: &str) -> String {
@@ -340,7 +340,7 @@ fn run_team_action(
         }],
         groups: Vec::new(),
     };
-    list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+    list.scripts = Some(oxide_hour_logic::script_engine::new_map(
         &*ctx.teams,
         &mut *ctx.name_keys,
         &mut *ctx.random,
@@ -444,6 +444,6 @@ fn idling_a_slave_clears_its_goal() {
         let machine = ai.machine.as_ref().expect("a machine");
         assert_eq!(machine.state, AiStateId::Idle);
         assert_eq!(machine.goal_position, [0.0; 3]);
-        assert_eq!(machine.goal_object, iron_dunes_logic::object::INVALID_ID);
+        assert_eq!(machine.goal_object, oxide_hour_logic::object::INVALID_ID);
     });
 }

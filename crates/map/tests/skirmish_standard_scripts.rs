@@ -1,10 +1,10 @@
 // Tests for the standard skirmish scripts read by
 // `SidesList::prepareForMP_or_Skirmish`; see reference/ea-SidesList.cpp.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_map::script::{ScriptGroup, ScriptList, ScriptTemplateKeys};
-use iron_dunes_map::sides::SidesInfo;
-use iron_dunes_map::skirmish_scripts::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_map::script::{ScriptGroup, ScriptList, ScriptTemplateKeys};
+use oxide_hour_map::sides::SidesInfo;
+use oxide_hour_map::skirmish_scripts::{
     merge_skirmish_scripts, parse_skirmish_scripts, SkirmishScripts,
 };
 

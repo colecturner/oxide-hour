@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::vfs::FileSystem;
 
 use crate::controlbar::ImageLoader;
 use crate::endgame::{draw_window, parse_wnd, rgba, scaled_rect, WndWindow, COLOR_UNDEFINED};
@@ -215,8 +215,8 @@ fn load_reveal(fs: &mut FileSystem) -> Vec<(String, usize, i32)> {
     {
         return Vec::new();
     }
-    let mut data = iron_dunes_data::GameData::default();
-    let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+    let mut data = oxide_hour_data::GameData::default();
+    let _ = data.load_ini(&bytes, oxide_hour_formats::ini::LoadType::Overwrite, None);
     data.window_transitions
         .iter()
         .find(|g| g.name.eq_ignore_ascii_case(b"ScoreScreenShow"))
@@ -251,7 +251,7 @@ impl ScoreScreen {
         let fonts: Vec<(u32, bool)> = crate::wnd::parse(&script)
             .iter()
             .map(|w| {
-                iron_dunes_data::language::find_header_template(
+                oxide_hour_data::language::find_header_template(
                     &templates,
                     w.header_template.as_bytes(),
                 )
@@ -693,7 +693,7 @@ mod tests {
     fn the_screen_loads_from_the_install() {
         // Needs the game's install; skipped without it.
         let Ok(mut fs) =
-            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+            oxide_hour_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };

@@ -12,8 +12,8 @@
 
 use crate::controlbar::ImageLoader;
 use crate::hud::{HudFrame, ImageRef};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::script_engine::ScriptEngine;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::script_engine::ScriptEngine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Outcome {
@@ -419,7 +419,7 @@ END
     fn both_retail_windows_load_with_their_images() {
         // Needs the game's install; skipped without it.
         let Ok(mut fs) =
-            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+            oxide_hour_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };

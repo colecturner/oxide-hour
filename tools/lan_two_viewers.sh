@@ -124,8 +124,8 @@ if [ -n "$KILL_AT" ] && [ "$RETAIL" != 0 ]; then
 fi
 BIN=${LAN_VIEWER_BIN:-}
 if [ -z "$BIN" ]; then
-  cargo build --release -p iron-dunes-viewer > "$OUT/build.log" 2>&1 || { echo "BUILD FAILED (see $OUT/build.log)"; exit 1; }
-  BIN=$CARGO_TARGET_DIR/release/iron-dunes-viewer
+  cargo build --release -p oxide-hour-viewer > "$OUT/build.log" 2>&1 || { echo "BUILD FAILED (see $OUT/build.log)"; exit 1; }
+  BIN=$CARGO_TARGET_DIR/release/oxide-hour-viewer
 fi
 rm -f "$OUT/host.report" "$OUT/join.report" "$OUT/obs.report" "$OUT/join-killed.log"
 SAVED=${LAN_SAVED:-0}

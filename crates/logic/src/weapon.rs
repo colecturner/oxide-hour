@@ -19,12 +19,12 @@ use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::player::Relationship;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::{
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::module::{
     FireWeaponUpdateModuleData, FireWeaponWhenDamagedBehaviorModuleData, ModuleData,
 };
-use iron_dunes_data::weapon::{
+use oxide_hour_data::weapon::{
     WeaponBonus, WeaponTemplate, WEAPON_BONUS_FIELD_NAMES, WEAPON_BONUS_NAMES,
     WEAPON_COLLIDE_MASK_NAMES,
 };
@@ -696,7 +696,7 @@ fn force_fire_weapon(
         weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
     }
     if weapon.ammo_in_clip <= 0 {
-        if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+        if oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
             weapon.ammo_in_clip = if template.clip_size > 0 {
                 template.clip_size
             } else {
@@ -844,7 +844,7 @@ pub fn fire_weapon_at_object(
     weapon.ammo_in_clip -= 1;
     weapon.max_shot_count -= 1;
     let (status, frame) = if weapon.ammo_in_clip <= 0 {
-        if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+        if oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
             weapon.ammo_in_clip = if template.clip_size > 0 {
                 template.clip_size
             } else {
@@ -992,7 +992,7 @@ pub fn fire_current_weapon_at_position(
     weapon.ammo_in_clip -= 1;
     weapon.max_shot_count -= 1;
     let (status, frame) = if weapon.ammo_in_clip <= 0 {
-        if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+        if oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
             weapon.ammo_in_clip = if template.clip_size > 0 {
                 template.clip_size
             } else {
@@ -1105,7 +1105,7 @@ fn disarm(
     weapon.max_shot_count -= 1;
     weapon.ammo_in_clip -= 1;
     let empty = weapon.ammo_in_clip <= 0;
-    if empty && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+    if empty && oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
         let now = ctx.frame;
         reload_disarmed_weapon(weapon, template, &bonus, now);
         if share {
@@ -1138,7 +1138,7 @@ fn disarm_module(
     weapon.max_shot_count -= 1;
     weapon.ammo_in_clip -= 1;
     if weapon.ammo_in_clip <= 0
-        && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
+        && oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
     {
         reload_disarmed_weapon(weapon, template, &bonus, now);
         // `reloadWithBonus` shares a module weapon's reload too.
@@ -1231,7 +1231,7 @@ fn assist_attack(
     object: usize,
     requesting: usize,
     victim: usize,
-    d: &iron_dunes_data::module::AssistedTargetingUpdateModuleData,
+    d: &oxide_hour_data::module::AssistedTargetingUpdateModuleData,
 ) -> io::Result<()> {
     let Some(ai) = crate::pathfind::ai_module(list, object) else {
         return Ok(());
@@ -1395,7 +1395,7 @@ fn after_temp_shot(
                 WeaponStatus::BetweenFiringShots,
             );
         }
-    } else if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+    } else if oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
         reload_temp_weapon(list, ctx, source, template)?;
     }
     Ok(())
@@ -1413,7 +1413,7 @@ fn temp_disarm(
 ) -> io::Result<()> {
     disarm_targets(list, ctx, victim)?;
     if template.clip_size == 1
-        && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
+        && oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
     {
         reload_temp_weapon(list, ctx, source, template)?;
     }
@@ -1707,13 +1707,13 @@ fn fire_template(
         }
         scatter = ctx.random.real_f32(0.0, scatter);
         let angle = ctx.random.real_f32(0.0, 2.0 * PI);
-        destination[0] += iron_dunes_core::fast_math::x87_mul_ext(
+        destination[0] += oxide_hour_core::fast_math::x87_mul_ext(
             scatter,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
         );
-        destination[1] += iron_dunes_core::fast_math::x87_mul_ext(
+        destination[1] += oxide_hour_core::fast_math::x87_mul_ext(
             scatter,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
         );
         destination[2] =
             crate::ai::layer_height(list, ctx, destination[0], destination[1], target_layer)?;
@@ -1894,7 +1894,7 @@ fn launch_projectile(
     )?;
     match crate::projectile::projectile_module(list, ctx, projectile) {
         Some(module) => {
-            use iron_dunes_data::module::ModuleData;
+            use oxide_hour_data::module::ModuleData;
             match crate::upgrade::module_data(list, ctx, projectile, module) {
                 Some(ModuleData::DumbProjectileBehavior(data)) => {
                     let launch_transform =
@@ -2201,7 +2201,7 @@ fn radius_damage_allows(
             + damage_vector[0] * source_vector[0];
         // The original skips on `dot < cos`; a NaN comparison is false and
         // so does not skip.
-        let cos = iron_dunes_core::fast_math::x87_cos(template.radius_damage_angle);
+        let cos = oxide_hour_core::fast_math::x87_cos(template.radius_damage_angle);
         return dot
             .partial_cmp(&cos)
             .is_none_or(|order| order != std::cmp::Ordering::Less);
@@ -2216,7 +2216,7 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     if len2 == 0.0 {
         return v;
     }
-    let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+    let oolen = oxide_hour_core::fast_math::inv_sqrt(len2);
     v.map(|c| c * oolen)
 }
 
@@ -2227,7 +2227,7 @@ fn normalize_z_first(v: [f32; 3]) -> [f32; 3] {
     if len2 == 0.0 {
         return v;
     }
-    let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+    let oolen = oxide_hour_core::fast_math::inv_sqrt(len2);
     v.map(|c| c * oolen)
 }
 
@@ -2566,10 +2566,10 @@ mod normalize_tests {
     fn damage_vector_normalizes_z_first() {
         let v = [202.55f32, 33.87, 85.38];
         // Squares summed z first: 0x4741_376d; x first: 0x4741_376c.
-        let oolen = iron_dunes_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376d));
+        let oolen = oxide_hour_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376d));
         let expected = v.map(|c| (c * oolen).to_bits());
         assert_eq!(normalize_z_first(v).map(f32::to_bits), expected);
-        let x_first = iron_dunes_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376c));
+        let x_first = oxide_hour_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376c));
         assert_ne!(oolen.to_bits(), x_first.to_bits());
     }
 

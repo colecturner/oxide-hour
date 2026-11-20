@@ -36,7 +36,7 @@ use crate::physics::is_doing_ground_movement;
 use crate::player::Relationship;
 use crate::upgrade::{controlling_player, module_data};
 use crate::weapon::NO_MAX_SHOTS_LIMIT;
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 /// `OBJECT_STATUS_SOLD`.
@@ -986,7 +986,7 @@ fn enter_stage(
             if list.find(nemesis).is_none() {
                 if let Some(body) = crate::body::active_body_data(&list.objects[object]) {
                     if body.last_damage_source != INVALID_ID
-                        && iron_dunes_data::armor::DAMAGE_TYPE_NAMES[body.last_damage_type]
+                        && oxide_hour_data::armor::DAMAGE_TYPE_NAMES[body.last_damage_type]
                             != "HEALING"
                     {
                         if let Some(source) = list.find(body.last_damage_source) {

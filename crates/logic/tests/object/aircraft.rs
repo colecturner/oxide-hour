@@ -83,12 +83,12 @@ fn a_jet_taxis_once_its_ai_enters_the_idle_state() {
 
 #[test]
 fn a_chinook_in_flight_moves_as_it_is_told() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{CommandSource, ModuleState};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{CommandSource, ModuleState};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -143,7 +143,7 @@ fn a_chinook_in_flight_moves_as_it_is_told() {
     let launcher = data.things.find_index(b"Lifter").unwrap();
     let unit = new_object(&mut list, &mut ctx, launcher, mine, 0).unwrap();
     let at = [100.0, 100.0, 0.0];
-    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, unit, at).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     let module = list.objects[unit]
         .modules
@@ -198,7 +198,7 @@ fn a_jet_placed_on_the_map_may_fly_and_returns_to_base_when_idle() {
 
 #[test]
 fn a_jet_on_a_flight_deck_taxis_and_heals_there() {
-    use iron_dunes_logic::body::health;
+    use oxide_hour_logic::body::health;
     let last = std::cell::Cell::new(0.0);
     run_frames(b"DeckCarrier", 20, |list, made, frame| {
         let id = list.objects[made].id;
@@ -222,12 +222,12 @@ fn a_jet_on_a_flight_deck_taxis_and_heals_there() {
 
 #[test]
 fn a_jet_lands_at_an_allied_airfield_parks_and_takes_off_when_told() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -281,7 +281,7 @@ fn a_jet_lands_at_an_allied_airfield_parks_and_takes_off_when_told() {
     let fighter = data.things.find_index(b"Raptor").unwrap();
     let airfield = new_object(&mut list, &mut ctx, strip, team, 0).unwrap();
     let jet = new_object(&mut list, &mut ctx, fighter, team, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, airfield, [200.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, jet, [120.0, 200.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -404,7 +404,7 @@ fn a_winged_unit_above_the_terrain_circles_its_position() {
 
 #[test]
 fn an_idle_delivery_aircraft_dives_only_at_the_origin() {
-    use iron_dunes_logic::ai::deliver::DiveState;
+    use oxide_hour_logic::ai::deliver::DiveState;
     // Made at the origin, where its target is until a delivery. Retail's
     // m_diveState is pre-dive as constructed, then one branch runs each
     // update: frame 1 enters the dive and sets precise Z, frame 2 ends it
@@ -471,13 +471,13 @@ fn a_cargo_plane_drops_its_crates_on_parachutes_to_the_ground() {
 
 #[test]
 fn an_aircraft_heads_straight_for_a_place_in_range_of_its_victim() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -537,7 +537,7 @@ fn an_aircraft_heads_straight_for_a_place_in_range_of_its_victim() {
     let rookie = data.things.find_index(b"Rookie").unwrap();
     let flier = new_object(&mut list, &mut ctx, gunship, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, flier, [55.0, 205.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [305.0, 205.0, 0.0]).unwrap();
     // It lifts off first.
@@ -594,13 +594,13 @@ fn an_aircraft_heads_straight_for_a_place_in_range_of_its_victim() {
 
 #[test]
 fn an_aircraft_too_close_for_its_weapon_goes_on_past_its_victim() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -660,7 +660,7 @@ fn an_aircraft_too_close_for_its_weapon_goes_on_past_its_victim() {
     let rookie = data.things.find_index(b"Rookie").unwrap();
     let flier = new_object(&mut list, &mut ctx, gunship, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, flier, [55.0, 205.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [75.0, 205.0, 0.0]).unwrap();
     // It lifts off first.

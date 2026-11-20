@@ -4,8 +4,8 @@
 //! `render3d`'s: `look_at` towards the target with +Z up, and `perspective`
 //! with a horizontal field of view.
 
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_viewer::MAP_XY_FACTOR;
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_viewer::MAP_XY_FACTOR;
 
 pub type Vec3 = [f32; 3];
 

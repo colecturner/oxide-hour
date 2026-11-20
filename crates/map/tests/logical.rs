@@ -1,15 +1,15 @@
-use iron_dunes_core::dict::DictValue;
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::chunk::ChunkInput;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::vfs::find_archives;
-use iron_dunes_map::logical::{
+use oxide_hour_core::dict::DictValue;
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::chunk::ChunkInput;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::vfs::find_archives;
+use oxide_hour_map::logical::{
     parse_objects_chunk, parse_polygon_triggers_chunk, parse_size_only_chunk,
     parse_world_dict_chunk, LogicalMap,
 };
-use iron_dunes_map::map_object::{normalize_angle, MO_LIGHT, MO_SCORCH, MO_WAYPOINT};
-use iron_dunes_map::script::ScriptTemplateKeys;
+use oxide_hour_map::map_object::{normalize_angle, MO_LIGHT, MO_SCORCH, MO_WAYPOINT};
+use oxide_hour_map::script::ScriptTemplateKeys;
 use std::f32::consts::PI;
 use std::io;
 use std::path::Path;

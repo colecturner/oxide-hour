@@ -75,7 +75,7 @@ impl Setup {
     pub(super) fn open_replays(&mut self) {
         let (Some(layout), Some(dir)) = (
             &self.replay_layout,
-            iron_dunes_tools::lan_replay::default_replay_dir(),
+            oxide_hour_tools::lan_replay::default_replay_dir(),
         ) else {
             return;
         };

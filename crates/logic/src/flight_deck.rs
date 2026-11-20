@@ -14,7 +14,7 @@ use crate::parking_place::{bone_position_and_angle, PpInfo};
 use crate::pathfind::ai_module;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{FlightDeckBehaviorModuleData, ModuleData};
+use oxide_hour_data::module::{FlightDeckBehaviorModuleData, ModuleData};
 use std::io;
 
 const OBJECT_STATUS_NO_ATTACK: u128 = 1 << 6;
@@ -286,13 +286,13 @@ pub(crate) fn reserve_space(
     let mut info = calc_pp_info(list, data, object, module, id);
     if let Some(info) = &mut info {
         if offset != 0.0 {
-            info.parking_space[0] += iron_dunes_core::fast_math::x87_mul_ext(
+            info.parking_space[0] += oxide_hour_core::fast_math::x87_mul_ext(
                 offset,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(orientation).1,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(orientation).1,
             );
-            info.parking_space[1] += iron_dunes_core::fast_math::x87_mul_ext(
+            info.parking_space[1] += oxide_hour_core::fast_math::x87_mul_ext(
                 offset,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(orientation).0,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(orientation).0,
             );
         }
     }

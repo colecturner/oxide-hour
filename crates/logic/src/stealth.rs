@@ -13,8 +13,8 @@ use crate::player::Relationship;
 use crate::properties::{FOREVER, OBJECT_STATUS_SCRIPT_UNSTEALTHED};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::{
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::module::{
     ModuleData, StealthDetectorUpdateModuleData, StealthUpdateModuleData,
 };
 use std::io;

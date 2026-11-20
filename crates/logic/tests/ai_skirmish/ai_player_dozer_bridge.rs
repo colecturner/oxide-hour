@@ -8,30 +8,30 @@
 //! (`reference/ea-AIPlayer.cpp:2278-2408`). Retail's `canRepairObject`
 //! still refuses `KINDOF_BRIDGE`/`KINDOF_BRIDGE_TOWER`, so the queued bridge
 //! is retried without a repair task, exactly as the queue behaves in 1.04.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::{
     new_map, repair_structure, TeamInQueue, WorkOrder, MAX_STRUCTURES_TO_REPAIR,
 };
-use iron_dunes_logic::ai_team::on_unit_produced;
-use iron_dunes_logic::body::{health, BodyGlobals};
-use iron_dunes_logic::command_button::do_command_button_at_position;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, DozerIdle, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_logic::ai_team::on_unit_produced;
+use oxide_hour_logic::body::{health, BodyGlobals};
+use oxide_hour_logic::command_button::do_command_button_at_position;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, DozerIdle, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind::{self, PATHFIND_CELL_SIZE_F};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind::{self, PATHFIND_CELL_SIZE_F};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -599,11 +599,11 @@ fn a_queued_bridge_is_retried_but_retail_still_refuses_its_repair() {
         let owner = controlling_player(list, ctx, bridge);
         // `TestBridge` starts at full health; damage it so `repairStructure`
         // queues it. `attempt_damage` is the body's ordinary path.
-        iron_dunes_logic::body::attempt_damage(
+        oxide_hour_logic::body::attempt_damage(
             list,
             ctx,
             bridge,
-            &iron_dunes_logic::body::DamageInfo {
+            &oxide_hour_logic::body::DamageInfo {
                 damage_type: 0,
                 death_type: 0,
                 source: Some(dozer),
@@ -765,11 +765,11 @@ fn find_dozer_leaves_the_reserved_repair_dozer_for_the_bridge_queue() {
             .last_mut()
             .unwrap()
             .object_id = list.objects[factory].id;
-        iron_dunes_logic::body::attempt_damage(
+        oxide_hour_logic::body::attempt_damage(
             list,
             ctx,
             bridge,
-            &iron_dunes_logic::body::DamageInfo {
+            &oxide_hour_logic::body::DamageInfo {
                 damage_type: 0,
                 death_type: 0,
                 source: Some(other),

@@ -13,7 +13,7 @@ use crate::module::{Helper, ModuleKind};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::weapon::set_weapon_bonus_condition;
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::weapon::WeaponTemplate;
 
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: u32 = 30;

@@ -4,27 +4,27 @@
 // `TransportContain` other than a plain transport (an Internet Center), and
 // hurting the riders of a container other than a transport (a garrisoned
 // battle bus's first death).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::deliver::ai_exit;
-use iron_dunes_logic::ai::mood::is_able_to_attack;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::set_disabled;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::deliver::ai_exit;
+use oxide_hour_logic::ai::mood::is_able_to_attack;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::set_disabled;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// A rifleman that can attack, an open and a closed Humvee-like transport,
 /// a garrison bunker, a China Internet Center (`InternetHackContain` is a

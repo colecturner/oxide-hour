@@ -1,16 +1,16 @@
 // GameLogic::destroyObject and processDestroyList.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::NewGameContext;
-use iron_dunes_logic::player::PlayerList;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::NewGameContext;
+use oxide_hour_logic::player::PlayerList;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::SidesList;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionCivilian

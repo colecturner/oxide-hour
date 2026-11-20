@@ -7,28 +7,28 @@
 // `SabotageInternetCenterCrateCollide` disable (SabotageDuration 15000 ms =
 // 450 frames), and the capture switch. Shroud is observed through the
 // partition's cells, not the client display/radar.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{ModuleData, SpyVisionUpdateModuleData};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::capture::set_team;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{spy_vision, ModuleKind, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition::{self, CellShroudStatus};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::special_power::do_special_power;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_logic::upgrade::on_build_complete;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{ModuleData, SpyVisionUpdateModuleData};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::capture::set_team;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{spy_vision, ModuleKind, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition::{self, CellShroudStatus};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::special_power::do_special_power;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_logic::upgrade::on_build_complete;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const SABOTAGE_FRAMES: u32 = 450;
 
@@ -518,7 +518,7 @@ fn the_upgrade_activates_a_needs_upgrade_self_powered_module() {
 /// player's next upgrade does not fire it a second time.
 #[test]
 fn a_save_keeps_that_the_upgrade_already_fired() {
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
     with_game(|list, ctx, [_spy, foe, _other]| {
         let center = spawn(list, ctx, foe, b"ChinaInternetCenter", [100.0, 100.0, 0.0]);
@@ -534,13 +534,13 @@ fn a_save_keeps_that_the_upgrade_already_fired() {
         };
         assert!(executed(list));
 
-        let class = iron_dunes_logic::module_xfer::module_xfer(b"SpyVisionUpdate")
+        let class = oxide_hour_logic::module_xfer::module_xfer(b"SpyVisionUpdate")
             .expect("a SpyVisionUpdate xfer");
         let extras = class.extras.expect("SpyVisionUpdate extras");
         let mut save = XferSave::new(Cursor::new(Vec::new()));
         extras(
             &mut save,
-            &mut iron_dunes_logic::module_xfer::ModuleXferArgs {
+            &mut oxide_hour_logic::module_xfer::ModuleXferArgs {
                 list: &mut *list,
                 ctx: &mut *ctx,
                 object: center,
@@ -558,7 +558,7 @@ fn a_save_keeps_that_the_upgrade_already_fired() {
         let mut load = XferLoad::new(Cursor::new(&bytes[..]));
         extras(
             &mut load,
-            &mut iron_dunes_logic::module_xfer::ModuleXferArgs {
+            &mut oxide_hour_logic::module_xfer::ModuleXferArgs {
                 list: &mut *list,
                 ctx: &mut *ctx,
                 object: center,

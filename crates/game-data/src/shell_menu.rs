@@ -6,8 +6,8 @@
 use crate::color::{parse_color_int, Color};
 use crate::image::ImageCollection;
 use crate::mouse::ICoord2D;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `GAME_COLOR_UNDEFINED`: white with zero alpha.
 pub const GAME_COLOR_UNDEFINED: Color = 0x00FF_FFFF;

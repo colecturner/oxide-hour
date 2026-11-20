@@ -4,10 +4,10 @@
 //! glow) in `POWER_PLANT_UPGRADED`, which the port's draw never picked.
 
 use crate::animate::power_plant_conditions;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
 use std::collections::HashMap;
 
 /// The 2v2 corpus replay on which player Nic buys the rods at a USA power

@@ -26,9 +26,9 @@ use crate::upgrade::{
     add_player_upgrade, affected_by_upgrade, controlling_player, give_upgrade, module_data,
     on_build_complete, remove_upgrade_in_production, template_mask, UpgradeStatus,
 };
-use iron_dunes_data::module::{ModuleData, ProductionUpdateModuleData};
-use iron_dunes_data::thing::{ThingTemplate, BUILD_COMPLETION_NAMES};
-use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
+use oxide_hour_data::module::{ModuleData, ProductionUpdateModuleData};
+use oxide_hour_data::thing::{ThingTemplate, BUILD_COMPLETION_NAMES};
+use oxide_hour_data::upgrade::UPGRADE_TYPE_OBJECT;
 use std::io;
 
 /// `ProductionEntry`, for a unit or an upgrade.
@@ -1081,11 +1081,11 @@ mod tests {
     use crate::object::{set_position, INVALID_ID};
     use crate::player::{NewGameContext, PlayerList};
     use crate::team::TeamFactory;
-    use iron_dunes_core::dict::{Dict, DictValue};
-    use iron_dunes_core::random::Random;
-    use iron_dunes_data::GameData;
-    use iron_dunes_formats::ini::LoadType;
-    use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+    use oxide_hour_core::dict::{Dict, DictValue};
+    use oxide_hour_core::random::Random;
+    use oxide_hour_data::GameData;
+    use oxide_hour_formats::ini::LoadType;
+    use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
     const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -1394,7 +1394,7 @@ End
             for b in crate::command_button::command_buttons_of(list, ctx, airfield) {
                 eprintln!(
                     "dbg button {b}: command {} thing {:?}",
-                    iron_dunes_data::command::GUI_COMMAND_NAMES[ctx.commands.buttons[b].command],
+                    oxide_hour_data::command::GUI_COMMAND_NAMES[ctx.commands.buttons[b].command],
                     ctx.commands.buttons[b].thing_template,
                 );
             }

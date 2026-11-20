@@ -1,23 +1,23 @@
-use iron_dunes_data::ai_data::{AiData, BuildListInfo, MAX_AI_UPGRADES};
-use iron_dunes_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::color::{make_color, RgbColor};
-use iron_dunes_data::coverage::object_coverage;
-use iron_dunes_data::crate_data::{CrateCreationEntry, CrateTemplate};
-use iron_dunes_data::damage_fx::Dfx;
-use iron_dunes_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
-use iron_dunes_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
-use iron_dunes_data::locomotor::{LocomotorTemplate, BIGNUM};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::multiplayer::OnlineChatColors;
-use iron_dunes_data::ocl::{FireWeaponNugget, OclNugget, Payload};
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::special_power::SpecialPowerTemplate;
-use iron_dunes_data::thing::{ModuleParseMode, ThingTemplate, KIND_OF_NAMES};
-use iron_dunes_data::upgrade::{UpgradeTemplate, UPGRADE_MAX_COUNT};
-use iron_dunes_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{IniErrorKind, LoadType, XferCrc};
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::ai_data::{AiData, BuildListInfo, MAX_AI_UPGRADES};
+use oxide_hour_data::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::color::{make_color, RgbColor};
+use oxide_hour_data::coverage::object_coverage;
+use oxide_hour_data::crate_data::{CrateCreationEntry, CrateTemplate};
+use oxide_hour_data::damage_fx::Dfx;
+use oxide_hour_data::fields::{self, Coord2D, Coord3D, RandomVariable, UNIFORM};
+use oxide_hour_data::fx_list::{FxNugget, SoundFx, TerrainScorchFx, ViewShakeFx};
+use oxide_hour_data::locomotor::{LocomotorTemplate, BIGNUM};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::multiplayer::OnlineChatColors;
+use oxide_hour_data::ocl::{FireWeaponNugget, OclNugget, Payload};
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_data::special_power::SpecialPowerTemplate;
+use oxide_hour_data::thing::{ModuleParseMode, ThingTemplate, KIND_OF_NAMES};
+use oxide_hour_data::upgrade::{UpgradeTemplate, UPGRADE_MAX_COUNT};
+use oxide_hour_data::weapon::{WeaponTemplate, OBJECT_STATUS_NAMES, WEAPON_ANTI_AIRBORNE_VEHICLE};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{IniErrorKind, LoadType, XferCrc};
+use oxide_hour_formats::vfs::FileSystem;
 use std::path::Path;
 
 mod common;
@@ -271,7 +271,7 @@ fn loading_feeds_the_ini_crc_like_the_line_reader() {
     data.load_ini(SCIENCES.as_bytes(), LoadType::Overwrite, Some(&mut crc))
         .unwrap();
     let mut whole = XferCrc::new();
-    iron_dunes_formats::ini::crc_file(&mut whole, SCIENCES.as_bytes());
+    oxide_hour_formats::ini::crc_file(&mut whole, SCIENCES.as_bytes());
     assert_eq!(crc.crc(), whole.crc());
 }
 
@@ -2257,7 +2257,7 @@ End
         load(&mut data, "WaterSet Dawn\nEnd\n"),
         Err((IniErrorKind::InvalidData, 1))
     );
-    let unread = iron_dunes_data::water::WaterTransparencySetting::default();
+    let unread = oxide_hour_data::water::WaterTransparencySetting::default();
     assert_eq!(unread.radar_color.blue, 255.0);
 }
 

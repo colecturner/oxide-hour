@@ -14,11 +14,11 @@ use crate::object::{
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::upgrade::{controlling_player, give_upgrade, module_data, template_mask};
-use iron_dunes_core::dict::Dict;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{EmpUpdateModuleData, ModuleData};
-use iron_dunes_data::player_template::VETERANCY_NAMES;
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX, WEAPON_SET_NAMES};
+use oxide_hour_core::dict::Dict;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{EmpUpdateModuleData, ModuleData};
+use oxide_hour_data::player_template::VETERANCY_NAMES;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_BOX, WEAPON_SET_NAMES};
 use std::io;
 
 /// The `StatusDamageHelper` state, re-exported here beside the object
@@ -395,7 +395,7 @@ const POWER_DISABLEDS: u32 = (1 << 1) | (1 << 2) | (1 << 6) | (1 << 10);
 
 /// `MiscAudio`'s field for a structure, a vehicle or neither.
 fn structure_or_vehicle(
-    thing: &iron_dunes_data::thing::ThingTemplate,
+    thing: &oxide_hour_data::thing::ThingTemplate,
     structure: &'static str,
     vehicle: &'static str,
 ) -> Option<&'static str> {
@@ -527,7 +527,7 @@ const FACTION_STRUCTURE_KINDS: [&str; 14] = [
 ];
 
 /// `Object::isFactionStructure`: any of `KINDOFMASK_FS`.
-fn is_faction_structure(thing: &iron_dunes_data::thing::ThingTemplate) -> bool {
+fn is_faction_structure(thing: &oxide_hour_data::thing::ThingTemplate) -> bool {
     FACTION_STRUCTURE_KINDS
         .iter()
         .any(|&kind| is_kind_of(thing, kind))

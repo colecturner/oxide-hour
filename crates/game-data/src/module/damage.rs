@@ -12,8 +12,8 @@ use crate::fields::{
     ALL_DAMAGE_TYPES, UNIFORM,
 };
 use crate::roads::BODY_DAMAGE_TYPE_NAMES;
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{scan_real, Ini, IniErrorKind, IniResult, SEPS_COLON};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{scan_real, Ini, IniErrorKind, IniResult, SEPS_COLON};
 
 /// `DAMAGE_MODULE_MAX_FX`: effects of each kind per body damage state.
 pub const DAMAGE_MODULE_MAX_FX: usize = 12;

@@ -21,8 +21,8 @@
 //   it stores `3FF556FA`, the retail orientation; the two-rounding f32
 //   form stores `3FF556F9` and the frame-400 object CRC missed
 //   (`CD288F2D` instead of `2E288F2D`).
-use iron_dunes_logic::art::sin_cos_x87;
-use iron_dunes_map::map_object::normalize_angle;
+use oxide_hour_logic::art::sin_cos_x87;
+use oxide_hour_map::map_object::normalize_angle;
 
 /// The `move_towards_angle` + `rotateObjAroundLocoPivot` round trip for a
 /// given 1,000-unit desired point and object position.
@@ -98,7 +98,7 @@ fn orientation_rotation_uses_the_same_x87_pair() {
     // same `Cos`/`Sin` (`reference/ea-Thing.cpp:100-112,222-235`).
     let angle = f32::from_bits(0x3FDB_968B);
     let (sin, cos) = sin_cos_x87(angle);
-    let rotation = iron_dunes_logic::art::orientation_rotation(angle);
+    let rotation = oxide_hour_logic::art::orientation_rotation(angle);
     assert_eq!(rotation[0][0].to_bits(), cos.to_bits());
     assert_eq!(rotation[0][1].to_bits(), (-sin).to_bits());
     assert_eq!(rotation[1][0].to_bits(), sin.to_bits());

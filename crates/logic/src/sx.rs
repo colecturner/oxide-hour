@@ -10,8 +10,8 @@
 //! a byte, then the variant's fields.
 use crate::art::Matrix3D;
 use crate::object_xfer::invalid;
-use iron_dunes_core::xfer::{Xfer, XferMode};
-use iron_dunes_data::fields::Coord3D;
+use oxide_hour_core::xfer::{Xfer, XferMode};
+use oxide_hour_data::fields::Coord3D;
 use std::io;
 
 /// A value in the port's own layout.
@@ -303,7 +303,7 @@ impl<T: Blank> Blank for std::cell::Cell<T> {
 macro_rules! sx_struct {
     ($t:ty { $($f:ident),* $(,)? }) => {
         impl $crate::sx::Sx for $t {
-            fn sx(&mut self, x: &mut dyn iron_dunes_core::xfer::Xfer) -> std::io::Result<()> {
+            fn sx(&mut self, x: &mut dyn oxide_hour_core::xfer::Xfer) -> std::io::Result<()> {
                 let Self { $($f),* } = self;
                 $( $crate::sx::Sx::sx($f, x)?; )*
                 Ok(())
@@ -324,10 +324,10 @@ macro_rules! sx_enum {
     ($t:ty { $($tag:literal => $v:ident { $($f:tt : $b:ident),* $(,)? }),+ $(,)? }) => {
         impl $crate::sx::Sx for $t {
             #[allow(unused_variables)]
-            fn sx(&mut self, x: &mut dyn iron_dunes_core::xfer::Xfer) -> std::io::Result<()> {
+            fn sx(&mut self, x: &mut dyn oxide_hour_core::xfer::Xfer) -> std::io::Result<()> {
                 let mut tag: u8 = match self { $( Self::$v { .. } => $tag, )+ };
                 x.xfer_unsigned_byte(&mut tag)?;
-                if x.mode() == iron_dunes_core::xfer::XferMode::Load {
+                if x.mode() == oxide_hour_core::xfer::XferMode::Load {
                     let current: u8 = match self { $( Self::$v { .. } => $tag, )+ };
                     if current != tag {
                         *self = match tag {

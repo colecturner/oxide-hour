@@ -31,9 +31,9 @@
 
 use crate::models::{ModelLibrary, Rows, Shown};
 use crate::particles::{Rng, Shader, Sprite};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_formats::w3d_render::{EmitterDef, Keys, Randomizer};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_formats::w3d_render::{EmitterDef, Keys, Randomizer};
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// One particle as `NewParticleStruct` makes it, with its random offsets.

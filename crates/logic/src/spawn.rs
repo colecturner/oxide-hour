@@ -33,7 +33,7 @@ use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     GarrisonContainModuleData, ModuleData, OpenContainModuleData, SlavedUpdateModuleData,
     SpawnBehaviorModuleData, SpawnPointProductionExitUpdateModuleData,
     SupplyCenterProductionExitUpdateModuleData,
@@ -811,22 +811,22 @@ fn exit_garrison_contain(
         if let Some(surfaces) = current_locomotor_surfaces(list, ctx, made, ai) {
             if !valid_movement_terrain(list, surfaces, start) {
                 let offset = list.objects[object].geometry.major_radius;
-                start[0] -= iron_dunes_core::fast_math::x87_mul_ext(
+                start[0] -= oxide_hour_core::fast_math::x87_mul_ext(
                     offset,
-                    iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                    oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
                 );
-                start[1] -= iron_dunes_core::fast_math::x87_mul_ext(
+                start[1] -= oxide_hour_core::fast_math::x87_mul_ext(
                     offset,
-                    iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                    oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
                 );
                 if !valid_movement_terrain(list, surfaces, start) {
-                    start[0] += iron_dunes_core::fast_math::x87_mul_ext(
+                    start[0] += oxide_hour_core::fast_math::x87_mul_ext(
                         2.0 * offset,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                        oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
                     );
-                    start[1] += iron_dunes_core::fast_math::x87_mul_ext(
+                    start[1] += oxide_hour_core::fast_math::x87_mul_ext(
                         2.0 * offset,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                        oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
                     );
                     if !valid_movement_terrain(list, surfaces, start) {
                         start = list.objects[object].position;
@@ -910,13 +910,13 @@ fn exit_contain(
 fn natural_rally_point(
     list: &ObjectList,
     object: usize,
-    point: iron_dunes_data::fields::Coord3D,
+    point: oxide_hour_data::fields::Coord3D,
 ) -> [f32; 3] {
     let p = [point.x, point.y, point.z];
     let len2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
     let mut offset = p;
     if len2 != 0.0 {
-        let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+        let oolen = oxide_hour_core::fast_math::inv_sqrt(len2);
         offset = offset.map(|c| c * oolen);
     }
     let mut rally = p;
@@ -1454,13 +1454,13 @@ pub(crate) fn enslave(
                     };
                     *slaver = slaver_id;
                     *guard_point_offset = [0.0; 3];
-                    guard_point_offset[0] += iron_dunes_core::fast_math::x87_mul_ext(
+                    guard_point_offset[0] += oxide_hour_core::fast_math::x87_mul_ext(
                         range,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(direction).1,
+                        oxide_hour_core::fast_math::x87_sin_cos_ext(direction).1,
                     );
-                    guard_point_offset[1] += iron_dunes_core::fast_math::x87_mul_ext(
+                    guard_point_offset[1] += oxide_hour_core::fast_math::x87_mul_ext(
                         range,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(direction).0,
+                        oxide_hour_core::fast_math::x87_sin_cos_ext(direction).0,
                     );
                     o.status |= OBJECT_STATUS_UNSELECTABLE;
                 }
@@ -1746,13 +1746,13 @@ fn move_to_new_repair_spot(
     }
     let direction = random_direction(ctx);
     let mut spot = list.objects[master].position;
-    spot[0] += iron_dunes_core::fast_math::x87_mul_ext(
+    spot[0] += oxide_hour_core::fast_math::x87_mul_ext(
         data.repair_range as f32,
-        iron_dunes_core::fast_math::x87_sin_cos_ext(direction).1,
+        oxide_hour_core::fast_math::x87_sin_cos_ext(direction).1,
     );
-    spot[1] += iron_dunes_core::fast_math::x87_mul_ext(
+    spot[1] += oxide_hour_core::fast_math::x87_mul_ext(
         data.repair_range as f32,
-        iron_dunes_core::fast_math::x87_sin_cos_ext(direction).0,
+        oxide_hour_core::fast_math::x87_sin_cos_ext(direction).0,
     );
     spot[2] = ground_height(ctx.terrain, spot[0], spot[1]);
     spot[2] += ctx
@@ -1876,13 +1876,13 @@ fn do_guard_logic(
     if data.guard_wander_range != 0 {
         let direction = random_direction(ctx);
         let offset = [
-            iron_dunes_core::fast_math::x87_mul_ext(
+            oxide_hour_core::fast_math::x87_mul_ext(
                 data.guard_max_range as f32,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(direction).1,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(direction).1,
             ),
-            iron_dunes_core::fast_math::x87_mul_ext(
+            oxide_hour_core::fast_math::x87_mul_ext(
                 data.guard_max_range as f32,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(direction).0,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(direction).0,
             ),
             0.0,
         ];
@@ -1940,13 +1940,13 @@ fn do_attack_logic(
     if data.attack_wander_range != 0 {
         let direction = random_direction(ctx);
         let offset = [
-            iron_dunes_core::fast_math::x87_mul_ext(
+            oxide_hour_core::fast_math::x87_mul_ext(
                 data.attack_wander_range as f32,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(direction).1,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(direction).1,
             ),
-            iron_dunes_core::fast_math::x87_mul_ext(
+            oxide_hour_core::fast_math::x87_mul_ext(
                 data.attack_wander_range as f32,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(direction).0,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(direction).0,
             ),
             0.0,
         ];
@@ -2013,13 +2013,13 @@ fn do_scout_logic(
     if data.scout_wander_range != 0 {
         let direction = random_direction(ctx);
         let offset = [
-            iron_dunes_core::fast_math::x87_mul_ext(
+            oxide_hour_core::fast_math::x87_mul_ext(
                 data.scout_wander_range as f32,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(direction).1,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(direction).1,
             ),
-            iron_dunes_core::fast_math::x87_mul_ext(
+            oxide_hour_core::fast_math::x87_mul_ext(
                 data.scout_wander_range as f32,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(direction).0,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(direction).0,
             ),
             0.0,
         ];

@@ -8,7 +8,7 @@
 //! supplies.
 use super::ModuleRefs;
 use crate::fields::{parse_duration_real, parse_duration_unsigned_int};
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `DockUpdateModuleData`.
 #[derive(Debug, Clone, PartialEq)]

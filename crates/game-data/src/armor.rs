@@ -3,8 +3,8 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `Armor` blocks: per-damage-type damage multipliers.
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{
     scan_index_list, scan_percent_to_real, Ini, IniErrorKind, IniResult, SEPS,
 };
 use std::collections::BTreeMap;

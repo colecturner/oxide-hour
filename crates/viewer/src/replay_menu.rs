@@ -12,11 +12,11 @@
 //! buttons.
 //!
 //! The directory is `Replays` beside `Options.ini`
-//! ([`iron_dunes_tools::lan_replay::default_replay_dir`]), where the port's
+//! ([`oxide_hour_tools::lan_replay::default_replay_dir`]), where the port's
 //! LAN games record. A row is greyed when the replay is not 1.04's
 //! (`header.versionNumber`), as retail greys a replay of another version.
 use crate::wnd::Layout;
-use iron_dunes_formats::replay::{parse_replay_header, ReplayHeader, ReplaySystemTime};
+use oxide_hour_formats::replay::{parse_replay_header, ReplayHeader, ReplaySystemTime};
 use std::path::{Path, PathBuf};
 
 /// Retail 1.04's `Version::getVersionNumber`.

@@ -38,17 +38,17 @@ static SEARCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NOT_FOUND: AtomicBool = AtomicBool::new(false);
 
 /// Set at startup when the program's own content pack is cut short.
-static TRUNCATED: Mutex<Option<iron_dunes_formats::vfs::TruncatedPack>> = Mutex::new(None);
+static TRUNCATED: Mutex<Option<oxide_hour_formats::vfs::TruncatedPack>> = Mutex::new(None);
 
 /// The program's content pack, when startup found it cut short.
-pub fn truncated_pack() -> Option<iron_dunes_formats::vfs::TruncatedPack> {
+pub fn truncated_pack() -> Option<oxide_hour_formats::vfs::TruncatedPack> {
     TRUNCATED.lock().ok().and_then(|t| *t)
 }
 
 /// What the window and the console say about a program whose content pack
 /// is cut short, a line an entry.
 pub fn truncated_pack_lines(
-    truncated: &iron_dunes_formats::vfs::TruncatedPack,
+    truncated: &oxide_hour_formats::vfs::TruncatedPack,
     exe: &Path,
 ) -> Vec<String> {
     let mut lines = vec![
@@ -406,8 +406,8 @@ pub const RETAIL_104_INI_CHECKPOINTS: (u32, u32) = (0xA1E7_F8E6, 0x6209_AF6E);
 /// can't be read, which the game reports itself). Only for the stock game:
 /// a mod's INI files change the CRC by design.
 pub fn version_warning(game: &Path, base: Option<&Path>) -> Option<String> {
-    let mut fs = iron_dunes_formats::vfs::FileSystem::open(game, base).ok()?;
-    let crc = iron_dunes_formats::ini::engine_ini_crc(&mut fs).ok()?;
+    let mut fs = oxide_hour_formats::vfs::FileSystem::open(game, base).ok()?;
+    let crc = oxide_hour_formats::ini::engine_ini_crc(&mut fs).ok()?;
     version_warning_for((crc.after_weather, crc.after_objects), game)
 }
 
@@ -481,13 +481,13 @@ pub fn apply_at_startup() {
     }
     let exe_pack = std::env::current_exe()
         .ok()
-        .and_then(|exe| iron_dunes_tools::headless::executable_pack(&exe));
+        .and_then(|exe| oxide_hour_tools::headless::executable_pack(&exe));
     let profile = std::env::var("IRON_DUNES_PROFILE")
         .unwrap_or_default()
         .to_ascii_lowercase();
     if !env_set("IRON_DUNES_INSTALL") && matches!(profile.as_str(), "stock" | "zh") {
         if let Some(pack) = &exe_pack {
-            if iron_dunes_formats::vfs::pack_has_stock_view(pack).unwrap_or(false) {
+            if oxide_hour_formats::vfs::pack_has_stock_view(pack).unwrap_or(false) {
                 std::env::set_var(
                     "IRON_DUNES_PROFILE",
                     format!("packstock:{}", pack.display()),
@@ -504,7 +504,7 @@ pub fn apply_at_startup() {
     // on purpose (`--profile stock`) still searches.
     if exe_pack.is_none() && profile.is_empty() && !env_set("IRON_DUNES_MOD_DIR") {
         if let Ok(exe) = std::env::current_exe() {
-            if let Some(truncated) = iron_dunes_tools::headless::executable_pack_truncated(&exe) {
+            if let Some(truncated) = oxide_hour_tools::headless::executable_pack_truncated(&exe) {
                 for line in truncated_pack_lines(&truncated, &exe) {
                     eprintln!("install: {line}");
                 }
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn a_cut_short_program_says_it_is_incomplete_with_its_sizes() {
-        let truncated = iron_dunes_formats::vfs::TruncatedPack {
+        let truncated = oxide_hour_formats::vfs::TruncatedPack {
             start: 36_012_544,
             len: 1_500_000_000,
             at_least: Some(2_958_000_000),
@@ -659,7 +659,7 @@ mod tests {
             .iter()
             .any(|l| l.contains("1500000000 bytes") && l.contains("2958000000 bytes")));
         assert!(lines.iter().any(|l| l.contains("USB stick")));
-        let unknown = iron_dunes_formats::vfs::TruncatedPack {
+        let unknown = oxide_hour_formats::vfs::TruncatedPack {
             at_least: None,
             ..truncated
         };

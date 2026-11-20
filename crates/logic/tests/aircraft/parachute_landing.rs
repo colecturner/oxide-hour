@@ -2,24 +2,24 @@
 // it lands; another player's rider leaves through the transport producer's
 // spawn-rally exit when it has one, and otherwise idles where it landed. The
 // water and impassable deaths come after that order, as in EA.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::pathfind::{self, CellType, PATHFIND_CELL_SIZE_F};
-use iron_dunes_logic::player::{AiKind, NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind::{self, CellType, PATHFIND_CELL_SIZE_F};
+use oxide_hour_logic::player::{AiKind, NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -252,7 +252,7 @@ fn release(
     attempt_damage(list, ctx, chute, &info)
 }
 
-fn last_ai(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn last_ai(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = list.objects[object]
         .modules
         .iter()
@@ -388,14 +388,14 @@ fn a_landing_rider_collides_its_chute_with_the_ground() {
         for module in &mut list.objects[rider].modules {
             if let ModuleState::Physics(physics) = &mut module.state {
                 // Not its first update, which would take the flag afresh.
-                physics.flags |= iron_dunes_logic::physics::WAS_AIRBORNE_LAST_FRAME
-                    | iron_dunes_logic::physics::UPDATE_EVER_RUN;
+                physics.flags |= oxide_hour_logic::physics::WAS_AIRBORNE_LAST_FRAME
+                    | oxide_hour_logic::physics::UPDATE_EVER_RUN;
             }
         }
 
         // A new object's physics first updates on the next frame.
         for _ in 0..2 {
-            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
             ctx.frame += 1;
         }
 
@@ -428,11 +428,11 @@ fn a_rider_lifted_off_the_ground_on_landing_stays_awake() {
             .position(|m| matches!(m.state, ModuleState::Physics(_)))
             .expect("a physics module");
         if let ModuleState::Physics(p) = &mut list.objects[rider].modules[physics].state {
-            p.flags |= iron_dunes_logic::physics::WAS_AIRBORNE_LAST_FRAME
-                | iron_dunes_logic::physics::UPDATE_EVER_RUN;
+            p.flags |= oxide_hour_logic::physics::WAS_AIRBORNE_LAST_FRAME
+                | oxide_hour_logic::physics::UPDATE_EVER_RUN;
         }
 
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
         ctx.frame += 1;
         // The chute's update keeps the rider's offset from its bones: lift
         // him so that the release puts him above the ground.
@@ -443,7 +443,7 @@ fn a_rider_lifted_off_the_ground_on_landing_stays_awake() {
         p.rider_attach_offset = [0.0, 0.0, 5.0];
         let at = list.objects[chute].position;
         set_position(list, ctx, rider, at).unwrap();
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
 
         assert_eq!(list.objects[rider].contained_by, None, "the rider is out");
         assert!(
@@ -494,9 +494,9 @@ fn a_contained_rider_falls_in_freefall_art_and_leaves_it_on_release() {
         let chute = spawn(list, ctx, b"Chute", pos, team);
         let rider = spawn(list, ctx, b"Rider", pos, team);
         let module = parachute_module(list, chute);
-        let bit = iron_dunes_logic::art::condition_bit;
+        let bit = oxide_hour_logic::art::condition_bit;
 
-        iron_dunes_logic::parachute::add_to_contain(list, ctx, chute, module, rider).unwrap();
+        oxide_hour_logic::parachute::add_to_contain(list, ctx, chute, module, rider).unwrap();
 
         let c = list.objects[rider].module_conditions;
         assert_ne!(c & bit("FREEFALL"), 0);

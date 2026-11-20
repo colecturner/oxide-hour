@@ -42,8 +42,8 @@ use crate::player::PlayerType;
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
 use crate::weapon::{WeaponLock, NO_MAX_SHOTS_LIMIT};
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::io;
 
 /// `MIN_RECOMPUTE_TIME`.
@@ -1008,7 +1008,7 @@ fn compute_approach_target(
         if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, s.layer)?
             > 0.0
         {
-            let angle = iron_dunes_core::fast_math::x87_atan2(-dir[1], -dir[0]);
+            let angle = oxide_hour_core::fast_math::x87_atan2(-dir[1], -dir[0]);
             let mut rel = s.orientation - angle;
             let two_pi = 2.0 * std::f32::consts::PI;
             if rel > two_pi {
@@ -1107,7 +1107,7 @@ fn compute_approach_target_at(
         if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, s.layer)?
             > 0.0
         {
-            let angle = iron_dunes_core::fast_math::x87_atan2(-dir[1], -dir[0]);
+            let angle = oxide_hour_core::fast_math::x87_atan2(-dir[1], -dir[0]);
             let mut rel = s.orientation - angle;
             let two_pi = 2.0 * std::f32::consts::PI;
             if rel > two_pi {

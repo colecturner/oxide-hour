@@ -8,10 +8,10 @@
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use crate::picking::View;
 use crate::terrain3d::Tiles;
-use iron_dunes_logic::object::ObjectList;
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_viewer::MAP_XY_FACTOR;
+use oxide_hour_logic::object::ObjectList;
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_viewer::MAP_XY_FACTOR;
 
 /// The radar's HUD texture id (the command bar's images start at 2).
 pub const TEXTURE: u32 = 1;

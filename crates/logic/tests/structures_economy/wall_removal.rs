@@ -2,24 +2,24 @@
 // `removeObjectFromPathfindMap`: removing a wall piece takes it off the
 // wall list, drops whoever stood on the removed piece, and classifies the
 // wall cells from the pieces that remain.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{health, BodyGlobals};
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::game_logic::{place_map_objects, PlacementOptions};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, LAYER_GROUND, LAYER_WALL};
-use iron_dunes_logic::pathfind::{remove_object_from_pathfind_map, CellType};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::map_object::MapObject;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{health, BodyGlobals};
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::game_logic::{place_map_objects, PlacementOptions};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList, LAYER_GROUND, LAYER_WALL};
+use oxide_hour_logic::pathfind::{remove_object_from_pathfind_map, CellType};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::map_object::MapObject;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 AIData
@@ -421,7 +421,7 @@ fn a_chute_keeps_its_rider_above_the_riders_own_layer() {
                 .iter()
                 .position(|m| matches!(m.state, ModuleState::ParachuteContain(_)))
                 .expect("a parachute module");
-            iron_dunes_logic::parachute::add_to_contain(list, ctx, chute, module, walker).unwrap();
+            oxide_hour_logic::parachute::add_to_contain(list, ctx, chute, module, walker).unwrap();
             assert_eq!(list.objects[walker].position, [50.0, 50.0, 40.0]);
         },
     );

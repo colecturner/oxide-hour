@@ -1,23 +1,23 @@
 // Captured containers: a transport's passengers are ordered out through
 // their AI updates (instantly if it was sniped), a bike changes rider data
 // and scuttles, and a tunnel changes tracker registration.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::thing::WEAPON_SET_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::thing::WEAPON_SET_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -139,7 +139,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -262,7 +262,7 @@ fn a_captured_transport_orders_its_passengers_out_over_updates() {
         assert_eq!(list.objects[rider].contained_by, Some(transport));
 
         // Through the real capture path, not the module callback alone.
-        iron_dunes_logic::capture::set_team(list, ctx, transport, human_team).unwrap();
+        oxide_hour_logic::capture::set_team(list, ctx, transport, human_team).unwrap();
         assert_eq!(list.objects[transport].team, human_team);
         // Not removed at once: each passenger now has an AI exit to run.
         assert_eq!(contained(list, transport, module), [rider]);
@@ -291,7 +291,7 @@ fn a_sniped_transport_ejects_everyone_at_once_without_an_exit_order() {
         // `DISABLED_UNMANNED` (bit 5).
         list.objects[transport].disabled_mask |= 1 << 5;
 
-        iron_dunes_logic::capture::set_team(list, ctx, transport, human_team).unwrap();
+        oxide_hour_logic::capture::set_team(list, ctx, transport, human_team).unwrap();
         assert_eq!(list.objects[transport].team, human_team);
         assert!(contained(list, transport, module).is_empty());
         assert_eq!(list.objects[rider].contained_by, None);
@@ -315,7 +315,7 @@ fn a_captured_bike_transfers_veterancy_clears_its_rider_data_and_scuttles() {
                 .iter()
                 .position(|&name| name == "WEAPON_RIDER1")
                 .unwrap();
-        let status_bit = iron_dunes_logic::death::status_bit("STATUS_RIDER1");
+        let status_bit = oxide_hour_logic::death::status_bit("STATUS_RIDER1");
         // The rider arrived a veteran; the bike took that level and the
         // rider went back to zero while contained.
         assert_eq!(list.objects[bike].veterancy_level, 1);
@@ -323,7 +323,7 @@ fn a_captured_bike_transfers_veterancy_clears_its_rider_data_and_scuttles() {
         assert_ne!(list.objects[bike].weapon_set_flags & weapon_bit, 0);
         assert_ne!(list.objects[bike].status & status_bit, 0);
 
-        iron_dunes_logic::capture::set_team(list, ctx, bike, human_team).unwrap();
+        oxide_hour_logic::capture::set_team(list, ctx, bike, human_team).unwrap();
         assert_eq!(list.objects[bike].team, human_team);
         assert_eq!(contained(list, bike, module), [rider]);
         settle(list, ctx, bike);
@@ -338,11 +338,11 @@ fn a_captured_bike_transfers_veterancy_clears_its_rider_data_and_scuttles() {
         // The riderless bike is scuttled: unselectable, immobile and then
         // killed with DEATH_TOPPLED after ScuttleDelay.
         assert_ne!(
-            list.objects[bike].status & iron_dunes_logic::death::status_bit("UNSELECTABLE"),
+            list.objects[bike].status & oxide_hour_logic::death::status_bit("UNSELECTABLE"),
             0
         );
         assert_ne!(
-            list.objects[bike].status & iron_dunes_logic::death::status_bit("IMMOBILE"),
+            list.objects[bike].status & oxide_hour_logic::death::status_bit("IMMOBILE"),
             0
         );
         for _ in 0..8 {
@@ -379,7 +379,7 @@ fn capturing_a_tunnel_moves_it_between_tracker_registrations() {
             .contained
             .push(rider);
 
-        iron_dunes_logic::capture::set_team(list, ctx, first, human_team).unwrap();
+        oxide_hour_logic::capture::set_team(list, ctx, first, human_team).unwrap();
         assert_eq!(list.objects[first].team, human_team);
         assert_eq!(
             ctx.players.players[computer]
@@ -417,7 +417,7 @@ fn a_captured_last_tunnel_caves_in_its_riders() {
             .unwrap()
             .contained
             .push(rider);
-        iron_dunes_logic::capture::set_team(list, ctx, tunnel, human_team).unwrap();
+        oxide_hour_logic::capture::set_team(list, ctx, tunnel, human_team).unwrap();
         assert_eq!(list.objects[tunnel].team, human_team);
         assert!(ctx.players.players[computer]
             .tunnel_system
@@ -426,7 +426,7 @@ fn a_captured_last_tunnel_caves_in_its_riders() {
             .contained
             .is_empty());
         assert_ne!(
-            list.objects[rider].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+            list.objects[rider].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
             0
         );
         // The cave-in does not stop the captured tunnel from being

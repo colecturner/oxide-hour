@@ -421,7 +421,7 @@ impl Effects {
         library: &ModelLibrary,
         animator: &Animator,
         (index, d): (usize, &ParticleUplinkCannonUpdateModuleData),
-        u: &iron_dunes_logic::particle_uplink::Uplink,
+        u: &oxide_hour_logic::particle_uplink::Uplink,
         c: &mut UplinkClient,
     ) {
         let made = u.scorch_marks_made;

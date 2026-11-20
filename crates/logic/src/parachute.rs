@@ -24,8 +24,8 @@ use crate::properties::{clear_disabled, set_disabled, DISABLED_HELD};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{
     ModuleData, OpenContainModuleData, ParachuteContainModuleData, LOCOMOTOR_SET_NAMES,
 };
 use std::io;

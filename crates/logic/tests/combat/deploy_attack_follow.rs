@@ -2,27 +2,27 @@
 //! unpacks when its victim is in range, then packs again once the attack
 //! ends and goes on along the waypoint path.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_attack_follow_waypoint_path;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, DeployStage, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_attack_follow_waypoint_path;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, DeployStage, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -206,11 +206,11 @@ fn an_attack_follow_deploy_style_unit_unpacks_in_range_and_packs_again() {
     set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
     // Far outside the weapon's range, but within the unit's vision.
     set_position(&mut list, &ctx, victim, [360.0, 200.0, 0.0]).unwrap();
-    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, unit).unwrap();
     let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         update_objects(list, ctx).unwrap();
     };
     let stage = |list: &ObjectList| match &list.objects[unit].modules[module].state {
@@ -268,7 +268,7 @@ fn an_attack_follow_deploy_style_unit_unpacks_in_range_and_packs_again() {
     // Put the victim inside the weapon's range, beside the unit now.
     let at = list.objects[unit].position;
     set_position(&mut list, &ctx, victim, [at[0] + 50.0, at[1], 0.0]).unwrap();
-    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
     // It unpacks, then is ready to attack and fires.
     let mut saw_deploy = false;
     for _ in 0..400 {
@@ -414,7 +414,7 @@ fn an_attack_follow_command_sets_the_current_weapon_s_shot_limit() {
     set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
     // Far outside the weapon's range, but within the unit's vision.
     set_position(&mut list, &ctx, victim, [360.0, 200.0, 0.0]).unwrap();
-    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, unit).unwrap();
     let shots = |list: &ObjectList| {
@@ -660,13 +660,13 @@ fn a_retaliating_deploy_style_unit_does_not_unpack_while_its_guard_idles() {
         let victim = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
         set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
         set_position(&mut list, &ctx, victim, [700.0, 200.0, 0.0]).unwrap();
-        iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+        oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
         update_objects(&mut list, &mut ctx).unwrap();
         let module = pathfind::ai_module(&list, unit).unwrap();
         let position = list.objects[unit].position;
         if retaliate {
             let id = list.objects[victim].id;
-            iron_dunes_logic::ai::guard::ai_guard_retaliate(
+            oxide_hour_logic::ai::guard::ai_guard_retaliate(
                 &mut list,
                 &mut ctx,
                 unit,
@@ -677,13 +677,13 @@ fn a_retaliating_deploy_style_unit_does_not_unpack_while_its_guard_idles() {
             )
             .unwrap();
         } else {
-            iron_dunes_logic::ai::guard::ai_guard(
+            oxide_hour_logic::ai::guard::ai_guard(
                 &mut list,
                 &mut ctx,
                 unit,
                 module,
-                iron_dunes_logic::module::GuardTarget::Position(position),
-                iron_dunes_logic::module::GuardMode::Normal,
+                oxide_hour_logic::module::GuardTarget::Position(position),
+                oxide_hour_logic::module::GuardMode::Normal,
                 CommandSource::Ai,
             )
             .unwrap();
@@ -693,7 +693,7 @@ fn a_retaliating_deploy_style_unit_does_not_unpack_while_its_guard_idles() {
             ModuleState::Ai(state) => {
                 let idle = matches!(
                     state.machine.as_ref().map(|m| &m.state),
-                    Some(AiStateId::Guard(g)) if g.stage == iron_dunes_logic::module::GuardStage::Idle
+                    Some(AiStateId::Guard(g)) if g.stage == oxide_hour_logic::module::GuardStage::Idle
                 );
                 (idle, state.deploy_stage)
             }
@@ -702,7 +702,7 @@ fn a_retaliating_deploy_style_unit_does_not_unpack_while_its_guard_idles() {
         let mut idled = false;
         let mut unpacked = false;
         for _ in 0..60 {
-            iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+            oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
             update_objects(&mut list, &mut ctx).unwrap();
             let (idle, stage) = state(&list);
             idled |= idle;

@@ -15,12 +15,12 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iron_dunes_net::connection_manager::NetEvent;
-use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::profile::{Capabilities, NetProfile};
-use iron_dunes_tools::bot::{Bot, BotConfig};
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{
+use oxide_hour_net::connection_manager::NetEvent;
+use oxide_hour_net::lan::api::LanGameStart;
+use oxide_hour_net::profile::{Capabilities, NetProfile};
+use oxide_hour_tools::bot::{Bot, BotConfig};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{
     rejoin_lan_game_with, run_lan_game_with, two_player_lan_game, LanGameEvent, LanGameSummary,
     RejoinVia, SelfTestOptions,
 };
@@ -59,7 +59,7 @@ fn play(
             let mut bot = Bot::new(BotConfig::default());
             let mut seen = Vec::new();
             let mut screen_while_frozen = false;
-            let on_frame = |frame: &mut iron_dunes_tools::lan_game::LanFrame| {
+            let on_frame = |frame: &mut oxide_hour_tools::lan_game::LanFrame| {
                 for event in &frame.events {
                     if let LanGameEvent::Net(event) = event {
                         if frame.idle && *event == NetEvent::DisconnectScreenOn {

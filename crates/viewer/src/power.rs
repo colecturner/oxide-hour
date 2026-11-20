@@ -6,8 +6,8 @@
 //! `PowerPoint` pieces as long as the production, coloured by how close the
 //! consumption is, and the `PowerBarSlider` needle at the consumption.
 
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
 
 use crate::controlbar::ImageLoader;
 use crate::hud::{HudFrame, ImageRef};
@@ -126,7 +126,7 @@ impl PowerBar {
             piece(b"PowerPointR"),
         ];
         let slider = piece(b"PowerBarSlider");
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         for name in [
             &b"Data\\INI\\Default\\GameData.ini"[..],
             b"Data\\INI\\GameData.ini",

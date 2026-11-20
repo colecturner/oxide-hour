@@ -15,7 +15,7 @@
 mod gate;
 
 use gate::{RunMode, SetupReport};
-use iron_dunes_logic::player::{AiKind, PlayerType};
+use oxide_hour_logic::player::{AiKind, PlayerType};
 use std::io;
 
 fn assert_civilian_rules(report: &SetupReport) {

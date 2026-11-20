@@ -16,14 +16,14 @@ use crate::physics::Physics;
 use crate::player::Player;
 use crate::update::{Phase, UpdateSchedule, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::UpgradeMux;
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::locomotor::LocomotorStore;
-use iron_dunes_data::module::{
+use oxide_hour_core::fast_math::{fast_float2long_round, fast_float_trunc};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::locomotor::LocomotorStore;
+use oxide_hour_data::module::{
     ActiveBodyModuleData, AiUpdateModuleData, ModuleData, SlowDeathBehaviorModuleData,
     TurretAiData, MODULEINTERFACE_UPDATE, MODULEINTERFACE_UPGRADE,
 };
-use iron_dunes_data::thing::{GeometryInfo, ModuleNugget, ThingTemplate};
+use oxide_hour_data::thing::{GeometryInfo, ModuleNugget, ThingTemplate};
 use std::io;
 
 // `FireOCLAfterWeaponCooldownUpdate` lives beside this file; declaring it
@@ -2138,10 +2138,10 @@ pub(crate) struct BehaviorRefs<'a> {
     /// The surfaces the pathfinder's cell at the origin accepts, if
     /// known, which pick an AI module's current locomotor.
     pub origin_surfaces: Option<u32>,
-    pub special_powers: &'a iron_dunes_data::special_power::SpecialPowerStore,
+    pub special_powers: &'a oxide_hour_data::special_power::SpecialPowerStore,
     /// The status the object is made with.
     pub status: u128,
-    pub weapons: &'a iron_dunes_data::weapon::WeaponStore,
+    pub weapons: &'a oxide_hour_data::weapon::WeaponStore,
     /// `getControllingPlayer`, present while a new object's modules are
     /// constructed and absent once they are, as `onObjectCreated` may
     /// change the players.
@@ -2618,7 +2618,7 @@ impl Module {
             // its upgrade (waking next frame), then sleeps unless it has a
             // continuous weapon. Its weapons start reloading.
             ModuleData::FireWeaponWhenDamagedBehavior(d) => {
-                let reloading = |key: Option<iron_dunes_core::name_key::NameKey>| {
+                let reloading = |key: Option<oxide_hour_core::name_key::NameKey>| {
                     key.and_then(|key| refs.weapons.get(key))
                         .map(|template| crate::weapon::Weapon::reloading(template, now))
                 };
@@ -2885,7 +2885,7 @@ impl Module {
             ModuleData::PoisonedBehavior(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Poisoned(crate::poison::PoisonedState {
-                    death_type: iron_dunes_data::armor::DEATH_NAMES
+                    death_type: oxide_hour_data::armor::DEATH_NAMES
                         .iter()
                         .position(|&n| n == "POISONED")
                         .expect("the poisoned death type"),

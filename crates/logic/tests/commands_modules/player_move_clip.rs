@@ -5,25 +5,25 @@
 // preferred height from the edge instead. Other sources keep the position
 // as it is. The map is 41 by 41 samples, whose first boundary is 400 by
 // 400 world units.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::MODEL_CONDITION_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::{ai_attack_move_to_position, ai_move_to_position};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::MODEL_CONDITION_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::{ai_attack_move_to_position, ai_move_to_position};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiState, AiStateId, CommandSource, DozerAction, DozerBuildTask, DozerPrimary, ModuleState,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::SidesList;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica

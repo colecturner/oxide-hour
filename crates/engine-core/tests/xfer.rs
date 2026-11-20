@@ -1,7 +1,7 @@
 //! The save/load framing and primitive widths from `Common/Xfer.h`,
 //! `Xfer.cpp`, `XferSave.cpp` and `XferLoad.cpp`. Expected bytes are the
 //! retail Win32 little-endian layout, not Rust's in-memory layout.
-use iron_dunes_core::xfer::*;
+use oxide_hour_core::xfer::*;
 use std::io::{self, Cursor};
 
 fn save_with(write: impl FnOnce(&mut XferSave<Cursor<Vec<u8>>>) -> io::Result<()>) -> Vec<u8> {

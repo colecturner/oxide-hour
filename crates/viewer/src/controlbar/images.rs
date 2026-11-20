@@ -10,7 +10,7 @@ pub const KAIJU_IMAGES: &[u8] = b"Data\\INI\\IDTectImages.ini";
 /// The game's mapped images (`ImageCollection::load(512)`) and the UI
 /// textures they cut from, loaded as the bar needs them.
 pub struct ImageLoader {
-    pub(super) data: iron_dunes_data::GameData,
+    pub(super) data: oxide_hour_data::GameData,
     pub(super) textures: HashMap<Vec<u8>, Option<u32>>,
     pub(super) next: u32,
     /// Textures loaded since the window last took them.
@@ -19,7 +19,7 @@ pub struct ImageLoader {
 
 impl ImageLoader {
     pub fn new(fs: &mut FileSystem) -> Self {
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         for dir in [
             &b"Data\\INI\\MappedImages\\TextureSize_512"[..],
             b"Data\\INI\\MappedImages\\HandCreated",
@@ -32,7 +32,7 @@ impl ImageLoader {
             }
         }
         // Not in retail: the secret unit's cameos, built into the program
-        // (`iron_dunes_formats::vfs::BUILTIN`). Their names are the port's
+        // (`oxide_hour_formats::vfs::BUILTIN`). Their names are the port's
         // own, so they replace no game image.
         let mut bytes = Vec::new();
         if matches!(fs.copy(KAIJU_IMAGES, &mut bytes), Ok(Some(_))) {

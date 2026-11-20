@@ -11,7 +11,7 @@
 # clock, so each takes about that long), PARALLEL to 4. Each run writes
 # OUT_DIR/<name>.txt; OUT_DIR/summary.txt collects the SOAK lines and ends
 # with MATRIX DONE. Needs IRON_DUNES_INSTALL (and IRON_DUNES_BASE_INSTALL)
-# and IRON_DUNES_TOOLS (default target/release/iron-dunes-tools). A run's
+# and IRON_DUNES_TOOLS (default target/release/oxide-hour-tools). A run's
 # exit status is in its file's last line. Runs use loopback addresses
 # 127.0.N.x from N = IRON_DUNES_SOAK_IP_BASE (default 70) up, one N per run,
 # so two matrices side by side need bases at least 40 apart. Each run's seed
@@ -20,7 +20,7 @@ set -u
 OUT=${1:?usage: tools/lan_soak_matrix.sh OUT_DIR [FRAMES] [PARALLEL]}
 FRAMES=${2:-9000}
 PARALLEL=${3:-4}
-TOOLS=${IRON_DUNES_TOOLS:-target/release/iron-dunes-tools}
+TOOLS=${IRON_DUNES_TOOLS:-target/release/oxide-hour-tools}
 mkdir -p "$OUT"
 KILL=$((FRAMES / 3))
 

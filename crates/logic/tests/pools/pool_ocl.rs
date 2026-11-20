@@ -1,24 +1,24 @@
 // `ObjectCreationList`'s `CreateObject` with `PutInContainer`: the chute is
 // made first and receives what it can hold, then both get the nugget's
 // properties, as `ObjectCreationList.cpp`'s `reallyCreate` does.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::DISABLED_HELD;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::DISABLED_HELD;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -240,7 +240,7 @@ fn a_create_object_makes_its_parachute_container_first_and_puts_the_object_insid
         // the origin), as well as initializing its body.
         assert_eq!(list.objects[chute].position, [100.0, 100.0, 200.0]);
         assert_eq!(
-            iron_dunes_logic::body::health(&list.objects[chute]),
+            oxide_hour_logic::body::health(&list.objects[chute]),
             max_health(&list.objects[chute])
         );
     });

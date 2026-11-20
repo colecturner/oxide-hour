@@ -93,7 +93,7 @@ pub(super) fn portrait_by_object(
     };
     let object = list.find(*id)?;
     let show_when_controlled = 1
-        << iron_dunes_data::thing::KIND_OF_NAMES
+        << oxide_hour_data::thing::KIND_OF_NAMES
             .iter()
             .position(|k| *k == "SHOW_PORTRAIT_WHEN_CONTROLLED")
             .expect("a KindOf name");
@@ -134,7 +134,7 @@ pub(super) fn disguised_enemy(
     object: usize,
     viewer: usize,
 ) -> Option<(usize, Option<Option<usize>>)> {
-    use iron_dunes_logic::module::{ModuleKind, ModuleState};
+    use oxide_hour_logic::module::{ModuleKind, ModuleState};
     let o = &list.objects[object];
     let template = &ctx.things.templates[o.template];
     o.modules.iter().find_map(|m| {

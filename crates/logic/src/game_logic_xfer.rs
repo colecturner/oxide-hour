@@ -29,8 +29,8 @@
 use crate::contain::{tunnel_tracker_load_post_process, xfer_tunnel_tracker, TunnelTrackerPending};
 use crate::object::{NewObjectContext, ObjectList, SellInfo};
 use crate::player::TunnelTracker;
-use iron_dunes_core::xfer::{Snapshot, Xfer, XferMode, XferVersion};
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_core::xfer::{Snapshot, Xfer, XferMode, XferVersion};
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
 use std::io;
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -403,7 +403,7 @@ impl ObjectsXfer for KeepObjects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
 
     fn save(f: impl FnOnce(&mut dyn Xfer) -> io::Result<()>) -> Vec<u8> {

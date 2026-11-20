@@ -49,15 +49,15 @@ SPEED=${LAN_SPEED:-4}; TIMEOUT=${LAN_TIMEOUT:-1800}
 
 BIN=${LAN_VIEWER_BIN:-}
 if [ -z "$BIN" ]; then
-  CARGO_TARGET_DIR=$LINUX_TARGET cargo build --release -p iron-dunes-viewer > "$OUT/build-linux.log" 2>&1 \
+  CARGO_TARGET_DIR=$LINUX_TARGET cargo build --release -p oxide-hour-viewer > "$OUT/build-linux.log" 2>&1 \
     || { echo "LINUX BUILD FAILED (see $OUT/build-linux.log)"; exit 1; }
-  BIN=$LINUX_TARGET/release/iron-dunes-viewer
+  BIN=$LINUX_TARGET/release/oxide-hour-viewer
 fi
 if [ "${LAN_WIN_SKIP_BUILD:-0}" != 1 ]; then
-  CARGO_TARGET_DIR=$WIN_TARGET tools/windows/build.sh build -p iron-dunes-viewer > "$OUT/build-windows.log" 2>&1 \
+  CARGO_TARGET_DIR=$WIN_TARGET tools/windows/build.sh build -p oxide-hour-viewer > "$OUT/build-windows.log" 2>&1 \
     || { echo "WINDOWS BUILD FAILED (see $OUT/build-windows.log)"; exit 1; }
 fi
-EXE=$WIN_TARGET/x86_64-pc-windows-gnu/release/iron-dunes-viewer.exe
+EXE=$WIN_TARGET/x86_64-pc-windows-gnu/release/oxide-hour-viewer.exe
 
 # The lobby refuses a join between different builds (exe_crc, which
 # covers build.rs's hash of the simulation's source, `simsrc-<16 hex>`);

@@ -1,6 +1,6 @@
 //! Wave 063: the C runtime `Sin`/`Cos` values that the reference trace uses
 //! for an object's facing, including the Kana dozer's `0x4005D788`.
-use iron_dunes_logic::art::sin_cos_x87;
+use oxide_hour_logic::art::sin_cos_x87;
 
 #[test]
 fn sin_cos_x87_matches_the_dozer_facing() {

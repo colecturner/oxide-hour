@@ -4,7 +4,7 @@
 
 mod ports;
 
-use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanPreferences};
+use oxide_hour_net::lan::api::{LanApi, LanConfig, LanEvent, LanPreferences};
 
 fn loopback(last: u8) -> u32 {
     u32::from_be_bytes([127, 0, 0, last])

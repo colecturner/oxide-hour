@@ -11,7 +11,7 @@ use super::{behavior_module, ModuleXfer, ModuleXferArgs};
 use crate::module::ModuleState;
 use crate::object_xfer::{invalid, version};
 use crate::special_power::SpecialPowerTimer;
-use iron_dunes_core::xfer::Xfer;
+use oxide_hour_core::xfer::Xfer;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
@@ -64,7 +64,7 @@ fn special_power_module(xfer: &mut dyn Xfer, timer: &mut SpecialPowerTimer) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
 
     #[test]

@@ -9,10 +9,10 @@ use crate::script::{
     MAX_PLAYER_COUNT,
 };
 use crate::sides::SidesInfo;
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
-use iron_dunes_formats::compression::read_chunk_file;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_formats::compression::read_chunk_file;
 use std::io;
 
 /// `K_PLAYERS_NAMES_FOR_SCRIPTS_VERSION_2`: from version 2, each player name

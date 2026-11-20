@@ -3,24 +3,24 @@
 // reaches `framesForFullHeal` its health is set to max and it leaves
 // through a door. `HealContain::isValidContainerFor` is `OpenContain`'s,
 // so a full-health unit is refused by `canEnterObject` before it enters.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, max_health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::destroy::process_destroy_list;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::parking_place::{get_rally_point, set_rally_point};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, max_health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::destroy::process_destroy_list;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::parking_place::{get_rally_point, set_rally_point};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -285,7 +285,7 @@ fn fully_healed_rider_is_ejected_at_frames_for_full_heal() {
 // put back at its position at 18693, when the barracks' condition changed.
 #[test]
 fn a_heal_pads_changed_condition_puts_its_riders_back_at_its_position() {
-    use iron_dunes_logic::art::condition_bit;
+    use oxide_hour_logic::art::condition_bit;
     with_game(|list, ctx| {
         let pad = spawn(list, ctx, b"HealPad", [100.0, 100.0, 0.0]);
         let unit = spawn(list, ctx, b"HurtInfantry", [100.0, 105.0, 0.0]);

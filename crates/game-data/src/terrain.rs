@@ -4,7 +4,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `Terrain` blocks: the textures maps paint with.
-use iron_dunes_formats::ini::{Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{Ini, IniResult, SEPS};
 
 /// `terrainTypeNames`, in `TerrainClass` order.
 pub const TERRAIN_CLASS_NAMES: [&str; 38] = [

@@ -23,14 +23,14 @@ use crate::physics::{
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_core::fast_math::{x87_mul_ext, x87_sin_cos_ext};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{ModuleData, OclUpdateModuleData};
-use iron_dunes_data::ocl::{
+use oxide_hour_core::fast_math::{x87_mul_ext, x87_sin_cos_ext};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{ModuleData, OclUpdateModuleData};
+use oxide_hour_data::ocl::{
     ApplyRandomForceNugget, DeliverPayloadNugget, GenericNugget, OclNugget,
 };
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::f32::consts::{PI, TAU};
 use std::io;
 
@@ -380,7 +380,7 @@ fn attack_radius_decal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     primary: usize,
-    nugget: &iron_dunes_data::ocl::AttackNugget,
+    nugget: &oxide_hour_data::ocl::AttackNugget,
 ) {
     let o = &list.objects[primary];
     let behaviors = &ctx.things.templates[o.template].behavior_modules;
@@ -580,10 +580,10 @@ fn create_deliver_payload(
         // `dx*(c + 1) - s*dy`, adding 1 to the extended cosine on the x87
         // stack; the sine is stored first (`0x60add7`-`0x60ae59`).
         let side = |radians: f32| {
-            let s = iron_dunes_core::fast_math::x87_sin(radians);
+            let s = oxide_hour_core::fast_math::x87_sin(radians);
             let (_, c) = x87_sin_cos_ext(radians);
-            let c1 = c.add(iron_dunes_core::fast_math::X87Dd::ONE);
-            let c1 = iron_dunes_core::fast_math::x87_round_to_f32(c1.hi, c1.lo);
+            let c1 = c.add(oxide_hour_core::fast_math::X87Dd::ONE);
+            let c1 = oxide_hour_core::fast_math::x87_round_to_f32(c1.hi, c1.lo);
             [dx * c1 - s * dy, dy * c1 + s * dx]
         };
         ccw = side(radians);
@@ -612,7 +612,7 @@ fn create_deliver_payload(
             target[1] += x87_mul_ext(radius, s);
         }
         let orient =
-            iron_dunes_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
+            oxide_hour_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
         if nugget.data.dist_to_target > 0.0 {
             let (s, c) = x87_sin_cos_ext(orient);
             start[0] -= x87_mul_ext(nugget.data.dist_to_target, c) * 1.5;
@@ -1113,7 +1113,7 @@ fn do_stuff_to_obj(
             ];
             apply_force(list, ctx, object, p, force);
             if nugget.orient_in_force_direction {
-                orientation = iron_dunes_core::fast_math::x87_atan2(force[1], force[0]);
+                orientation = oxide_hour_core::fast_math::x87_atan2(force[1], force[0]);
             }
         }
     }
@@ -1181,7 +1181,7 @@ fn do_stuff_to_obj(
             };
             apply_force(list, ctx, object, p, force);
             if nugget.orient_in_force_direction {
-                orientation = iron_dunes_core::fast_math::x87_atan2(force[1], force[0]);
+                orientation = oxide_hour_core::fast_math::x87_atan2(force[1], force[0]);
             }
             // PhysicsBehavior::setAngles( orientation, 0, 0 ).
             let mut m = Matrix3D::IDENTITY;

@@ -17,12 +17,12 @@ use std::collections::HashMap;
 use std::io;
 
 use crate::fog::kind_bit;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_logic::body::{self, DamageInfo};
-use iron_dunes_logic::command_list::{GameMessage, MSG_DO_MOVETO};
-use iron_dunes_logic::object::{new_object, set_position, ObjectId, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::special_power::do_special_power_at_location;
-use iron_dunes_tools::headless::LiveFrame;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_logic::body::{self, DamageInfo};
+use oxide_hour_logic::command_list::{GameMessage, MSG_DO_MOVETO};
+use oxide_hour_logic::object::{new_object, set_position, ObjectId, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::special_power::do_special_power_at_location;
+use oxide_hour_tools::headless::LiveFrame;
 
 /// `GameMessage::MSG_CREATE_SELECTED_GROUP`.
 use super::MSG_CREATE_SELECTED_GROUP;

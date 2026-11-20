@@ -10,8 +10,8 @@ use super::{collide_module, ModuleXfer, ModuleXferArgs};
 use crate::module::ModuleState;
 use crate::object_xfer::{invalid, version};
 use crate::weapon::Weapon;
-use iron_dunes_core::xfer::{Xfer, XferMode};
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_core::xfer::{Xfer, XferMode};
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {

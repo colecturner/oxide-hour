@@ -11,35 +11,35 @@
 //! `PlayerList::newMap`. The caller's callback runs at the start of each
 //! requested frame, before `frame::update_objects`.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::{engine_ini_crc, ini_directory_files, LoadType};
-use iron_dunes_formats::vfs::{find_archives, FileSystem, GameProfile};
-use iron_dunes_logic::ai_player;
-use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_list::CommandList;
-use iron_dunes_logic::frame::{update_frame, update_objects, FrameHooks, LogicCrc};
-use iron_dunes_logic::game_logic::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::ini::{engine_ini_crc, ini_directory_files, LoadType};
+use oxide_hour_formats::vfs::{find_archives, FileSystem, GameProfile};
+use oxide_hour_logic::ai_player;
+use oxide_hour_logic::art::{time_and_weather, ArtLibrary};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_list::CommandList;
+use oxide_hour_logic::frame::{update_frame, update_objects, FrameHooks, LogicCrc};
+use oxide_hour_logic::game_logic::{
     add_replay_observer, place_map_objects, prepare_skirmish_game_sides, PlacementOptions,
 };
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::partition::{self, PartitionManager};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::terrain_logic::TerrainLogic;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::partition::{self, PartitionManager};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, VICTORY_NOBUILDINGS};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::terrain_logic::TerrainLogic;
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -134,7 +134,7 @@ pub fn executable_pack(exe: &Path) -> Option<PathBuf> {
         return Some(beside);
     }
     let mut file = std::fs::File::open(exe).ok()?;
-    match iron_dunes_formats::vfs::find_pack_start(&mut file) {
+    match oxide_hour_formats::vfs::find_pack_start(&mut file) {
         Ok(Some(_)) => Some(exe.to_path_buf()),
         _ => None,
     }
@@ -143,12 +143,12 @@ pub fn executable_pack(exe: &Path) -> Option<PathBuf> {
 /// When the program carries a content pack cut short (no `<exe>.idpk`
 /// beside it, and [`executable_pack`] finds none): where it starts and how
 /// long the program is against how long it should be.
-pub fn executable_pack_truncated(exe: &Path) -> Option<iron_dunes_formats::vfs::TruncatedPack> {
+pub fn executable_pack_truncated(exe: &Path) -> Option<oxide_hour_formats::vfs::TruncatedPack> {
     if exe.with_extension("idpk").is_file() {
         return None;
     }
     let mut file = std::fs::File::open(exe).ok()?;
-    iron_dunes_formats::vfs::find_truncated_pack(&mut file)
+    oxide_hour_formats::vfs::find_truncated_pack(&mut file)
         .ok()
         .flatten()
 }
@@ -441,7 +441,7 @@ pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
         // own keys 97-605; without them `Rank.ini` and every later store
         // shift down and the upgrade keys are wrong.
         if name.eq_ignore_ascii_case(b"Data\\INI\\Rank.ini") {
-            iron_dunes_data::startup_keys::register_startup_keys(&mut data.name_keys);
+            oxide_hour_data::startup_keys::register_startup_keys(&mut data.name_keys);
         }
         // `TheGameClient` loads the mapped images after `TheUpgradeCenter`
         // and before `TheAI` and `TheCrateSystem`
@@ -478,7 +478,7 @@ pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
     // `TheGlobalData->m_specialPowerViewObjectName`, GameData.ini's
     // `SpecialPowerViewObject` (`reference/ea-SpecialPowerModule.cpp:
     // 486-520`); the logic crate reads the published copy.
-    iron_dunes_logic::special_power::set_special_power_view_object_name(
+    oxide_hour_logic::special_power::set_special_power_view_object_name(
         &data.global_data.special_power_view_object_name,
     );
     // `AudioManager::init`'s event infos, which a script's logical sounds
@@ -733,8 +733,8 @@ pub struct LiveFrame<'f, 'c> {
     /// The map's waypoints, which the team factory's snapshot names.
     pub waypoints: &'f [Waypoint],
     /// The game's secret unit content, which loading a save of a game that
-    /// summoned it needs (`iron_dunes_logic::kaiju`).
-    pub kaiju: Option<&'c iron_dunes_logic::kaiju::KaijuCell<'c>>,
+    /// summoned it needs (`oxide_hour_logic::kaiju`).
+    pub kaiju: Option<&'c oxide_hour_logic::kaiju::KaijuCell<'c>>,
 }
 
 /// [`run_scenario`]'s setup with each seat's faction and difficulty, then
@@ -934,7 +934,7 @@ where
 
     // `ScriptEngine::newMap`, from the sides the skirmish preparation left.
     let mut random = Random::new(options.seed);
-    let scripts = iron_dunes_logic::script_engine::new_map_for_players(
+    let scripts = oxide_hour_logic::script_engine::new_map_for_players(
         &teams,
         &mut map.name_keys,
         &mut random,
@@ -976,15 +976,15 @@ where
         data.multiplayer.shroud_in_multiplayer,
     );
     list.scripts = Some(scripts);
-    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    oxide_hour_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
     let options_for_placement = PlacementOptions {
         use_trees: data.global_data.use_trees,
         force_fluff_to_prop: false,
     };
     // The secret unit's stores, if a summon asks for them
-    // (`iron_dunes_logic::kaiju`).
-    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
+    // (`oxide_hour_logic::kaiju`).
+    let kaiju_cell = oxide_hour_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -1079,7 +1079,7 @@ where
                 break;
             }
             frames_run += 1;
-            iron_dunes_logic::kaiju::before_frame(
+            oxide_hour_logic::kaiju::before_frame(
                 &kaiju_cell,
                 &mut list,
                 &mut ctx,
@@ -1116,7 +1116,7 @@ where
 /// `getLocalSlotNum`, the human at the keyboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkirmishGame {
-    pub game_info: iron_dunes_formats::game_info::GameInfo,
+    pub game_info: oxide_hour_formats::game_info::GameInfo,
     pub local_slot: usize,
 }
 
@@ -1145,7 +1145,7 @@ where
         paths,
         &game.game_info,
         game.local_slot,
-        iron_dunes_logic::player::GameMode::Skirmish,
+        oxide_hour_logic::player::GameMode::Skirmish,
         |started| {
             let mut stop = started.stop.take();
             let mut frames_run = 0;
@@ -1169,7 +1169,7 @@ where
                         break;
                     }
                     frames_run += 1;
-                    iron_dunes_logic::kaiju::before_frame(
+                    oxide_hour_logic::kaiju::before_frame(
                         started.kaiju,
                         started.list,
                         started.ctx,
@@ -1208,12 +1208,12 @@ pub struct StartedGame<'f, 'c> {
     pub list: &'f mut ObjectList,
     pub ctx: &'f mut NewObjectContext<'c>,
     /// The game's secret unit content, which the driver hands
-    /// `iron_dunes_logic::kaiju::before_frame` before every frame.
-    pub kaiju: &'c iron_dunes_logic::kaiju::KaijuCell<'c>,
+    /// `oxide_hour_logic::kaiju::before_frame` before every frame.
+    pub kaiju: &'c oxide_hour_logic::kaiju::KaijuCell<'c>,
     pub height_map: &'f WorldHeightMap,
-    pub ai_overrides: &'f [iron_dunes_data::ai_data::AiData],
+    pub ai_overrides: &'f [oxide_hour_data::ai_data::AiData],
     /// The loaded `AIData` the overrides were parsed over.
-    pub ai_base: &'f iron_dunes_data::ai_data::AiData,
+    pub ai_base: &'f oxide_hour_data::ai_data::AiData,
     pub human: usize,
     pub computer: usize,
     pub map_name: &'f str,
@@ -1232,11 +1232,11 @@ pub struct StartedGame<'f, 'c> {
 /// at -1. Refuse such a game (a hand-made `GameInfo` or a crafted replay)
 /// before it starts.
 pub(crate) fn check_seats(
-    game_info: &iron_dunes_formats::game_info::GameInfo,
+    game_info: &oxide_hour_formats::game_info::GameInfo,
     num_players: i32,
     map_name: &str,
 ) -> io::Result<()> {
-    use iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER;
+    use oxide_hour_formats::game_info::PLAYERTEMPLATE_OBSERVER;
     let seated = game_info
         .slots
         .iter()
@@ -1256,13 +1256,13 @@ pub(crate) fn check_seats(
 /// started game.
 pub fn start_game<R>(
     paths: &InstallPaths,
-    game_info: &iron_dunes_formats::game_info::GameInfo,
+    game_info: &oxide_hour_formats::game_info::GameInfo,
     local_slot: usize,
-    mode: iron_dunes_logic::player::GameMode,
+    mode: oxide_hour_logic::player::GameMode,
     drive: impl FnOnce(&mut StartedGame<'_, '_>) -> io::Result<R>,
 ) -> io::Result<R> {
-    use iron_dunes_formats::game_info::{MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
-    use iron_dunes_logic::replay_start::{
+    use oxide_hour_formats::game_info::{MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
+    use oxide_hour_logic::replay_start::{
         map_cache_start_spots, start_game_from_info, start_spot_layout, terrain_start_spots,
         ReplayStartInfo,
     };
@@ -1284,18 +1284,18 @@ pub fn start_game<R>(
     let map_name = String::from_utf8_lossy(&real_map).into_owned();
     // A map of the user data's `Maps` (`TheMapCache->getUserMapDir()`):
     // its files and its cache entry come from there (`loadUserMaps`).
-    let user_dir = iron_dunes_formats::vfs::USER_MAP_DIR;
+    let user_dir = oxide_hour_formats::vfs::USER_MAP_DIR;
     if real_map
         .get(..user_dir.len())
         .is_some_and(|m| m.eq_ignore_ascii_case(user_dir))
     {
         if let Some(root) = crate::lan_replay::user_data_dir() {
-            iron_dunes_data::map_cache::scan_user_maps(&root, &mut data.map_cache)?;
+            oxide_hour_data::map_cache::scan_user_maps(&root, &mut data.map_cache)?;
             fs.set_user_data_root(root);
         }
     }
     // `GameLogic::loadMapINI` runs before the map is loaded.
-    iron_dunes_logic::map_ini::load_map_ini(&mut fs, &mut data, &real_map)
+    oxide_hour_logic::map_ini::load_map_ini(&mut fs, &mut data, &real_map)
         .map_err(|error| invalid(format!("{map_name}: {error}")))?;
     let mut stored_map = Vec::new();
     if fs.copy(&real_map, &mut stored_map)?.is_none() {
@@ -1346,7 +1346,7 @@ pub fn start_game<R>(
             standard_scripts: standard_scripts.as_deref(),
             multiplayer_scripts: multiplayer_scripts.as_deref(),
             // `reallyDoStart`'s `MSG_NEW_GAME` passes `DIFFICULTY_NORMAL`.
-            difficulty: iron_dunes_logic::player::DIFFICULTY_NORMAL,
+            difficulty: oxide_hour_logic::player::DIFFICULTY_NORMAL,
             templates: &map.script_templates,
             waypoints: &logic.waypoints,
         };
@@ -1454,12 +1454,12 @@ pub fn start_game<R>(
         data.multiplayer.shroud_in_multiplayer,
     );
     list.scripts = Some(scripts);
-    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    oxide_hour_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
 
     // The secret unit's stores, if a summon asks for them
-    // (`iron_dunes_logic::kaiju`).
-    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
+    // (`oxide_hour_logic::kaiju`).
+    let kaiju_cell = oxide_hour_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -1533,7 +1533,7 @@ pub fn start_game<R>(
         .and_then(|()| {
             // The multiplayer start selects each active player's first
             // command center (`reference/ea-GameLogic.cpp:2289-2305`).
-            iron_dunes_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)
+            oxide_hour_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)
         })
         .err()
         .map(|error| (ctx.frame, error));
@@ -1658,9 +1658,9 @@ where
 /// The oracle shows it: player 0 posts it once before the map's players
 /// exist and it is dispatched on frame 0, while the map's local player's
 /// own posts never reach a solo `-file` game's command list.
-fn pre_game_retaliation_message() -> iron_dunes_logic::command_list::GameMessage {
-    let mut message = iron_dunes_logic::command_list::GameMessage::new(
-        iron_dunes_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
+fn pre_game_retaliation_message() -> oxide_hour_logic::command_list::GameMessage {
+    let mut message = oxide_hour_logic::command_list::GameMessage::new(
+        oxide_hour_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
         0,
     );
     message
@@ -1682,8 +1682,8 @@ impl Default for InputEnabled {
 
 impl InputEnabled {
     /// Follow the frame's `DISABLE_INPUT` and `ENABLE_INPUT` in order.
-    fn follow(&mut self, actions: &[iron_dunes_map::script::ScriptAction]) {
-        use iron_dunes_map::script_templates::action;
+    fn follow(&mut self, actions: &[oxide_hour_map::script::ScriptAction]) {
+        use oxide_hour_map::script_templates::action;
         for a in actions {
             match a.action_type {
                 action::DISABLE_INPUT => self.0 = false,
@@ -1712,7 +1712,7 @@ fn local_retaliation_post(
     input: &mut InputEnabled,
     frame: u32,
     played: bool,
-) -> Option<iron_dunes_logic::command_list::GameMessage> {
+) -> Option<oxide_hour_logic::command_list::GameMessage> {
     if let Some(actions) = list
         .scripts
         .as_mut()
@@ -1724,14 +1724,14 @@ fn local_retaliation_post(
     let local = ctx.players.local;
     let player = ctx.players.players.get(local)?;
     if !played
-        || !frame.is_multiple_of(iron_dunes_data::fields::LOGICFRAMES_PER_SECOND)
+        || !frame.is_multiple_of(oxide_hour_data::fields::LOGICFRAMES_PER_SECOND)
         || player.retaliation_mode_enabled
         || !input.0
     {
         return None;
     }
-    let mut message = iron_dunes_logic::command_list::GameMessage::new(
-        iron_dunes_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
+    let mut message = oxide_hour_logic::command_list::GameMessage::new(
+        oxide_hour_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
         local as i32,
     );
     message
@@ -1894,9 +1894,9 @@ fn campaign_mission_map(data: &mut GameData, game: &CampaignGame) -> io::Result<
     };
     data.campaigns.current_mission = Some(game.mission);
     data.campaigns.current_difficulty = match game.difficulty {
-        0 => iron_dunes_data::campaign::GameDifficulty::Easy,
-        2 => iron_dunes_data::campaign::GameDifficulty::Hard,
-        _ => iron_dunes_data::campaign::GameDifficulty::Normal,
+        0 => oxide_hour_data::campaign::GameDifficulty::Easy,
+        2 => oxide_hour_data::campaign::GameDifficulty::Hard,
+        _ => oxide_hour_data::campaign::GameDifficulty::Normal,
     };
     Ok((map_path, is_challenge))
 }
@@ -1916,13 +1916,13 @@ fn run_single_player_map<F>(
 where
     F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 {
-    use iron_dunes_logic::game_logic::{start_campaign_game, start_challenge_game};
-    use iron_dunes_logic::network_start::place_challenge_network_buildings;
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::game_logic::{start_campaign_game, start_challenge_game};
+    use oxide_hour_logic::network_start::place_challenge_network_buildings;
+    use oxide_hour_logic::player::PlayerType;
     let _ = paths;
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     let map_name = String::from_utf8_lossy(&map_path).into_owned();
-    iron_dunes_logic::map_ini::load_map_ini(&mut fs, &mut data, &map_path)
+    oxide_hour_logic::map_ini::load_map_ini(&mut fs, &mut data, &map_path)
         .map_err(|error| invalid(format!("{map_name}: {error}")))?;
     let mut stored_map = Vec::new();
     if fs.copy(&map_path, &mut stored_map)?.is_none() {
@@ -2120,11 +2120,11 @@ where
         );
     }
     list.scripts = Some(scripts);
-    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    oxide_hour_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
     // The secret unit's stores, if a summon asks for them
-    // (`iron_dunes_logic::kaiju`).
-    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
+    // (`oxide_hour_logic::kaiju`).
+    let kaiju_cell = oxide_hour_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -2198,7 +2198,7 @@ where
         if stop.is_some() || ctx.players.players[p].player_type != PlayerType::Human {
             continue;
         }
-        let added = iron_dunes_logic::special_power::add_skill_points(
+        let added = oxide_hour_logic::special_power::add_skill_points(
             &mut list,
             &mut ctx,
             p,
@@ -2235,7 +2235,7 @@ where
                 break;
             }
             frames_run += 1;
-            iron_dunes_logic::kaiju::before_frame(
+            oxide_hour_logic::kaiju::before_frame(
                 &kaiju_cell,
                 &mut list,
                 &mut ctx,
@@ -2281,13 +2281,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_data::global_data::GlobalData;
+    use oxide_hour_data::global_data::GlobalData;
 
     /// The `-file` start's frame-0 message is the pre-game local player 0's
     /// `MSG_ENABLE_RETALIATION_MODE(0, TRUE)` (`Player.cpp:740-756`).
     #[test]
     fn a_file_start_queues_player_zeros_retaliation_message() {
-        use iron_dunes_logic::command_list::{MessageArgument, MSG_ENABLE_RETALIATION_MODE};
+        use oxide_hour_logic::command_list::{MessageArgument, MSG_ENABLE_RETALIATION_MODE};
         let msg = pre_game_retaliation_message();
         assert_eq!(msg.kind, MSG_ENABLE_RETALIATION_MODE);
         assert_eq!(msg.player, 0);
@@ -2300,8 +2300,8 @@ mod tests {
     /// a script has the input disabled (`CommandXlat.cpp:2345-2350`).
     #[test]
     fn scripted_input_follows_disable_and_enable_in_order() {
-        use iron_dunes_map::script::ScriptAction;
-        use iron_dunes_map::script_templates::action;
+        use oxide_hour_map::script::ScriptAction;
+        use oxide_hour_map::script_templates::action;
         let a = |action_type| ScriptAction {
             action_type,
             parameters: Vec::new(),
@@ -2313,8 +2313,8 @@ mod tests {
         input.follow(&[a(action::DISABLE_INPUT), a(action::ENABLE_INPUT)]);
         assert!(input.0);
     }
-    use iron_dunes_logic::partition::CellShroudStatus;
-    use iron_dunes_logic::player::MAX_PLAYER_COUNT;
+    use oxide_hour_logic::partition::CellShroudStatus;
+    use oxide_hour_logic::player::MAX_PLAYER_COUNT;
 
     /// A crafted three-player game on a two-start map is refused before
     /// `populateRandomStartPosition` runs out of free spots; two players,
@@ -2322,7 +2322,7 @@ mod tests {
     #[test]
     fn a_game_with_more_players_than_start_positions_is_refused() {
         let game = |slots: &str| {
-            iron_dunes_formats::game_info::parse_ascii_string_to_game_info(
+            oxide_hour_formats::game_info::parse_ascii_string_to_game_info(
                 format!("US=1;M=03maps/tournament desert;MC=15F63DEA;MS=144534;SD=1;C=100;SR=1;SC=50000;O=N;S={slots}X:X:X:X:X:;").as_bytes(),
             )
             .expect("the GameInfo parses")

@@ -2,24 +2,24 @@
 // orders every rider out through its AI, unless the garrison stays
 // garrisonable until destroyed; the building and its riders take no
 // further damage from that order.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 GameData
@@ -150,7 +150,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -193,8 +193,8 @@ where
         sciences: &data.sciences,
         armors: &data.armor,
         player_templates: &data.player_templates,
-        body: iron_dunes_logic::body::BodyGlobals::new(&data.global_data),
-        minefield: iron_dunes_logic::minefield::MinefieldGlobals::new(&data.global_data),
+        body: oxide_hour_logic::body::BodyGlobals::new(&data.global_data),
+        minefield: oxide_hour_logic::minefield::MinefieldGlobals::new(&data.global_data),
         terrain: Some(&terrain),
         art: None,
     };
@@ -321,19 +321,19 @@ fn really_damage(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, building
     // PRISTINE (1.00) -> DAMAGED (0.40) -> REALLY_DAMAGED (0.34).
     assert_eq!(
         body_state(list, building),
-        iron_dunes_logic::body::BODY_PRISTINE
+        oxide_hour_logic::body::BODY_PRISTINE
     );
     attempt_damage(list, ctx, building, &normal_info(60.0)).unwrap();
     assert_eq!(health(&list.objects[building]), 40.0);
     assert_eq!(
         body_state(list, building),
-        iron_dunes_logic::body::BODY_DAMAGED
+        oxide_hour_logic::body::BODY_DAMAGED
     );
     attempt_damage(list, ctx, building, &normal_info(6.0)).unwrap();
     assert_eq!(health(&list.objects[building]), 34.0);
     assert_eq!(
         body_state(list, building),
-        iron_dunes_logic::body::BODY_REALLYDAMAGED
+        oxide_hour_logic::body::BODY_REALLYDAMAGED
     );
 }
 
@@ -466,7 +466,7 @@ fn a_damaged_but_not_really_damaged_garrison_keeps_its_riders() {
         assert_eq!(health(&list.objects[bunker]), 50.0);
         assert_eq!(
             body_state(list, bunker),
-            iron_dunes_logic::body::BODY_DAMAGED
+            oxide_hour_logic::body::BODY_DAMAGED
         );
         assert_eq!(contained_riders(list, bunker), [rider]);
         assert!(!ai_state_is_exit(list, rider));

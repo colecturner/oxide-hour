@@ -14,9 +14,9 @@
 //! This test therefore tells the two apart by the presence of fogged cells.
 //! Opt-in: set `IRON_DUNES_INSTALL` (and optionally
 //! `IRON_DUNES_BASE_INSTALL`); otherwise it is a skip.
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_tools::headless::{load_game_data, run_scenario, InstallPaths, ScenarioOptions};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_tools::headless::{load_game_data, run_scenario, InstallPaths, ScenarioOptions};
 use std::io;
 use std::path::PathBuf;
 

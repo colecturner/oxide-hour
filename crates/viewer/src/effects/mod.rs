@@ -1,5 +1,5 @@
 //! The client's effects as the logic calls for them. The logic's record
-//! of the frame ([`iron_dunes_logic::fx_events`]) gives the `FXList`
+//! of the frame ([`oxide_hour_logic::fx_events`]) gives the `FXList`
 //! calls, and the lists' particle systems play as
 //! `ParticleSystemFXNugget::reallyDoFX` does:
 //!
@@ -56,23 +56,23 @@ use crate::animate::Animator;
 use crate::decals::{Scorches, Track};
 use crate::models::{ModelLibrary, Rows, Shown, StateRef};
 use crate::particles::{parse_templates, Attach, ParticleSystems};
-use iron_dunes_data::fields::RandomVariable;
-use iron_dunes_data::fx_list::{FxNugget, ParticleSystemFx};
-use iron_dunes_data::module::{
+use oxide_hour_data::fields::RandomVariable;
+use oxide_hour_data::fx_list::{FxNugget, ParticleSystemFx};
+use oxide_hour_data::module::{
     LaserUpdateModuleData, ModelConditionInfo, ModuleData, ParticleUplinkCannonUpdateModuleData,
     TransitionDamageFxModuleData, TreadData, W3DLaserDrawModuleData,
 };
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::orientation_rotation;
-use iron_dunes_logic::collide::max_height_above_position;
-use iron_dunes_logic::death::StructureCollapseState;
-use iron_dunes_logic::fx_events::FxEvent;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::special_power::{DoorState, UplinkStatus};
-use iron_dunes_viewer::MAP_XY_FACTOR;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::art::orientation_rotation;
+use oxide_hour_logic::collide::max_height_above_position;
+use oxide_hour_logic::death::StructureCollapseState;
+use oxide_hour_logic::fx_events::FxEvent;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_logic::special_power::{DoorState, UplinkStatus};
+use oxide_hour_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
 mod body;
@@ -245,7 +245,7 @@ pub struct Effects {
     /// them over (none: no automatic body systems).
     pub body_auto: Option<BodyAutoSystems>,
     /// `TheDamageFXStore`, read once the logic's name keys are at hand.
-    damage_fxs: Option<iron_dunes_data::damage_fx::DamageFxStore>,
+    damage_fxs: Option<oxide_hour_data::damage_fx::DamageFxStore>,
     /// Each body's damage FX throttle: `m_lastDamageFXDone` and
     /// `m_nextDamageFXTime`.
     damage_fx_throttle: HashMap<ObjectId, (usize, u32)>,
@@ -376,7 +376,7 @@ impl Effects {
                 damage_systems: Default::default(),
                 body: BodyEval {
                     under_construction: o.status
-                        & iron_dunes_logic::object::OBJECT_STATUS_UNDER_CONSTRUCTION
+                        & oxide_hour_logic::object::OBJECT_STATUS_UNDER_CONSTRUCTION
                         != 0,
                     ..BodyEval::default()
                 },
@@ -493,13 +493,13 @@ impl Effects {
             // the end of a structure's collapse or topple.
             let aflame = o.status & aflame_bit() != 0;
             let building =
-                o.status & iron_dunes_logic::object::OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
+                o.status & oxide_hour_logic::object::OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
             let collapsed = collapse_states(ctx, o)
                 .iter()
                 .any(|c| c.state == StructureCollapseState::Done)
                 || o.modules.iter().any(|m| {
                     matches!(&m.state, ModuleState::StructureTopple(t)
-                        if t.state == iron_dunes_logic::structure_topple::StructureToppleState::Done)
+                        if t.state == oxide_hour_logic::structure_topple::StructureToppleState::Done)
                 });
             let b = &mut entry.body;
             let mut call = false;
@@ -642,14 +642,14 @@ impl Effects {
             // treads scroll, only when drawn and not frozen in time, for a
             // draw module with a `TreadAnimationRate` (`updateTreadObjects`).
             let frozen = list.scripts.as_ref().is_some_and(|e| e.freeze_by_script)
-                || iron_dunes_logic::script_engine::time_frozen_by_view(list);
+                || oxide_hour_logic::script_engine::time_frozen_by_view(list);
             if let Some(anim) = animator.object(o.id).filter(|_| in_view && !frozen) {
                 let physics = o.modules.iter().find_map(|m| match &m.state {
                     ModuleState::Physics(p) => Some(p),
                     _ => None,
                 });
                 let max_speed =
-                    iron_dunes_logic::ai::locomotion::current_locomotor_speed_of(list, ctx, index);
+                    oxide_hour_logic::ai::locomotion::current_locomotor_speed_of(list, ctx, index);
                 for (module, m) in anim.modules.iter().enumerate() {
                     let Some((t, pivot)) = library
                         .tread_draw(template, module)
@@ -685,7 +685,7 @@ impl Effects {
                             speed: (z * z + y * y + x * x).sqrt(),
                             max_speed,
                             motive: p.motive_force_expires > ctx.frame,
-                            direction: iron_dunes_logic::physics::unit_direction_2d(o),
+                            direction: oxide_hour_logic::physics::unit_direction_2d(o),
                         },
                     );
                 }
@@ -746,7 +746,7 @@ impl Effects {
                     }
                 }
                 let motive = p.motive_force_expires > ctx.frame
-                    && !iron_dunes_logic::ai::chase::is_significantly_above_terrain(
+                    && !oxide_hour_logic::ai::chase::is_significantly_above_terrain(
                         list, ctx, index,
                     );
                 let vel = p.vel;
@@ -764,7 +764,7 @@ impl Effects {
                 // locomotor has a suspension, and on the draw that lands
                 // holds the count for that one draw.
                 if in_view && !hidden && suspended_wheels(o, ctx) {
-                    let airborne = iron_dunes_logic::ai::chase::is_significantly_above_terrain(
+                    let airborne = oxide_hour_logic::ai::chase::is_significantly_above_terrain(
                         list, ctx, index,
                     );
                     wheels_airborne_draw(&mut entry.airborne, airborne);
@@ -1132,7 +1132,7 @@ fn kind_bit(name: &str) -> u128 {
 }
 
 /// The object's owner: its team's prototype's.
-fn owner(ctx: &NewObjectContext<'_>, o: &iron_dunes_logic::object::Object) -> usize {
+fn owner(ctx: &NewObjectContext<'_>, o: &oxide_hour_logic::object::Object) -> usize {
     let team = &ctx.teams.teams[o.team];
     ctx.teams.prototypes[team.prototype].owner
 }

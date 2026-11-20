@@ -6,7 +6,7 @@
 //! nested block.
 use crate::color::{parse_color_int, Color};
 use crate::fields::{parse_bit_string32, parse_duration_unsigned_int, LOGICFRAMES_PER_SECOND};
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `TheShadowNames`, one per bit of `ShadowType`.
 pub const SHADOW_NAMES: [&str; 7] = [

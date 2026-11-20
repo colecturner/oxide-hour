@@ -215,22 +215,22 @@ pub(super) fn exit_garrison_via_door(
         if let Some(surfaces) = current_locomotor_surfaces(list, ctx, rider, ai) {
             if !valid_movement_terrain(list, surfaces, start) {
                 let offset = list.objects[container].geometry.major_radius;
-                start[0] -= iron_dunes_core::fast_math::x87_mul_ext(
+                start[0] -= oxide_hour_core::fast_math::x87_mul_ext(
                     offset,
-                    iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                    oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
                 );
-                start[1] -= iron_dunes_core::fast_math::x87_mul_ext(
+                start[1] -= oxide_hour_core::fast_math::x87_mul_ext(
                     offset,
-                    iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                    oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
                 );
                 if !valid_movement_terrain(list, surfaces, start) {
-                    start[0] += iron_dunes_core::fast_math::x87_mul_ext(
+                    start[0] += oxide_hour_core::fast_math::x87_mul_ext(
                         2.0 * offset,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                        oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
                     );
-                    start[1] += iron_dunes_core::fast_math::x87_mul_ext(
+                    start[1] += oxide_hour_core::fast_math::x87_mul_ext(
                         2.0 * offset,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                        oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
                     );
                     if !valid_movement_terrain(list, surfaces, start) {
                         start = list.objects[container].position;

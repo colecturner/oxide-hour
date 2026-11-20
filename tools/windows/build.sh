@@ -4,7 +4,7 @@
 #
 #   tools/windows/build.sh [cargo subcommand] [cargo args...]
 #   tools/windows/build.sh                  (build viewer and tools)
-#   tools/windows/build.sh clippy -p iron-dunes-viewer -- -D warnings
+#   tools/windows/build.sh clippy -p oxide-hour-viewer -- -D warnings
 #
 # Environment:
 #   IRON_DUNES_TOOLCHAIN  as for tools/ci_local.sh and setup_toolchain.sh.
@@ -32,7 +32,7 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=rust-lld
 # self-contained links rust-mingw's CRT objects and import libraries.
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-Clinker-flavor=ld.lld -Clink-self-contained=yes -Cdlltool=$SHIM"
 if [ $# -eq 0 ]; then
-  set -- build -p iron-dunes-viewer -p iron-dunes-tools
+  set -- build -p oxide-hour-viewer -p oxide-hour-tools
 fi
 SUB=$1
 shift

@@ -1,12 +1,12 @@
 [package]
-name = "iron-dunes-formats"
+name = "oxide-hour-formats"
 version.workspace = true
 edition.workspace = true
 license-file = "../../LICENSE.md"
 publish.workspace = true
 
 [dependencies]
-iron-dunes-core = { path = "../engine-core" }
+oxide-hour-core = { path = "../engine-core" }
 
 [lints]
 workspace = true

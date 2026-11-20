@@ -2,22 +2,22 @@
 //! The stock command center and supply center carry `MP_COUNT_FOR_VICTORY`;
 //! a supply warehouse does not, and a dozer is not a building at all.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{
     GameMode, NewGameContext, PlayerList, VICTORY_NOBUILDINGS, VICTORY_NOUNITS,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const GAME: &str = "\
 PlayerTemplate FactionAmerica
@@ -301,7 +301,7 @@ fn a_command_center_defers_defeat_until_it_is_destroyed() {
 
         // End of frame destroys it; the next frame's victory pass defeats
         // the player, emptying the garrison before killing its members.
-        iron_dunes_logic::destroy::destroy_object(list, ctx, command_center).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, command_center).unwrap();
         update_objects(list, ctx).unwrap();
         assert!(ctx.players.players[player].is_player_dead);
         assert!(destroyed(list, command_center));

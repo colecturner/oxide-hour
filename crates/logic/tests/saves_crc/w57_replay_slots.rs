@@ -1,10 +1,10 @@
-use iron_dunes_core::random::Random;
-use iron_dunes_data::challenge::GeneralPersona;
-use iron_dunes_data::multiplayer::MultiplayerColor;
-use iron_dunes_data::player_template::PlayerTemplate;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::game_info::{GameInfo, SlotState, PLAYERTEMPLATE_OBSERVER};
-use iron_dunes_logic::replay_slots::{
+use oxide_hour_core::random::Random;
+use oxide_hour_data::challenge::GeneralPersona;
+use oxide_hour_data::multiplayer::MultiplayerColor;
+use oxide_hour_data::player_template::PlayerTemplate;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::game_info::{GameInfo, SlotState, PLAYERTEMPLATE_OBSERVER};
+use oxide_hour_logic::replay_slots::{
     check_for_duplicate_colors, populate_random_side_and_color, populate_random_start_position,
     StartSpotLayout,
 };
@@ -44,8 +44,8 @@ fn slot(
     color: i32,
     start: i32,
     team: i32,
-) -> iron_dunes_formats::game_info::GameSlot {
-    iron_dunes_formats::game_info::GameSlot {
+) -> oxide_hour_formats::game_info::GameSlot {
+    oxide_hour_formats::game_info::GameSlot {
         state,
         player_template: template,
         color,

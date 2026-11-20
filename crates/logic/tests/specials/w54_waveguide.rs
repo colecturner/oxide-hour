@@ -3,22 +3,22 @@
 //! the damage/wet/end ordering (including the retail dot-product bug), and
 //! the bridge replacement.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo, BODY_RUBBLE};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain, WaterGrid};
-use iron_dunes_logic::wave_guide::WaveGuide;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo, BODY_RUBBLE};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain, WaterGrid};
+use oxide_hour_logic::wave_guide::WaveGuide;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 /// `DISABLED_DEFAULT`.
 const DISABLED_DEFAULT: usize = 0;
@@ -246,7 +246,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx);
 }
 
@@ -289,7 +289,7 @@ fn enable_wave(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, object: us
     update_objects(list, ctx).expect("the creation frame has nothing to do");
     update_objects(list, ctx).expect("the wave's first update disables it");
     assert_ne!(list.objects[object].disabled_mask, 0);
-    iron_dunes_logic::properties::clear_disabled(list, object, DISABLED_DEFAULT, ctx);
+    oxide_hour_logic::properties::clear_disabled(list, object, DISABLED_DEFAULT, ctx);
 }
 
 fn health(list: &ObjectList, object: usize) -> f32 {
@@ -473,12 +473,12 @@ fn damage_wets_a_target_behind_the_wave_and_the_end_check_precedes_damage() {
         // retail bug is what skipped it.
         assert!(approx(health(list, behind), 90.0));
         assert_ne!(
-            list.objects[behind].status & iron_dunes_logic::death::status_bit("WET"),
+            list.objects[behind].status & oxide_hour_logic::death::status_bit("WET"),
             0
         );
         assert!(approx(health(list, ahead), 100.0));
         assert_eq!(
-            list.objects[ahead].status & iron_dunes_logic::death::status_bit("WET"),
+            list.objects[ahead].status & oxide_hour_logic::death::status_bit("WET"),
             0
         );
 
@@ -491,12 +491,12 @@ fn damage_wets_a_target_behind_the_wave_and_the_end_check_precedes_damage() {
         assert!(!list.is_live(object));
         assert!(approx(health(list, behind), 90.0));
         assert_ne!(
-            list.objects[behind].status & iron_dunes_logic::death::status_bit("WET"),
+            list.objects[behind].status & oxide_hour_logic::death::status_bit("WET"),
             0
         );
         assert!(approx(health(list, at_end), 100.0));
         assert_eq!(
-            list.objects[at_end].status & iron_dunes_logic::death::status_bit("WET"),
+            list.objects[at_end].status & oxide_hour_logic::death::status_bit("WET"),
             0
         );
     });

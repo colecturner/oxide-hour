@@ -1,16 +1,16 @@
 // GLA Saboteur power-plant sabotage player state and the AI's supply
 // source attack detection, through real templates and object lifecycles.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::energy::adjust_power;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
-use iron_dunes_logic::player::{NewGameContext, Player, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::energy::adjust_power;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
+use oxide_hour_logic::player::{NewGameContext, Player, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -362,7 +362,7 @@ fn supply_source_attacks_scan_on_the_ten_frame_cadence() {
             .modules
             .iter_mut()
             .find_map(|module| match &mut module.state {
-                iron_dunes_logic::module::ModuleState::ActiveBody(body) => Some(body),
+                oxide_hour_logic::module::ModuleState::ActiveBody(body) => Some(body),
                 _ => None,
             })
             .unwrap()
@@ -386,7 +386,7 @@ fn supply_source_attacks_scan_on_the_ten_frame_cadence() {
                 .modules
                 .iter_mut()
                 .find_map(|module| match &mut module.state {
-                    iron_dunes_logic::module::ModuleState::ActiveBody(body) => Some(body),
+                    oxide_hour_logic::module::ModuleState::ActiveBody(body) => Some(body),
                     _ => None,
                 })
                 .unwrap();
@@ -411,7 +411,7 @@ fn supply_source_attacks_scan_on_the_ten_frame_cadence() {
 /// and online for the player (`okToPlayRadarEdgeSound`: past frame 0).
 #[test]
 fn a_brownout_sounds_the_buildings_and_the_radar() {
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_logic::fx_events::FxEvent;
     with_game(|list, ctx| {
         ctx.frame = 100;
         let fence = new_thing(list, ctx, b"PowerFence");

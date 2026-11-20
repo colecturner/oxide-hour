@@ -27,10 +27,10 @@ use crate::properties::{
     OBJECT_STATUS_SCRIPT_DISABLED, OBJECT_STATUS_SCRIPT_UNPOWERED, OBJECT_STATUS_SCRIPT_UNSELLABLE,
 };
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::special_power::{SpecialPowerTemplate, SPECIAL_POWER_NAMES};
-use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
+use oxide_hour_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::special_power::{SpecialPowerTemplate, SPECIAL_POWER_NAMES};
+use oxide_hour_data::upgrade::UPGRADE_TYPE_OBJECT;
 
 /// `DISABLED_UNMANNED`, `DISABLED_UNDERPOWERED` and `DISABLED_SUBDUED` as
 /// bits of `disabled_mask` (`DisabledType`'s order).
@@ -127,7 +127,7 @@ fn thing<'a>(
     ctx: &'a NewObjectContext<'_>,
     list: &ObjectList,
     object: usize,
-) -> &'a iron_dunes_data::thing::ThingTemplate {
+) -> &'a oxide_hour_data::thing::ThingTemplate {
     &ctx.things.templates[list.objects[object].template]
 }
 
@@ -1068,7 +1068,7 @@ fn build_hidden(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, t:
         .get(&t)
         .copied()
         .unwrap_or(ctx.things.templates[t].buildable);
-    match iron_dunes_data::thing::BUILDABLE_STATUS_NAMES.get(usize::from(buildable)) {
+    match oxide_hour_data::thing::BUILDABLE_STATUS_NAMES.get(usize::from(buildable)) {
         Some(&"No") => true,
         Some(&"Only_By_AI") => ctx.players.players[player].player_type != PlayerType::Computer,
         _ => false,
@@ -1355,7 +1355,7 @@ pub fn object_id(list: &ObjectList, object: usize) -> ObjectId {
 }
 
 /// The radius of the cursor decal `cursor` (into
-/// [`iron_dunes_data::command::RADIUS_CURSOR_NAMES`]) about `object`, as
+/// [`oxide_hour_data::command::RADIUS_CURSOR_NAMES`]) about `object`, as
 /// `InGameUI::setRadiusCursor` sizes it: the weapon in `slot`'s primary
 /// damage radius (with the object's bonuses), its scatter radius plus
 /// scatter target scalar, or its continue-attack range; the object's
@@ -1369,7 +1369,7 @@ pub fn radius_cursor_radius(
     slot: i32,
     power: Option<&SpecialPowerTemplate>,
 ) -> f32 {
-    use iron_dunes_data::command::RADIUS_CURSOR_NAMES;
+    use oxide_hour_data::command::RADIUS_CURSOR_NAMES;
     let name = RADIUS_CURSOR_NAMES.get(cursor).copied().unwrap_or("NONE");
     let weapon = || {
         let w = usize::try_from(slot)

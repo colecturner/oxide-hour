@@ -15,10 +15,10 @@
 //! These tests send the two frame infos through a [`Connection`] over
 //! loopback UDP and decode what arrives.
 
-use iron_dunes_net::command::{CommandIdGenerator, NetCommandBody, NetCommandMsg};
-use iron_dunes_net::connection::{Connection, User};
-use iron_dunes_net::packet::NetPacket;
-use iron_dunes_net::transport::Transport;
+use oxide_hour_net::command::{CommandIdGenerator, NetCommandBody, NetCommandMsg};
+use oxide_hour_net::connection::{Connection, User};
+use oxide_hour_net::packet::NetPacket;
+use oxide_hour_net::transport::Transport;
 
 const LOCALHOST: u32 = 0x7f00_0001;
 

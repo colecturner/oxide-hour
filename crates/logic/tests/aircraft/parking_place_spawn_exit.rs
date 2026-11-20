@@ -5,27 +5,27 @@
 // reserved but never used, as retail does. See
 // reference/ea-ParkingPlaceBehavior.cpp:719-858,
 // reference/ea-SpawnBehavior.cpp:604-750 and reference/ea-Object.cpp:2559-2582.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::ArtLibrary;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleState, TaxiMode};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{engine_ini_crc, LoadType};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::art::ArtLibrary;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleState, TaxiMode};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::parking_place::{
+use oxide_hour_logic::parking_place::{
     reserve_door_for_exit, unreserve_door_for_exit, ParkingExitDoor,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::spawn::Spawn;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::spawn::Spawn;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::cell::RefCell;
 use std::path::Path;
 
@@ -353,7 +353,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let mut list = ObjectList::default();
     let mut random = Random::new(1);
@@ -420,7 +420,7 @@ fn parking_state(
     list: &ObjectList,
     object: usize,
     module: usize,
-) -> &iron_dunes_logic::module::ParkingPlace {
+) -> &oxide_hour_logic::module::ParkingPlace {
     let ModuleState::ParkingPlace(state) = &list.objects[object].modules[module].state else {
         unreachable!("a parking place");
     };

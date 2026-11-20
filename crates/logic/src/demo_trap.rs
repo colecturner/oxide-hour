@@ -7,7 +7,7 @@ use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_data::module::DemoTrapUpdateModuleData;
+use oxide_hour_data::module::DemoTrapUpdateModuleData;
 use std::io;
 
 /// `OBJECT_STATUS_SOLD`.

@@ -6,7 +6,7 @@
 //! `MusicTrack`, `AudioEvent`, `DialogEvent`, `AudioSettings` and
 //! `MiscAudio` blocks.
 use crate::fields::{parse_audio_event_rts, parse_bit_string32, parse_duration_unsigned_int};
-use iron_dunes_formats::ini::{scan_int, scan_real, FieldParser, Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{scan_int, scan_real, FieldParser, Ini, IniResult, SEPS};
 use std::collections::HashMap;
 
 /// `theAudioPriorityNames`.

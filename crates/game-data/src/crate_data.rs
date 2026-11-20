@@ -8,8 +8,8 @@
 use crate::module::kind_of;
 use crate::player_template::VETERANCY_NAMES;
 use crate::science::{scan_science, ScienceStore, ScienceType, SCIENCE_INVALID};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::ini::{scan_real, FieldParser, Ini, IniErrorKind, IniResult};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::ini::{scan_real, FieldParser, Ini, IniErrorKind, IniResult};
 
 /// The template new `CrateData` blocks copy once it is defined.
 pub const DEFAULT_CRATE: &[u8] = b"DefaultCrate";

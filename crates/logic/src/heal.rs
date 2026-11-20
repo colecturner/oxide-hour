@@ -18,11 +18,11 @@ use crate::player::Relationship;
 use crate::propaganda::attempt_healing_from_sole_benefactor;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     AutoFindHealingUpdateModuleData, AutoHealBehaviorModuleData, CleanupHazardUpdateModuleData,
     PointDefenseLaserUpdateModuleData,
 };
-use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_ANTI_GROUND, WEAPON_BONUS_FIELD_NAMES};
+use oxide_hour_data::weapon::{WeaponTemplate, WEAPON_ANTI_GROUND, WEAPON_BONUS_FIELD_NAMES};
 use std::io;
 
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -532,7 +532,7 @@ pub(crate) fn update_cleanup_hazard(
         let state = crate::ai::ai(list, object, ai);
         if state.is_idle() || state.is_busy() {
             let [x, y, _] = list.objects[object].position;
-            if iron_dunes_core::fast_math::x87_hypot(x - h.pos[0], y - h.pos[1]) < 25.0 {
+            if oxide_hour_core::fast_math::x87_hypot(x - h.pos[0], y - h.pos[1]) < 25.0 {
                 let mut h = hazard(list, object, module);
                 h.move_range = 0.0;
                 set_hazard(list, object, module, h);
@@ -598,7 +598,7 @@ fn fire_at_hazard_when_ready(
         let fire_range = hazard_weapon_range(list, ctx, object, data);
         let [x, y, _] = list.objects[object].position;
         let [ox, oy, _] = list.objects[them].position;
-        if iron_dunes_core::fast_math::x87_hypot(x - ox, y - oy) < fire_range {
+        if oxide_hour_core::fast_math::x87_hypot(x - ox, y - oy) < fire_range {
             h.in_range = true;
         } else if h.in_range {
             h.next_scan_frames = ctx.random.inclusive_i32(0, 3);

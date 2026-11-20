@@ -6,26 +6,26 @@
 //! occupied non-immune garrison at one, but falls through to the armor
 //! estimate when the garrison is immune.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::weapon::WeaponTemplate;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::mood;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::weapon::WeaponTemplate;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::mood;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -737,7 +737,7 @@ fn a_garrisons_riders_fire_at_a_ground_position_only_in_range() {
 
         let far = [at[0] + 300.0, at[1], 0.0];
         assert!(!mood::is_able_to_use_weapon_against_position(list, ctx, rider, far).unwrap());
-        iron_dunes_logic::ai::group::group_attack_position(
+        oxide_hour_logic::ai::group::group_attack_position(
             list,
             ctx,
             &[bunker],
@@ -753,7 +753,7 @@ fn a_garrisons_riders_fire_at_a_ground_position_only_in_range() {
 
         let near = [at[0] + 50.0, at[1], 0.0];
         assert!(mood::is_able_to_use_weapon_against_position(list, ctx, rider, near).unwrap());
-        iron_dunes_logic::ai::group::group_attack_position(
+        oxide_hour_logic::ai::group::group_attack_position(
             list,
             ctx,
             &[bunker],

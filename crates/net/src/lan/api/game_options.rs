@@ -6,7 +6,7 @@
 //! The game options menu's lobby work (`LanGameOptionsMenu.cpp`): its init,
 //! the slot and map choices a player makes, and the host's Start button.
 
-use iron_dunes_formats::game_info::{SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
+use oxide_hour_formats::game_info::{SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
 
 use super::{LanApi, LanEvent, LanMenu, SystemMessage};
 use crate::lan::game_info::{slot_set_map_availability, slot_set_state};
@@ -38,7 +38,7 @@ impl LanApi {
                 let game = self.cur_mut();
                 game.slot_mut(0).color = prefs.color;
                 game.slot_mut(0).set_player_template(prefs.player_template);
-                game.slot_mut(0).nat_behavior = iron_dunes_formats::game_info::FIREWALL_TYPE_SIMPLE;
+                game.slot_mut(0).nat_behavior = oxide_hour_formats::game_info::FIREWALL_TYPE_SIMPLE;
                 game.set_map(&prefs.map, cache.as_deref());
                 game.info.starting_cash = prefs.starting_cash;
                 game.info.superweapon_restriction = u16::from(prefs.superweapon_restricted);

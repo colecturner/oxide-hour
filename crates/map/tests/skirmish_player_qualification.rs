@@ -1,10 +1,10 @@
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::{
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::{
     Condition, Parameter, Script, ScriptAction, ScriptGroup, ScriptList, ScriptTemplateKeys,
     THIS_TEAM,
 };
-use iron_dunes_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::script_templates::{action, condition, parameter};
 use std::io;
 
 const LABELS: &[&str] = &[

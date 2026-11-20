@@ -171,7 +171,7 @@ fn count_objects_by_template(
 
 fn kind_of_mask(name: &str) -> u128 {
     1u128
-        << iron_dunes_data::thing::KIND_OF_NAMES
+        << oxide_hour_data::thing::KIND_OF_NAMES
             .iter()
             .position(|kind| *kind == name)
             .expect("a KindOf name")

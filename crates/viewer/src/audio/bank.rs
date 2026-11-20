@@ -3,11 +3,11 @@
 //! `generatePlayInfo`, `adjustForLocalization`) and a cache of decoded
 //! files read through the game's file system.
 
-use iron_dunes_data::audio::{AudioEventInfo, AudioEvents, AudioType};
-use iron_dunes_formats::audio::{decode_wav, Pcm, WavError};
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::mp3::decode_mp3;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::audio::{AudioEventInfo, AudioEvents, AudioType};
+use oxide_hour_formats::audio::{decode_wav, Pcm, WavError};
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::mp3::decode_mp3;
+use oxide_hour_formats::vfs::FileSystem;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -183,7 +183,7 @@ pub struct Bank {
     fs: FileSystem,
     pub events: AudioEvents,
     /// `Eva::init`'s `Data\INI\Eva` definitions.
-    pub eva: iron_dunes_data::eva::Eva,
+    pub eva: oxide_hour_data::eva::Eva,
     /// Decoded files by archive path; `None` when missing or undecodable.
     cache: HashMap<Vec<u8>, Option<Arc<Pcm>>>,
     /// `m_playingAudioIndex` per event name.
@@ -203,7 +203,7 @@ impl Bank {
     /// Loads the audio INIs from `fs`, which the bank keeps for reading
     /// sound files.
     pub fn load(mut fs: FileSystem) -> Self {
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         for name in AUDIO_INIS {
             let mut bytes = Vec::new();
             if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
@@ -213,7 +213,7 @@ impl Bank {
             }
         }
         // Not in retail: the secret unit's own sounds, built into the
-        // program (`iron_dunes_formats::vfs::BUILTIN`), under names no game
+        // program (`oxide_hour_formats::vfs::BUILTIN`), under names no game
         // event uses.
         let mut bytes = Vec::new();
         if matches!(fs.copy(KAIJU_AUDIO, &mut bytes), Ok(Some(_))) {
@@ -433,7 +433,7 @@ impl Bank {
 /// `generateFilenamePrefix`: `AudioRoot\Folder\`, with the language's
 /// folder after it when `localized`.
 pub(crate) fn filename_prefix(
-    s: &iron_dunes_data::audio::AudioSettings,
+    s: &oxide_hour_data::audio::AudioSettings,
     sound_type: AudioType,
     localized: bool,
 ) -> Vec<u8> {
@@ -469,7 +469,7 @@ mod kaiju_tests {
         // Needs the game's install (its AudioSettings.ini names the sounds
         // folder); skipped without it.
         let Ok(fs) =
-            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+            oxide_hour_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };

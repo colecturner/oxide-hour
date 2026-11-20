@@ -2,24 +2,24 @@
 // `placeMinesAlongLine` on a real flat map: a box field lays its expanded
 // perimeter from the object's transform matrix, and `AlwaysCircular` keeps
 // the existing circular path.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::{GenerateMinefield, MinefieldGlobals};
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::{GenerateMinefield, MinefieldGlobals};
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::update_obj_values_from_map_properties;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::update_obj_values_from_map_properties;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionChina
@@ -364,7 +364,7 @@ fn rectangular_jitter_is_two_draws_before_the_orientation() {
                 let r = mine.rotation.expect("an aligned rotation");
                 assert_eq!(
                     mine.orientation,
-                    iron_dunes_core::fast_math::x87_atan2(r[1][0], r[0][0])
+                    oxide_hour_core::fast_math::x87_atan2(r[1][0], r[0][0])
                 );
                 assert!((mine.orientation - orient).abs() < 1e-6);
                 made += 1;

@@ -2,26 +2,26 @@
 // attacking with an anti-mine weapon and a goal object gains (or
 // refreshes) immunity instead of detonating the mine. A unit attacking
 // without an anti-mine weapon, or without a goal object, still detonates.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::minefield::{Minefield, MinefieldGlobals};
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::minefield::{Minefield, MinefieldGlobals};
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionChina
@@ -421,8 +421,8 @@ fn a_regenerating_mine_hit_past_zero_survives_at_its_minimum_health() {
                 .expect("a known name")
         };
         let info = body::DamageInfo {
-            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "EXPLOSION"),
-            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "NORMAL"),
+            damage_type: name(&oxide_hour_data::armor::DAMAGE_TYPE_NAMES, "EXPLOSION"),
+            death_type: name(&oxide_hour_data::armor::DEATH_NAMES, "NORMAL"),
             source: None,
             amount: 250.0,
             kill: false,
@@ -433,7 +433,7 @@ fn a_regenerating_mine_hit_past_zero_survives_at_its_minimum_health() {
         assert_eq!(body::health(&list.objects[mine]), 0.1);
         assert!(!list.objects[mine].effectively_dead, "the mine is not dead");
         assert_eq!(
-            list.objects[mine].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+            list.objects[mine].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
             0,
             "its DestroyDie did not run"
         );

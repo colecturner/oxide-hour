@@ -17,19 +17,19 @@ use crate::script_engine::ScriptEngine;
 use crate::team::{TeamFactory, MAX_GENERIC_SCRIPTS};
 use crate::terrain::{ground_height, to_angle, Bridge, BridgeInfo, TerrainBridge};
 use crate::upgrade::on_build_complete;
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::multiplayer::MultiplayerSettings;
-use iron_dunes_data::player_template::PlayerTemplateStore;
-use iron_dunes_data::thing::{ThingTemplate, KIND_OF_NAMES};
-use iron_dunes_map::map_object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::multiplayer::MultiplayerSettings;
+use oxide_hour_data::player_template::PlayerTemplateStore;
+use oxide_hour_data::thing::{ThingTemplate, KIND_OF_NAMES};
+use oxide_hour_map::map_object::{
     normalize_angle, MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
     FLAG_ROAD_POINT1, FLAG_ROAD_POINT2,
 };
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::skirmish_scripts::{merge_skirmish_scripts, parse_skirmish_scripts};
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::skirmish_scripts::{merge_skirmish_scripts, parse_skirmish_scripts};
 use std::io;
 
 /// `MAX_PLAYER_COUNT`: `SidesList::addSide` ignores further sides.
@@ -1034,11 +1034,11 @@ mod tests {
     use super::*;
     use crate::player::{AiKind, PlayerList, PlayerType};
     use crate::team::TeamFactory;
-    use iron_dunes_data::GameData;
-    use iron_dunes_formats::ini::LoadType;
-    use iron_dunes_map::script::{Parameter, Script, ScriptAction, ScriptList};
-    use iron_dunes_map::script_templates::parameter;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_data::GameData;
+    use oxide_hour_formats::ini::LoadType;
+    use oxide_hour_map::script::{Parameter, Script, ScriptAction, ScriptList};
+    use oxide_hour_map::script_templates::parameter;
+    use oxide_hour_map::terrain_logic::Waypoint;
 
     const TEMPLATES: &str = "\
 Science SCIENCE_America

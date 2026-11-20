@@ -133,7 +133,7 @@ pub fn point_scale(points: u32) -> f32 {
 /// `GlobalLanguage::adjustFontSize` (`Language.ini`'s
 /// `ResolutionFontAdjustment`, 0.7) on a screen `width` pixels wide.
 pub fn adjusted_point_scale(points: u32, width: f32) -> f32 {
-    let language = iron_dunes_data::language::GlobalLanguage::default();
+    let language = oxide_hour_data::language::GlobalLanguage::default();
     let points = language.adjust_font_size(points as i32, width as i32);
     point_scale(points.max(1) as u32)
 }

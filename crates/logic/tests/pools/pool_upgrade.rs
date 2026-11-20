@@ -1,16 +1,16 @@
 // `MaxHealthUpgrade`'s three stock change types, through a player upgrade
 // completed by `GrantUpgradeCreate` on a built object.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::upgrade::on_build_complete;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::upgrade::on_build_complete;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -140,7 +140,7 @@ fn a_completed_player_upgrade_applies_each_max_health_change_type() {
         armors: &data.armor,
         player_templates: &data.player_templates,
         body: body::BodyGlobals::new(&data.global_data),
-        minefield: iron_dunes_logic::minefield::MinefieldGlobals::new(&data.global_data),
+        minefield: oxide_hour_logic::minefield::MinefieldGlobals::new(&data.global_data),
         terrain: None,
         art: None,
     };

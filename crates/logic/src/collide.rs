@@ -17,17 +17,17 @@ use crate::object::{
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     CrateCollideModuleData, HijackerUpdateModuleData, ModuleData, MODULEINTERFACE_COLLIDE,
 };
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
+use oxide_hour_data::weapon::WeaponTemplate;
 /// `LEVEL_LAST`, heroic.
 const LEVEL_LAST: usize = 3;
 /// `DISABLED_HACKED`, the second entry of `DISABLED_NAMES`.
 const DISABLED_HACKED: usize = 1;
-use iron_dunes_data::thing::GeometryInfo;
+use oxide_hour_data::thing::GeometryInfo;
 use std::io;
 
 /// `OBJECT_STATUS_NO_COLLISIONS`.
@@ -131,7 +131,7 @@ fn diff_2d(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
 /// cosine as a `Real` but multiplies the sine straight off the x87 stack,
 /// unrounded, and adds two of the corners in its own order.
 fn rect_to_four_points(a: &CollideInfo) -> [[f32; 2]; 4] {
-    use iron_dunes_core::fast_math::{x87_cos, X87SinCosExt};
+    use oxide_hour_core::fast_math::{x87_cos, X87SinCosExt};
     let c = x87_cos(a.angle);
     let s = X87SinCosExt::new(a.angle);
     let exc = a.geom.major_radius * c;
@@ -163,8 +163,8 @@ fn test_rotated_points_against_rect(
     };
     // Retail (`0x51a460`) stores the cosine as a `Real` but keeps the
     // sine on the x87 stack, unrounded, for both products.
-    let c = iron_dunes_core::fast_math::x87_cos(-a.angle);
-    let s = iron_dunes_core::fast_math::X87SinCosExt::new(-a.angle);
+    let c = oxide_hour_core::fast_math::x87_cos(-a.angle);
+    let s = oxide_hour_core::fast_math::X87SinCosExt::new(-a.angle);
     let mul_s = |v: f32| s.mul_sin(v);
     for pt in pts {
         let x = pt[0] - a.position[0];
@@ -405,7 +405,7 @@ fn find_special_ability_update(
             .as_deref()
             .and_then(|name| ctx.special_powers.find(name))
             .is_some_and(|template| {
-                iron_dunes_data::special_power::SPECIAL_POWER_NAMES[template.power_type] == power
+                oxide_hour_data::special_power::SPECIAL_POWER_NAMES[template.power_type] == power
             })
     })
 }
@@ -479,8 +479,8 @@ fn squish_collide(
                 .expect("a known name")
         };
         let info = crate::body::DamageInfo {
-            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
-            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+            damage_type: name(&oxide_hour_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+            death_type: name(&oxide_hour_data::armor::DEATH_NAMES, "CRUSHED"),
             kill: false,
             source: Some(other),
             amount: HUGE_DAMAGE_AMOUNT,
@@ -718,7 +718,7 @@ fn module_would_like_to_collide_with(
 /// `VeterancyCrateCollide::getLevelsToGain`.
 fn veterancy_levels_to_gain(
     me: &crate::object::Object,
-    d: &iron_dunes_data::module::VeterancyCrateCollideModuleData,
+    d: &oxide_hour_data::module::VeterancyCrateCollideModuleData,
 ) -> usize {
     if d.adds_owner_veterancy {
         me.veterancy_level
@@ -735,7 +735,7 @@ fn execute_veterancy_crate(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
-    d: &iron_dunes_data::module::VeterancyCrateCollideModuleData,
+    d: &oxide_hour_data::module::VeterancyCrateCollideModuleData,
 ) -> io::Result<bool> {
     let goal = crate::pathfind::ai_module(list, object).and_then(|m| {
         match &list.objects[object].modules[m].state {
@@ -1146,7 +1146,7 @@ fn salvage_eligible_for_level(list: &ObjectList, ctx: &NewObjectContext<'_>, oth
 /// `SalvageCrateCollide::testWeaponChance`: a certain chance draws nothing.
 fn salvage_test_weapon_chance(
     ctx: &mut NewObjectContext<'_>,
-    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+    d: &oxide_hour_data::module::SalvageCrateCollideModuleData,
 ) -> bool {
     d.weapon_chance == 1.0 || ctx.random.real_f32(0.0, 1.0) < d.weapon_chance
 }
@@ -1154,7 +1154,7 @@ fn salvage_test_weapon_chance(
 /// `SalvageCrateCollide::testLevelChance`: a certain chance draws nothing.
 fn salvage_test_level_chance(
     ctx: &mut NewObjectContext<'_>,
-    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+    d: &oxide_hour_data::module::SalvageCrateCollideModuleData,
 ) -> bool {
     d.level_chance == 1.0 || ctx.random.real_f32(0.0, 1.0) < d.level_chance
 }
@@ -1203,7 +1203,7 @@ fn salvage_do_money(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     other: usize,
-    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+    d: &oxide_hour_data::module::SalvageCrateCollideModuleData,
 ) {
     let money = if d.minimum_money != d.maximum_money {
         ctx.random.inclusive_i32(d.minimum_money, d.maximum_money)
@@ -1225,7 +1225,7 @@ fn execute_salvage_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     other: usize,
-    d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
+    d: &oxide_hour_data::module::SalvageCrateCollideModuleData,
 ) -> io::Result<bool> {
     // Each branch's pickup sound on the picker; a level gain's is its
     // promotion's.
@@ -1259,7 +1259,7 @@ fn execute_unit_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     other: usize,
-    d: &iron_dunes_data::module::UnitCrateCollideModuleData,
+    d: &oxide_hour_data::module::UnitCrateCollideModuleData,
 ) -> io::Result<bool> {
     let Some(template) = ctx.things.find_index(&d.unit_type) else {
         return Ok(false);
@@ -1342,7 +1342,7 @@ fn execute_sabotage_supply_center_crate(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
-    d: &iron_dunes_data::module::SabotageSupplyCenterCrateCollideModuleData,
+    d: &oxide_hour_data::module::SabotageSupplyCenterCrateCollideModuleData,
 ) -> io::Result<bool> {
     if let Some(module) = crate::pathfind::ai_module(list, object) {
         if crate_goal_object(list, object, module) != list.objects[other].id {
@@ -1373,7 +1373,7 @@ fn execute_sabotage_power_plant_crate(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
-    d: &iron_dunes_data::module::SabotagePowerPlantCrateCollideModuleData,
+    d: &oxide_hour_data::module::SabotagePowerPlantCrateCollideModuleData,
 ) -> io::Result<bool> {
     if let Some(module) = crate::pathfind::ai_module(list, object) {
         if crate_goal_object(list, object, module) != list.objects[other].id {
@@ -1398,7 +1398,7 @@ fn execute_sabotage_internet_center_crate(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
-    d: &iron_dunes_data::module::SabotageInternetCenterCrateCollideModuleData,
+    d: &oxide_hour_data::module::SabotageInternetCenterCrateCollideModuleData,
 ) -> io::Result<bool> {
     if let Some(module) = crate::pathfind::ai_module(list, object) {
         if crate_goal_object(list, object, module) != list.objects[other].id {
@@ -1423,7 +1423,7 @@ fn execute_sabotage_internet_center_crate(
         })
         .collect();
     for center in centers {
-        let updates: Vec<(usize, iron_dunes_data::module::SpyVisionUpdateModuleData)> =
+        let updates: Vec<(usize, oxide_hour_data::module::SpyVisionUpdateModuleData)> =
             (0..list.objects[center].modules.len())
                 .filter_map(|module| {
                     match crate::upgrade::module_data(list, ctx, center, module)? {
@@ -1456,7 +1456,7 @@ fn execute_sabotage_military_factory_crate(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
-    d: &iron_dunes_data::module::SabotageMilitaryFactoryCrateCollideModuleData,
+    d: &oxide_hour_data::module::SabotageMilitaryFactoryCrateCollideModuleData,
 ) -> io::Result<bool> {
     if let Some(module) = crate::pathfind::ai_module(list, object) {
         if crate_goal_object(list, object, module) != list.objects[other].id {
@@ -1479,7 +1479,7 @@ fn execute_sabotage_supply_dropzone_crate(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     other: usize,
-    d: &iron_dunes_data::module::SabotageSupplyDropzoneCrateCollideModuleData,
+    d: &oxide_hour_data::module::SabotageSupplyDropzoneCrateCollideModuleData,
 ) -> io::Result<bool> {
     if let Some(module) = crate::pathfind::ai_module(list, object) {
         if crate_goal_object(list, object, module) != list.objects[other].id {
@@ -1551,8 +1551,8 @@ fn execute_sabotage_fake_building_crate(
             .expect("a known name")
     };
     let info = crate::body::DamageInfo {
-        damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "UNRESISTABLE"),
-        death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "DETONATED"),
+        damage_type: name(&oxide_hour_data::armor::DAMAGE_TYPE_NAMES, "UNRESISTABLE"),
+        death_type: name(&oxide_hour_data::armor::DEATH_NAMES, "DETONATED"),
         source: Some(object),
         amount: crate::body::max_health(&list.objects[other]),
         kill: false,
@@ -1591,10 +1591,10 @@ fn self_reloading_single_shot(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
-    template: &iron_dunes_data::weapon::WeaponTemplate,
+    template: &oxide_hour_data::weapon::WeaponTemplate,
 ) -> io::Result<bool> {
     if template.clip_size != 1
-        || iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] != "YES"
+        || oxide_hour_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] != "YES"
     {
         return Ok(false);
     }
@@ -1695,7 +1695,7 @@ fn assist_attack(
     object: usize,
     requesting: usize,
     victim: usize,
-    d: &iron_dunes_data::module::AssistedTargetingUpdateModuleData,
+    d: &oxide_hour_data::module::AssistedTargetingUpdateModuleData,
 ) -> io::Result<()> {
     let Some(ai) = crate::pathfind::ai_module(list, object) else {
         return Ok(());
@@ -2250,7 +2250,7 @@ mod tests {
     /// they agree for every registered behavior.
     #[test]
     fn a_behavior_collides_by_its_interface_exactly_when_its_name_says_so() {
-        use iron_dunes_data::module::{ModuleType, MODULES};
+        use oxide_hour_data::module::{ModuleType, MODULES};
         for module in MODULES {
             if module.module_type == ModuleType::Behavior {
                 assert_eq!(

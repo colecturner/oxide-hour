@@ -8,28 +8,28 @@
 // name.
 // The references are RailroadGuideAIUpdate.cpp's `FindPosByPathDistance`,
 // `disembark` and `updatePositionTrackDistance`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::railroad::{ConductorState, Railroad, TrackPoint, TrainTrack};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::update::{Phase, UpdateRef};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::railroad::{ConductorState, Railroad, TrackPoint, TrainTrack};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::update::{Phase, UpdateRef};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::rc::Rc;
 
 const OBJECTS: &str = "\
@@ -427,14 +427,14 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     match &list.objects[object].modules[ai_module(list, object)].state {
         ModuleState::Ai(state) => state,
         _ => unreachable!("an AI module"),
     }
 }
 
-fn exit_goal(list: &ObjectList, object: usize) -> Option<iron_dunes_logic::object::ObjectId> {
+fn exit_goal(list: &ObjectList, object: usize) -> Option<oxide_hour_logic::object::ObjectId> {
     match ai_state(list, object).machine.as_ref()?.state {
         AiStateId::Exit { goal } => Some(goal),
         _ => None,
@@ -745,8 +745,8 @@ fn a_slope_car_takes_the_ground_height_and_a_tunnel_car_keeps_its_height() {
 /// rebuilds it from the saved anchor, as `loadPostProcess` does.
 #[test]
 fn a_save_keeps_the_train_and_rebuilds_its_track_from_the_anchor() {
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
-    use iron_dunes_logic::module_xfer::{module_xfer, ModuleXferArgs};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_logic::module_xfer::{module_xfer, ModuleXferArgs};
     use std::io::Cursor;
     with_game(0, |list, ctx, team| {
         let locomotive = spawn(list, ctx, b"TrainLocomotive", team, [0.0, 0.0, 0.0]);

@@ -10,9 +10,9 @@ use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{activation_masks, controlling_player};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_data::module::{FireOclAfterWeaponCooldownUpdateModuleData, UpgradeMuxData};
-use iron_dunes_data::upgrade::UpgradeCenter;
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_data::module::{FireOclAfterWeaponCooldownUpdateModuleData, UpgradeMuxData};
+use oxide_hour_data::upgrade::UpgradeCenter;
 use std::io;
 
 /// `SECONDS_PER_LOGICFRAME_REAL`.

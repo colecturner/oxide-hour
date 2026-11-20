@@ -13,15 +13,15 @@ use crate::partition::real_to_int_ceil;
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data, template_mask};
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::module::{
+use oxide_hour_core::fast_math::{fast_float2long_round, fast_float_floor};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_data::module::{
     GenerateMinefieldBehaviorModuleData, MinefieldBehaviorModuleData, ModuleData,
 };
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_data::weapon::WEAPON_ANTI_MINE;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_data::weapon::WEAPON_ANTI_MINE;
 use std::io;
 
 const PI: f32 = std::f32::consts::PI;
@@ -62,7 +62,7 @@ pub struct MinefieldGlobals {
     /// `m_maxLineBuildObjects`: the most objects a line build tiles.
     pub max_line_build_objects: i32,
     /// `m_weaponBonusSet`.
-    pub weapon_bonus_set: iron_dunes_data::weapon::WeaponBonusSet,
+    pub weapon_bonus_set: oxide_hour_data::weapon::WeaponBonusSet,
     /// `m_historicDamageLimit`, in frames.
     pub historic_damage_limit: u32,
 }
@@ -999,14 +999,14 @@ fn place_mines_around_circle(
     let mut angle = 0.0f32;
     while angle < angle_lim {
         let x = pos[0]
-            + iron_dunes_core::fast_math::x87_mul_ext(
+            + oxide_hour_core::fast_math::x87_mul_ext(
                 radius,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
             );
         let y = pos[1]
-            + iron_dunes_core::fast_math::x87_mul_ext(
+            + oxide_hour_core::fast_math::x87_mul_ext(
                 radius,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
             );
         let mut pt = [x, y, ground_height(ctx.terrain, x, y)];
         // offsetBySmallRandomAmount.

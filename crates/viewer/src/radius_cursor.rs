@@ -9,7 +9,7 @@
 //!   `RadiusDecalTemplate`, one per `RadiusCursorType`.
 //! - A command button's `RadiusCursorType` picks one; its radius comes from
 //!   the source object's weapon, guard range or the special power
-//!   ([`iron_dunes_logic::client_action::radius_cursor_radius`]); none is
+//!   ([`oxide_hour_logic::client_action::radius_cursor_radius`]); none is
 //!   drawn at radius 0 or with no texture.
 //! - `RadiusDecalTemplate::createRadiusDecal`: a world-aligned decal
 //!   `radius * 2` square, its colour the template's, or the owner's player
@@ -24,12 +24,12 @@
 use crate::context::Pending;
 use crate::render3d::{Decal, DecalBlend};
 use crate::visuals::{queue_decal, ProjectedDecal};
-use iron_dunes_data::command::RADIUS_CURSOR_NAMES;
-use iron_dunes_data::radius_decal::{self, RadiusDecalTemplate, SHADOW_ALPHA_DECAL};
-use iron_dunes_formats::ini::{Ini, IniErrorKind, LoadType};
-use iron_dunes_logic::client_action::radius_cursor_radius;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_map::height_map::WorldHeightMap;
+use oxide_hour_data::command::RADIUS_CURSOR_NAMES;
+use oxide_hour_data::radius_decal::{self, RadiusDecalTemplate, SHADOW_ALPHA_DECAL};
+use oxide_hour_formats::ini::{Ini, IniErrorKind, LoadType};
+use oxide_hour_logic::client_action::radius_cursor_radius;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_map::height_map::WorldHeightMap;
 
 /// `InGameUI`'s field naming each `RadiusCursorType`'s template
 /// (`TheInGameUIFieldParseTable`).
@@ -102,7 +102,7 @@ pub fn parse(text: &[u8]) -> Result<Templates, String> {
 
 /// `Data\INI\InGameUI.ini`'s templates; none (every cursor empty) when
 /// the file is missing or does not parse.
-pub fn load(fs: &mut iron_dunes_formats::vfs::FileSystem) -> Templates {
+pub fn load(fs: &mut oxide_hour_formats::vfs::FileSystem) -> Templates {
     let mut text = Vec::new();
     let parsed = match fs.copy(b"Data\\INI\\InGameUI.ini", &mut text) {
         Ok(Some(_)) => parse(&text),
@@ -219,7 +219,7 @@ pub fn for_pending(
         return None;
     }
     let object = list.find(pending.source)?;
-    let player = iron_dunes_logic::client::controlling_player(list, ctx, object);
+    let player = oxide_hour_logic::client::controlling_player(list, ctx, object);
     let power = button
         .special_power
         .as_deref()

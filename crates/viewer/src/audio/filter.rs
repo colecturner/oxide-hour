@@ -4,9 +4,9 @@
 //! sounds from cells the local player has not cleared are culled).
 
 use super::bank::{ST_ALLIES, ST_ENEMIES, ST_EVERYONE, ST_PLAYER, ST_UI};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::player::Relationship;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_logic::player::Relationship;
 use std::collections::HashMap;
 
 /// Answers whether a world position is `CELLSHROUD_CLEAR` for the local

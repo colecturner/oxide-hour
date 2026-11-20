@@ -5,22 +5,22 @@
 //! units. With both conditions, an object counted by `hasAnyObjects` keeps a
 //! player alive.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{
     GameMode, NewGameContext, PlayerList, Relationship, MAX_PLAYER_COUNT, VICTORY_NOBUILDINGS,
     VICTORY_NOUNITS,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const GAME: &str = "\
 PlayerTemplate FactionAmerica
@@ -346,7 +346,7 @@ fn the_single_alliance_and_end_frame_are_set_before_eliminating_the_last_enemy()
         assert!(!ctx.players.players[enemy].is_player_dead);
 
         let end_frame = ctx.frame;
-        iron_dunes_logic::destroy::destroy_object(list, ctx, enemy_center).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, enemy_center).unwrap();
         update_objects(list, ctx).unwrap();
 
         assert!(ctx.players.single_alliance_remaining);
@@ -450,7 +450,7 @@ fn a_second_new_game_clears_stale_team_relationship_overrides() {
 /// is marked defeated, and an observer sees only the allied defeat.
 #[test]
 fn the_local_victory_queries_follow_the_single_alliance() {
-    use iron_dunes_logic::frame::{
+    use oxide_hour_logic::frame::{
         is_local_allied_defeat, is_local_allied_victory, is_local_defeat,
     };
     let mut game = Fixture::new();
@@ -470,7 +470,7 @@ fn the_local_victory_queries_follow_the_single_alliance() {
         assert!(!is_local_defeat(ctx));
         assert!(!ctx.players.local_player_defeated);
 
-        iron_dunes_logic::destroy::destroy_object(list, ctx, enemy_center).unwrap();
+        oxide_hour_logic::destroy::destroy_object(list, ctx, enemy_center).unwrap();
         update_objects(list, ctx).unwrap();
         assert!(ctx.players.single_alliance_remaining);
         // The eliminated local player's alliance lost.

@@ -4,7 +4,7 @@
     tools/compare_retail.py [--hud | --shell] <retail.png> <port.png> <out prefix>
 
 Both images are the same size (tools/retail_screenshots.sh and
-`iron-dunes-viewer watch3d --retail-view --size WxH`). Retail's HUD (the
+`oxide-hour-viewer watch3d --retail-view --size WxH`). Retail's HUD (the
 control bar, the replay's player list and counters) is masked out. Both
 are box-filtered down by SCALE (4) first, so that sub-pixel offsets and
 fine texture grain do not dominate, then split into 8x8 windows (32x32
@@ -22,7 +22,7 @@ HUD) are also scored on their own, as "HUD SSIM", next to the 3D view's
 "view SSIM".
 
 --shell compares the shell's menus (tools/retail_shell_screenshots.sh and
-`iron-dunes-viewer play --shell-script`): the whole screen but the top
+`oxide-hour-viewer play --shell-script`): the whole screen but the top
 strip of retail's counters is scored.
 
 Writes <out prefix>-side.png (retail | port | SSIM heat map, dark where

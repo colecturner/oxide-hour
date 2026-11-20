@@ -591,7 +591,7 @@ pub(super) fn open_is_valid_for_rider(
     ctx: &NewObjectContext<'_>,
     container: usize,
     rider: usize,
-    open: &iron_dunes_data::module::OpenContainModuleData,
+    open: &oxide_hour_data::module::OpenContainModuleData,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[rider].template];
     if thing.kind_of & open.allow_inside_kind_of == 0

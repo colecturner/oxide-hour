@@ -20,7 +20,7 @@
 //! Counting the enumerators from the `= 1000` marker gives 1068, 1074, 1092
 //! and 1095 for the move, stop, replay camera and logic CRC.
 use crate::object::ObjectId;
-use iron_dunes_formats::ini::XferCrc;
+use oxide_hour_formats::ini::XferCrc;
 use std::collections::VecDeque;
 
 /// `MSG_CLEAR_GAME_DATA`.

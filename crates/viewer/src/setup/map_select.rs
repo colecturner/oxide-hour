@@ -51,7 +51,7 @@ impl Setup {
             .as_mut()
             .is_some_and(|fs| matches!(fs.copy(tga.as_bytes(), &mut bytes), Ok(Some(_))));
         let picture = found
-            .then(|| iron_dunes_formats::texture::decode_tga(&bytes).ok())
+            .then(|| oxide_hour_formats::texture::decode_tga(&bytes).ok())
             .flatten()
             .map(|rgba| {
                 let (w, h) = (rgba.width, rgba.height);

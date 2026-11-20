@@ -14,14 +14,14 @@ use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_S
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use crate::upgrade::{PlayerUpgrade, UpgradeMask};
 use crate::weapon::set_weapon_bonus_condition;
-use iron_dunes_core::dict::Dict;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
-use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
-use iron_dunes_data::rank::RankStore;
-use iron_dunes_data::science::ScienceType;
-use iron_dunes_data::thing::{ThingFactory, KIND_OF_NAMES};
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::Dict;
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
+use oxide_hour_data::player_template::{PlayerTemplate, PlayerTemplateStore};
+use oxide_hour_data::rank::RankStore;
+use oxide_hour_data::science::ScienceType;
+use oxide_hour_data::thing::{ThingFactory, KIND_OF_NAMES};
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -189,7 +189,7 @@ impl Default for BattlePlanBonuses {
 const ALL_PLANS: i32 = 1_000_000;
 
 /// `WEAPONBONUSCONDITION_BATTLEPLAN_*`, by their indices in
-/// [`iron_dunes_data::weapon::WEAPON_BONUS_NAMES`].
+/// [`oxide_hour_data::weapon::WEAPON_BONUS_NAMES`].
 const BATTLEPLAN_BOMBARDMENT: u32 = 1 << 12;
 const BATTLEPLAN_HOLDTHELINE: u32 = 1 << 13;
 const BATTLEPLAN_SEARCHANDDESTROY: u32 = 1 << 14;
@@ -686,10 +686,10 @@ impl Player {
     /// points.
     pub(crate) fn is_capable_of_purchasing_science(
         &self,
-        store: &iron_dunes_data::science::ScienceStore,
+        store: &oxide_hour_data::science::ScienceStore,
         science: ScienceType,
     ) -> bool {
-        if science == iron_dunes_data::science::SCIENCE_INVALID || self.has_science(science) {
+        if science == oxide_hour_data::science::SCIENCE_INVALID || self.has_science(science) {
             return false;
         }
         if self.sciences_disabled.contains(&science) || self.sciences_hidden.contains(&science) {
@@ -1769,9 +1769,9 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_core::dict::DictValue;
-    use iron_dunes_data::GameData;
-    use iron_dunes_formats::ini::LoadType;
+    use oxide_hour_core::dict::DictValue;
+    use oxide_hour_data::GameData;
+    use oxide_hour_formats::ini::LoadType;
 
     /// `initFromDict`'s skirmish branch stores `skirmishDifficulty` on the
     /// player's AI (`reference/ea-Player.cpp:908-917`), where

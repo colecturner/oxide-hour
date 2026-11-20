@@ -5,9 +5,9 @@
 
 use std::time::Instant;
 
-use iron_dunes_formats::ini::engine_ini_crc;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{content_crc, lan_checksums};
+use oxide_hour_formats::ini::engine_ini_crc;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{content_crc, lan_checksums};
 
 #[test]
 fn checksums_of_the_install_are_stable() {

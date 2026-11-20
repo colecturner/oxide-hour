@@ -34,12 +34,12 @@ pub(super) fn run_logic(
     // The replay's map, for its map.ini's weather.
     let real_map = std::fs::read(&args.replay)
         .ok()
-        .and_then(|bytes| iron_dunes_formats::replay::parse_replay_header(&bytes).ok())
+        .and_then(|bytes| oxide_hour_formats::replay::parse_replay_header(&bytes).ok())
         .and_then(|header| header.game_info)
         .and_then(|info| {
-            iron_dunes_formats::vfs::portable_map_path_to_real_map_path(
+            oxide_hour_formats::vfs::portable_map_path_to_real_map_path(
                 &info.map,
-                iron_dunes_formats::vfs::USER_MAP_DIR,
+                oxide_hour_formats::vfs::USER_MAP_DIR,
             )
         });
     let mut audio = crate::audio::start_for_watch(&paths, args.audio, args.audio_wav.clone());
@@ -58,7 +58,7 @@ pub(super) fn run_logic(
     );
     let mut player = args.player;
     // The recorder's slot, whose start position a retail replay looks at.
-    let local_slot = iron_dunes_formats::replay::parse_replay(&std::fs::read(&args.replay)?)?
+    let local_slot = oxide_hour_formats::replay::parse_replay(&std::fs::read(&args.replay)?)?
         .header
         .local_player_index;
     let options = ReplayOptions {

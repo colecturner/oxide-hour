@@ -31,10 +31,10 @@ use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::player::{PlayerType, Relationship};
 use crate::upgrade::{controlling_player, module_data};
 use crate::weapon::{compute_bonus, Weapon, WeaponStatus, BONUS_DAMAGE, BONUS_RANGE};
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_data::weapon::{
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_data::weapon::{
     WeaponBonus, WeaponTemplate, WEAPON_ANTI_AIRBORNE_INFANTRY, WEAPON_ANTI_AIRBORNE_VEHICLE,
     WEAPON_ANTI_BALLISTIC_MISSILE, WEAPON_ANTI_GROUND, WEAPON_ANTI_MINE, WEAPON_ANTI_PARACHUTE,
     WEAPON_ANTI_PROJECTILE, WEAPON_ANTI_SMALL_MISSILE, WEAPON_RELOAD_NAMES,
@@ -1175,7 +1175,7 @@ pub(super) fn is_within_target_pitch(
     } else {
         (v.geometry.height, 0.0)
     };
-    let atan2 = |y: f32, x: f32| iron_dunes_core::fast_math::x87_atan2(y, x);
+    let atan2 = |y: f32, x: f32| oxide_hour_core::fast_math::x87_atan2(y, x);
     let (lo, hi) = (weapon.min_target_pitch, weapon.max_target_pitch);
     // Both pitches are pure, so the max pitch is only computed when the min
     // pitch alone does not settle the answer.

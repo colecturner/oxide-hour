@@ -1,21 +1,21 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Not in retail: the port's secret unit (`iron_dunes_logic::kaiju`). A
+//! Not in retail: the port's secret unit (`oxide_hour_logic::kaiju`). A
 //! summon makes one Tectonyx for its human sender; a game without one
 //! never loads the unit's templates; and a snapshot of a game that
 //! summoned (a save, a rejoin's or a resync's) loads into a game that did
 //! not and runs on with the same CRC every frame.
 
-use iron_dunes_logic::kaiju::{KaijuState, TEMPLATE};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_tools::bot::summon_kaiju;
-use iron_dunes_tools::headless::{
+use oxide_hour_logic::kaiju::{KaijuState, TEMPLATE};
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_tools::bot::summon_kaiju;
+use oxide_hour_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, SkirmishOptions,
 };
-use iron_dunes_tools::kaiju::{kaiju_armed, summon_message, KaijuGame};
-use iron_dunes_tools::logic_snapshot::LogicSnapshot;
-use iron_dunes_tools::save_game::{load_logic, logic_blocks, SaveGame};
+use oxide_hour_tools::kaiju::{kaiju_armed, summon_message, KaijuGame};
+use oxide_hour_tools::logic_snapshot::LogicSnapshot;
+use oxide_hour_tools::save_game::{load_logic, logic_blocks, SaveGame};
 use std::io;
 use std::path::PathBuf;
 
@@ -26,7 +26,7 @@ fn opt_in_install() -> Option<InstallPaths> {
     };
     let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
     // `IRON_DUNES_MOD_DIR` runs these in ShockWave too.
-    let profile = iron_dunes_tools::headless::profile_from_env().expect("the content profile");
+    let profile = oxide_hour_tools::headless::profile_from_env().expect("the content profile");
     Some(InstallPaths::new(PathBuf::from(game), base).with_profile(profile))
 }
 
@@ -43,14 +43,14 @@ fn options(frames: u32) -> SkirmishOptions {
 }
 
 fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
-    iron_dunes_logic::logic_crc::logic_crc(
+    oxide_hour_logic::logic_crc::logic_crc(
         list,
         ctx.weapons,
         ctx.random,
         ctx.players,
         ctx.ai_data,
         &[],
-        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+        &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
     )
 }
 
@@ -75,7 +75,7 @@ const SUMMON: u32 = 300;
 
 #[test]
 fn only_port_games_offer_the_summon() {
-    use iron_dunes_net::profile::{Capabilities, CAP_KAIJU};
+    use oxide_hour_net::profile::{Capabilities, CAP_KAIJU};
     assert!(kaiju_armed(KaijuGame::Skirmish));
     assert!(kaiju_armed(KaijuGame::Lan(Capabilities::LOCAL)));
     // A retail peer advertises nothing, so the shared set is empty.
@@ -179,14 +179,14 @@ fn a_summon_is_deterministic_and_stays_in_its_game() -> io::Result<()> {
 }
 
 /// When [`order_breath`] runs: once the unit has come up out of the ground.
-const BREATH: u32 = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 10;
+const BREATH: u32 = SUMMON + oxide_hour_logic::kaiju::EMERGE_FRAMES + 10;
 
 /// An enemy Crusader 170 east of the Tectonyx, inside the breath's range
 /// and outside the stomp's, and the human's order to attack it. Its id.
 fn order_breath(frame: &mut LiveFrame<'_, '_>) -> io::Result<ObjectId> {
-    use iron_dunes_logic::command_list::GameMessage;
-    use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-    use iron_dunes_logic::object::{new_object, set_position};
+    use oxide_hour_logic::command_list::GameMessage;
+    use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+    use oxide_hour_logic::object::{new_object, set_position};
     const MSG_DO_ATTACK_OBJECT: i32 = 1059;
     let (_, kj) = tectonyxes(frame)[0];
     let p = frame.list.objects[kj].position;
@@ -336,7 +336,7 @@ fn a_snapshot_around_a_summon_loads_into_a_game_without_one() -> io::Result<()> 
         let (straight, save, snapshot) = straight_run(&paths, at, end, breath)?;
         assert!(!snapshot.is_empty());
         assert_eq!(
-            iron_dunes_logic::snapshot::kaiju_attempted(&snapshot)?,
+            oxide_hour_logic::snapshot::kaiju_attempted(&snapshot)?,
             at > SUMMON
         );
         for take in [Take::Save, Take::Snapshot] {
@@ -363,7 +363,7 @@ fn a_snapshot_around_a_summon_loads_into_a_game_without_one() -> io::Result<()> 
 /// Twice the same.
 #[test]
 fn the_breath_builds_for_three_pulses_then_the_finale_sends_the_nuke() -> io::Result<()> {
-    use iron_dunes_logic::body::health;
+    use oxide_hour_logic::body::health;
     use std::collections::BTreeMap;
     let Some(paths) = opt_in_install() else {
         return Ok(());
@@ -374,7 +374,7 @@ fn the_breath_builds_for_three_pulses_then_the_finale_sends_the_nuke() -> io::Re
         b"IronDunes_TectonyxBreathFinaleBeam",
     ];
     const SHELL: &[u8] = b"IronDunes_TectonyxNukeShell";
-    let preattack = iron_dunes_logic::art::condition_bit("PREATTACK_A");
+    let preattack = oxide_hour_logic::art::condition_bit("PREATTACK_A");
     let mut runs = Vec::new();
     for _ in 0..2 {
         let mut crcs = Vec::new();
@@ -474,14 +474,14 @@ fn the_breath_builds_for_three_pulses_then_the_finale_sends_the_nuke() -> io::Re
 /// itself again and finds the Crusader.
 #[test]
 fn a_tectonyx_comes_up_out_of_the_ground_before_it_can_act() -> io::Result<()> {
-    use iron_dunes_logic::body::health;
-    use iron_dunes_logic::kaiju::EMERGE_FRAMES;
+    use oxide_hour_logic::body::health;
+    use oxide_hour_logic::kaiju::EMERGE_FRAMES;
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
-    let user_1 = iron_dunes_logic::art::condition_bit("USER_1");
+    let user_1 = oxide_hour_logic::art::condition_bit("USER_1");
     const UNSELECTABLE_MASKED: u128 = (1 << 4) | (1 << 22);
-    let held = 1u32 << iron_dunes_data::module::DISABLED_HELD;
+    let held = 1u32 << oxide_hour_data::module::DISABLED_HELD;
     let mut states = Vec::new();
     let mut crusader = None;
     let mut crusader_health = Vec::new();
@@ -533,7 +533,7 @@ fn a_tectonyx_comes_up_out_of_the_ground_before_it_can_act() -> io::Result<()> {
 
 /// An enemy Crusader `dist` east of the human's Tectonyx, with no order.
 fn enemy_crusader(frame: &mut LiveFrame<'_, '_>, dist: f32) -> io::Result<ObjectId> {
-    use iron_dunes_logic::object::{new_object, set_position};
+    use oxide_hour_logic::object::{new_object, set_position};
     let (_, kj) = tectonyxes(frame)[0];
     let p = frame.list.objects[kj].position;
     let template = frame
@@ -553,11 +553,11 @@ fn enemy_crusader(frame: &mut LiveFrame<'_, '_>, dist: f32) -> io::Result<Object
 /// 30% is 18.
 #[test]
 fn an_idle_tectonyx_acquires_a_crusader_and_takes_its_fire() -> io::Result<()> {
-    use iron_dunes_logic::body::health;
+    use oxide_hour_logic::body::health;
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
-    let place = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 30;
+    let place = SUMMON + oxide_hour_logic::kaiju::EMERGE_FRAMES + 30;
     let end = place + 300;
     let mut kj_health = Vec::new();
     let mut crusader = None;
@@ -602,7 +602,7 @@ fn an_idle_tectonyx_acquires_a_crusader_and_takes_its_fire() -> io::Result<()> {
 /// of its 40, the idle Tectonyx never closed and never fired again.
 #[test]
 fn a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks() -> io::Result<()> {
-    use iron_dunes_logic::object::{new_object, set_position};
+    use oxide_hour_logic::object::{new_object, set_position};
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
@@ -619,7 +619,7 @@ fn a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks() -> io::Result<()> {
         (b"AmericaInfantryRanger", 63.0, 121.0),
         (b"AmericaInfantryRanger", 75.0, 115.0),
     ];
-    let place = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 10;
+    let place = SUMMON + oxide_hour_logic::kaiju::EMERGE_FRAMES + 10;
     let end = place + 900;
     let mut pulses = std::collections::BTreeSet::new();
     let summary = run_skirmish(&paths, &options(end), |frame| {
@@ -628,8 +628,8 @@ fn a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks() -> io::Result<()> {
             assert!(summon_kaiju(frame, KaijuGame::Skirmish));
         }
         if now == place {
-            use iron_dunes_logic::command_list::GameMessage;
-            use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+            use oxide_hour_logic::command_list::GameMessage;
+            use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
             let (_, kj) = tectonyxes(frame)[0];
             let p = frame.list.objects[kj].position;
             let team = frame.ctx.players.players[frame.computer].default_team;
@@ -665,17 +665,17 @@ fn a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks() -> io::Result<()> {
 }
 
 /// When the power tests act: once the unit has come up.
-const READY: u32 = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 5;
+const READY: u32 = SUMMON + oxide_hour_logic::kaiju::EMERGE_FRAMES + 5;
 
 /// The human selects its Tectonyx and uses `power`, at `at` or without a
 /// target, as the control bar sends it (`MSG_DO_SPECIAL_POWER` and
 /// `MSG_DO_SPECIAL_POWER_AT_LOCATION`, from the selection).
 fn use_power(frame: &mut LiveFrame<'_, '_>, power: &[u8], at: Option<[f32; 3]>) {
-    use iron_dunes_logic::command_list::GameMessage;
-    use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-    use iron_dunes_logic::object::INVALID_ID;
+    use oxide_hour_logic::command_list::GameMessage;
+    use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+    use oxide_hour_logic::object::INVALID_ID;
     let (_, kj) = tectonyxes(frame)[0];
-    let id = iron_dunes_logic::client_action::special_power_id(frame.ctx, power).expect("a power");
+    let id = oxide_hour_logic::client_action::special_power_id(frame.ctx, power).expect("a power");
     let human = frame.human as i32;
     let mut select = GameMessage::new(MSG_CREATE_SELECTED_GROUP, human);
     select.append_boolean_argument(true);
@@ -715,7 +715,7 @@ fn ready_powers(frame: &LiveFrame<'_, '_>) -> usize {
     ]
     .iter()
     .filter(|p| {
-        iron_dunes_logic::client_action::percent_ready(frame.list, frame.ctx, kj, p)
+        oxide_hour_logic::client_action::percent_ready(frame.list, frame.ctx, kj, p)
             .is_some_and(|r| r >= 1.0)
     })
     .count()
@@ -728,7 +728,7 @@ fn place(
     player: usize,
     offset: [f32; 2],
 ) -> io::Result<ObjectId> {
-    use iron_dunes_logic::object::{new_object, set_position};
+    use oxide_hour_logic::object::{new_object, set_position};
     let (_, kj) = tectonyxes(frame)[0];
     let p = frame.list.objects[kj].position;
     let t = frame.ctx.things.find_index(template).expect("a unit");
@@ -756,7 +756,7 @@ fn dead(frame: &LiveFrame<'_, '_>, id: ObjectId) -> bool {
     frame
         .list
         .find(id)
-        .is_none_or(|i| iron_dunes_logic::body::health(&frame.list.objects[i]) <= 0.0)
+        .is_none_or(|i| oxide_hour_logic::body::health(&frame.list.objects[i]) <= 0.0)
 }
 
 /// All four powers are ready when it comes up. The stomp, with no target,
@@ -766,7 +766,7 @@ fn dead(frame: &LiveFrame<'_, '_>, id: ObjectId) -> bool {
 /// inside its 15 second reload does nothing.
 #[test]
 fn the_stomp_crushes_infantry_throws_tanks_and_reloads() -> io::Result<()> {
-    use iron_dunes_logic::body::health;
+    use oxide_hour_logic::body::health;
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
@@ -774,7 +774,7 @@ fn the_stomp_crushes_infantry_throws_tanks_and_reloads() -> io::Result<()> {
     let (mut rangers, mut crusader) = (Vec::new(), None);
     let (mut quakes, mut ready, mut rangers_dead) = (Vec::new(), Vec::new(), None);
     let (mut crusader_health, mut lift) = (Vec::new(), 0.0f32);
-    let firing_c = iron_dunes_logic::art::condition_bit("FIRING_C");
+    let firing_c = oxide_hour_logic::art::condition_bit("FIRING_C");
     let mut stomping = Vec::new();
     let summary = run_skirmish(&paths, &options(end), |frame| {
         let now = frame.ctx.frame;
@@ -874,7 +874,7 @@ fn the_roar_freezes_enemy_infantry_and_rouses_its_side() -> io::Result<()> {
     let end = READY + 400;
     let (mut enemy, mut ally) = (None, None);
     let mut states = Vec::new();
-    let preattack_c = iron_dunes_logic::art::condition_bit("PREATTACK_C");
+    let preattack_c = oxide_hour_logic::art::condition_bit("PREATTACK_C");
     let mut roaring = Vec::new();
     let summary = run_skirmish(&paths, &options(end), |frame| {
         let now = frame.ctx.frame;
@@ -942,11 +942,11 @@ fn the_roar_freezes_enemy_infantry_and_rouses_its_side() -> io::Result<()> {
 /// burned; the power then reloads.
 #[test]
 fn the_breath_power_burns_the_spot_it_is_aimed_at() -> io::Result<()> {
-    use iron_dunes_logic::body::health;
+    use oxide_hour_logic::body::health;
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
-    let firing_a = iron_dunes_logic::art::condition_bit("FIRING_A");
+    let firing_a = oxide_hour_logic::art::condition_bit("FIRING_A");
     let end = READY + 300;
     let mut crusader = None;
     let (mut fired, mut health_seen, mut ready) = (None, Vec::new(), Vec::new());
@@ -1001,13 +1001,13 @@ fn the_breath_power_burns_the_spot_it_is_aimed_at() -> io::Result<()> {
 /// same seed, the same CRC every frame.
 #[test]
 fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
-    use iron_dunes_logic::kaiju::{DIG_FRAMES, EMERGE_FRAMES};
+    use oxide_hour_logic::kaiju::{DIG_FRAMES, EMERGE_FRAMES};
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
     let (user_1, user_2) = (
-        iron_dunes_logic::art::condition_bit("USER_1"),
-        iron_dunes_logic::art::condition_bit("USER_2"),
+        oxide_hour_logic::art::condition_bit("USER_1"),
+        oxide_hour_logic::art::condition_bit("USER_2"),
     );
     const UNSELECTABLE: u128 = 1 << 4;
     const MASKED: u128 = 1 << 22;
@@ -1039,8 +1039,8 @@ fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
                 )?);
             }
             if now == READY + 30 {
-                use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-                use iron_dunes_logic::body::{self, DamageInfo};
+                use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+                use oxide_hour_logic::body::{self, DamageInfo};
                 let r = frame.list.find(ranger.expect("a ranger")).expect("alive");
                 let info = DamageInfo {
                     damage_type: DAMAGE_TYPE_NAMES

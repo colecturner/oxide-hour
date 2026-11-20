@@ -8,8 +8,8 @@ use crate::armor::{damage_type_from_name, DAMAGE_TYPE_NAMES};
 use crate::fields::parse_duration_unsigned_int;
 use crate::fx_list::FxListStore;
 use crate::player_template::VETERANCY_NAMES;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `DamageFX::DFX`: the effects for one damage type and veterancy level.

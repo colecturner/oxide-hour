@@ -6,23 +6,23 @@
 //! only scans while idle if its data says so or its stealth is a special
 //! power's.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::stealth;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::stealth;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -384,7 +384,7 @@ fn attack_goal(list: &ObjectList, object: usize) -> Option<ObjectId> {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(state) => match &state.machine.as_ref()?.state {
-            iron_dunes_logic::module::AiStateId::Attack(attack) => Some(attack.goal),
+            oxide_hour_logic::module::AiStateId::Attack(attack) => Some(attack.goal),
             _ => None,
         },
         _ => unreachable!("an AI module"),
@@ -401,12 +401,12 @@ fn disguise_as(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, truck: usi
     }
     let status = &list.objects[truck].status;
     assert_ne!(
-        status & iron_dunes_logic::death::status_bit("DISGUISED"),
+        status & oxide_hour_logic::death::status_bit("DISGUISED"),
         0,
         "the truck takes the look"
     );
     assert_ne!(
-        status & iron_dunes_logic::death::status_bit("STEALTHED"),
+        status & oxide_hour_logic::death::status_bit("STEALTHED"),
         0,
         "the disguised truck is stealthed"
     );
@@ -594,7 +594,7 @@ fn a_truck_dropping_its_disguise_is_acquired_before_the_look_goes() {
             .expect("a stealth module");
         assert_eq!(state, (None, 0, true), "the look is still on");
         assert_ne!(
-            list.objects[truck].status & iron_dunes_logic::death::status_bit("DISGUISED"),
+            list.objects[truck].status & oxide_hour_logic::death::status_bit("DISGUISED"),
             0
         );
         assert_eq!(attack_goal(list, hunter), Some(list.objects[truck].id));
@@ -655,7 +655,7 @@ fn grant_stealth(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, unit: us
         .expect("a stealth module");
     stealth::receive_grant(list, ctx, unit, module, true, 0).unwrap();
     assert_ne!(
-        list.objects[unit].status & iron_dunes_logic::death::status_bit("STEALTHED"),
+        list.objects[unit].status & oxide_hour_logic::death::status_bit("STEALTHED"),
         0
     );
 }
@@ -699,11 +699,11 @@ fn stealth_from_a_special_power_does_not_stop_the_idle_scan() {
 /// forced one on another player's unit.
 #[test]
 fn a_forced_attack_on_ones_own_stealthed_unit_ignores_its_stealth() {
-    use iron_dunes_logic::ai::mood::{
+    use oxide_hour_logic::ai::mood::{
         is_able_to_attack_specific_object, is_able_to_attack_specific_object_forced,
     };
-    use iron_dunes_logic::death::status_bit;
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::death::status_bit;
+    use oxide_hour_logic::module::CommandSource;
     with_game(|list, ctx, player1, player2, _player3| {
         set_enemies(ctx, player1, player2);
         let hunter = spawn(
@@ -754,8 +754,8 @@ fn enter_garrison(
     building: usize,
     rider: usize,
 ) {
-    use iron_dunes_logic::ai::moving::ai_enter;
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::ai::moving::ai_enter;
+    use oxide_hour_logic::module::CommandSource;
     partition::update(list, ctx).unwrap();
     update_objects(list, ctx).unwrap();
     let module = ai_module(list, rider);

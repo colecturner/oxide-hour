@@ -4,26 +4,26 @@
 // (reference/ea-ActiveBody.cpp:688-791), and the `AIGuardRetaliateMachine`
 // (`reference/ea-AIGuardRetaliate.cpp`, `AIStates.cpp:6845-6884`) reached
 // through `AIUpdateInterface::privateGuardRetaliate` (`AIUpdate.cpp:3463-3474`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::guard::{ai_guard, ai_guard_retaliate};
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::guard::{ai_guard, ai_guard_retaliate};
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, CommandSource, GuardMode, GuardStage, GuardState, GuardTarget, ModuleState,
 };
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::properties::DISABLED_HELD;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::properties::DISABLED_HELD;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -345,7 +345,7 @@ fn set_enemies(ctx: &mut NewObjectContext<'_>, a: usize, b: usize) {
         .insert(a, Relationship::Enemies);
 }
 
-fn ai(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = pathfind::ai_module(list, object).expect("an AI module");
     let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
         unreachable!("an AI module")
@@ -361,7 +361,7 @@ fn guard_of(list: &ObjectList, object: usize) -> Option<GuardState> {
 }
 
 fn damage_type(name: &str) -> usize {
-    iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|&n| n == name)
         .expect("a damage type")
@@ -458,11 +458,11 @@ fn airborne_aggressors_and_ones_out_of_range_do_not_trigger() {
         let aggressor = spawn(list, ctx, b"Raider", computer_team, [200.0, 100.0, 0.0]);
         partition::update(list, ctx).unwrap();
 
-        list.objects[aggressor].status |= iron_dunes_logic::death::status_bit("AIRBORNE_TARGET");
+        list.objects[aggressor].status |= oxide_hour_logic::death::status_bit("AIRBORNE_TARGET");
         damage(list, ctx, bunker, aggressor);
         assert!(guard_of(list, friend).is_none());
 
-        list.objects[aggressor].status &= !iron_dunes_logic::death::status_bit("AIRBORNE_TARGET");
+        list.objects[aggressor].status &= !oxide_hour_logic::death::status_bit("AIRBORNE_TARGET");
         set_position(list, ctx, aggressor, [400.0, 400.0, 0.0]).unwrap();
         partition::update(list, ctx).unwrap();
         damage(list, ctx, bunker, aggressor);
@@ -502,8 +502,8 @@ fn friends_that_may_not_retaliate_are_skipped() {
         if let ModuleState::Ai(ai) = &mut list.objects[busy].modules[busy_module].state {
             ai.machine.as_mut().unwrap().state = AiStateId::Busy;
         }
-        list.objects[stealthed].status |= iron_dunes_logic::death::status_bit("STEALTHED");
-        list.objects[using_ability].status |= iron_dunes_logic::death::status_bit("USING_ABILITY");
+        list.objects[stealthed].status |= oxide_hour_logic::death::status_bit("STEALTHED");
+        list.objects[using_ability].status |= oxide_hour_logic::death::status_bit("USING_ABILITY");
         partition::update(list, ctx).unwrap();
 
         damage(list, ctx, bunker, aggressor);
@@ -668,7 +668,7 @@ fn an_idle_retaliator_that_finds_no_one_stops_guarding() {
             guard.next_scan_time = 0;
         }
         for _ in 0..5 {
-            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
             if guard_of(list, defender).is_none() {
                 break;
             }
@@ -694,7 +694,7 @@ fn run_until_stage_change(
     from: GuardStage,
 ) -> GuardState {
     for _ in 0..5 {
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
         let guard = guard_of(list, object).expect("still guarding");
         if guard.stage != from {
             return guard;
@@ -713,7 +713,7 @@ fn run_until_stage_change(
 /// path moved the retaliating quad cannon 1990 out of its way.
 #[test]
 fn a_retaliating_or_tunnel_guard_is_not_in_an_attack_state() {
-    use iron_dunes_logic::ai::mood::is_in_attack_state;
+    use oxide_hour_logic::ai::mood::is_in_attack_state;
     with_game(|list, ctx, human, computer| {
         set_enemies(ctx, human, computer);
         ctx.players.players[human].set_retaliation_mode_enabled(true);
@@ -770,7 +770,7 @@ fn a_crusher_s_first_touch_makes_its_crushee_retaliate() {
             human_team,
             [105.0, 100.0, 0.0],
         );
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
         // Touching but not past the crush point, so only the zero-amount hit.
         let crusher = spawn(
             list,
@@ -791,10 +791,10 @@ fn a_crusher_s_first_touch_makes_its_crushee_retaliate() {
         p.vel = [1.0, 0.0, 0.0];
         assert!(guard_of(list, crushee).is_none());
 
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
 
         assert_eq!(
-            iron_dunes_logic::body::health(&list.objects[crushee]),
+            oxide_hour_logic::body::health(&list.objects[crushee]),
             100.0
         );
         let ModuleState::Physics(p) = &list.objects[crusher].modules[module].state else {
@@ -851,7 +851,7 @@ fn a_held_retaliator_told_to_guard_is_left_stateless_and_retaliates_again() {
 
         let machine = ai(list, friend).machine.as_ref().unwrap();
         assert!(matches!(machine.state, AiStateId::Stateless));
-        assert_eq!(machine.goal_object, iron_dunes_logic::object::INVALID_ID);
+        assert_eq!(machine.goal_object, oxide_hour_logic::object::INVALID_ID);
         assert!(ai(list, friend).is_idle());
 
         damage(list, ctx, bunker, aggressor);

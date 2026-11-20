@@ -2,21 +2,21 @@
 // teams' scripts in prototype, instance and hook order, through the real
 // script engine. The team dictionaries come from INI, and the frame is the
 // ordinary object update.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::script_engine::{self, RunningScript};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::script_engine::{self, RunningScript};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::rc::Rc;
 
 const TEMPLATES: &str = "\
@@ -137,7 +137,7 @@ fn true_script(name: &[u8], one_shot: bool, actions: Vec<ScriptAction>) -> Scrip
     script(name, one_shot, vec![vec![condition_true()]], actions)
 }
 
-fn side(keys: &mut iron_dunes_core::name_key::NameKeyGenerator, name: &str) -> SidesInfo {
+fn side(keys: &mut oxide_hour_core::name_key::NameKeyGenerator, name: &str) -> SidesInfo {
     let mut dict = Dict::default();
     let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
     set(b"playerName", DictValue::AsciiString(name.into()));
@@ -153,7 +153,7 @@ fn side(keys: &mut iron_dunes_core::name_key::NameKeyGenerator, name: &str) -> S
 }
 
 fn team(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     name: &str,
     owner: &str,
     singleton: bool,
@@ -176,7 +176,7 @@ fn team(
 /// A neutral side and the two computer sides the tests' teams belong to.
 fn with_game<F, T>(teams: T, scripts: Option<ScriptList>, f: F)
 where
-    T: FnOnce(&mut iron_dunes_core::name_key::NameKeyGenerator) -> Vec<Dict>,
+    T: FnOnce(&mut oxide_hour_core::name_key::NameKeyGenerator) -> Vec<Dict>,
     F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>),
 {
     let mut data = GameData::default();
@@ -301,7 +301,7 @@ fn a_true_generic_hook_sets_the_team_state_to_the_script_bytes() {
             let team = default_team(ctx, 1);
             update_objects(list, ctx).unwrap();
             assert_eq!(ctx.teams.teams[team].state, state);
-            let mut expected = [false; iron_dunes_logic::team::MAX_GENERIC_SCRIPTS];
+            let mut expected = [false; oxide_hour_logic::team::MAX_GENERIC_SCRIPTS];
             expected[0] = true;
             assert_eq!(
                 list.team_generic_script_attempted.get(&team),
@@ -339,7 +339,7 @@ fn a_one_shot_hook_runs_once_and_a_repeating_hook_runs_every_frame() {
             update_objects(list, ctx).unwrap();
             assert_eq!(list.scripts.as_ref().unwrap().counter(b"once"), Some(1));
             assert_eq!(list.scripts.as_ref().unwrap().counter(b"every"), Some(2));
-            let mut expected = [false; iron_dunes_logic::team::MAX_GENERIC_SCRIPTS];
+            let mut expected = [false; oxide_hour_logic::team::MAX_GENERIC_SCRIPTS];
             expected[1] = true;
             assert_eq!(
                 list.team_generic_script_attempted.get(&team),
@@ -473,7 +473,7 @@ fn empty_and_missing_hooks_are_never_retried() {
             update_objects(list, ctx).unwrap();
             assert_eq!(
                 list.team_generic_script_attempted.get(&team),
-                Some(&[false; iron_dunes_logic::team::MAX_GENERIC_SCRIPTS])
+                Some(&[false; oxide_hour_logic::team::MAX_GENERIC_SCRIPTS])
             );
             // Both scripts exist now: the empty hook has a name, and the
             // missing hook's script has been added. Neither is retried.
@@ -487,7 +487,7 @@ fn empty_and_missing_hooks_are_never_retried() {
             assert_eq!(list.scripts.as_ref().unwrap().counter(b"missing"), None);
             assert_eq!(
                 list.team_generic_script_attempted.get(&team),
-                Some(&[false; iron_dunes_logic::team::MAX_GENERIC_SCRIPTS])
+                Some(&[false; oxide_hour_logic::team::MAX_GENERIC_SCRIPTS])
             );
         },
     );

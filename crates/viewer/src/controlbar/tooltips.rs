@@ -259,7 +259,7 @@ pub(super) fn help_popup_growth(parent: f32, description: f32, text: f32) -> f32
 
 impl HelpPopup {
     /// Fills [`HelpPopup::labels`] from the command buttons.
-    pub fn resolve(&mut self, commands: &iron_dunes_data::command::CommandButtons) {
+    pub fn resolve(&mut self, commands: &oxide_hour_data::command::CommandButtons) {
         self.labels = CHROME_TOOLTIPS
             .iter()
             .filter_map(|&(window, button)| {

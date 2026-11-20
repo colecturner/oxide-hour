@@ -17,23 +17,23 @@ use crate::context::{
 use crate::controlbar::{self, Action, Bar, ImageLoader};
 use crate::generals;
 use crate::select_rules::{self, Candidate, Relation};
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::body;
-use iron_dunes_logic::client;
-use iron_dunes_logic::client_action::{self, Availability, Rule};
-use iron_dunes_logic::command_list::{GameMessage, MessageArgument, MSG_DO_STOP};
-use iron_dunes_logic::dispatch::economy::{MSG_DOZER_CONSTRUCT, MSG_QUEUE_UNIT_CREATE};
-use iron_dunes_logic::dispatch::selection::{
+use oxide_hour_data::command::GUI_COMMAND_NAMES;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::body;
+use oxide_hour_logic::client;
+use oxide_hour_logic::client_action::{self, Availability, Rule};
+use oxide_hour_logic::command_list::{GameMessage, MessageArgument, MSG_DO_STOP};
+use oxide_hour_logic::dispatch::economy::{MSG_DOZER_CONSTRUCT, MSG_QUEUE_UNIT_CREATE};
+use oxide_hour_logic::dispatch::selection::{
     MSG_CREATE_SELECTED_GROUP, MSG_DESTROY_SELECTED_GROUP,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::player::Relationship;
-use iron_dunes_tools::headless::{
+use oxide_hour_logic::player::Relationship;
+use oxide_hour_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
 };
 use std::io;
@@ -148,7 +148,7 @@ fn computer_selectable(f: &LiveFrame<'_, '_>) -> Option<usize> {
     f.list.registered.iter().copied().find(|&i| {
         alive(f.list, i)
             && owner(f.ctx, f.list, i) == f.computer
-            && iron_dunes_logic::dispatch::selection::is_selectable(f.list, f.ctx, i)
+            && oxide_hour_logic::dispatch::selection::is_selectable(f.list, f.ctx, i)
     })
 }
 
@@ -442,7 +442,7 @@ impl Tester {
                 // The message's last argument names the most ready source.
                 let source_named = outcome.messages.first().is_some_and(|m| {
                     m.arguments.last() == Some(&MessageArgument::ObjectId(*source))
-                        && *source != iron_dunes_logic::object::INVALID_ID
+                        && *source != oxide_hour_logic::object::INVALID_ID
                 });
                 if outcome.messages.is_empty() || !outcome.command_done || !source_named {
                     return Ok(Tick::Fail(format!(
@@ -818,7 +818,7 @@ impl Tester {
                 let drop = client::command_buttons(f.list, f.ctx, chinook)
                     .into_iter()
                     .find(|&b| {
-                        iron_dunes_data::command::GUI_COMMAND_NAMES
+                        oxide_hour_data::command::GUI_COMMAND_NAMES
                             [f.ctx.commands.buttons[b].command]
                             == "COMBATDROP"
                     })

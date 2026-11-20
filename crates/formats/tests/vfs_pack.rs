@@ -1,4 +1,4 @@
-use iron_dunes_formats::vfs::{
+use oxide_hour_formats::vfs::{
     find_pack_start, pack_tail, FileSystem, GameProfile, ModDir, Source, PACK_MAGIC,
 };
 use std::fs;
@@ -284,7 +284,7 @@ fn a_pack_holds_the_mod_and_the_stock_game() {
         "the stock view reuses the shared payloads"
     );
     fs::write(&pack_path, bytes).unwrap();
-    assert!(iron_dunes_formats::vfs::pack_has_stock_view(&pack_path).unwrap());
+    assert!(oxide_hour_formats::vfs::pack_has_stock_view(&pack_path).unwrap());
     let mut main = FileSystem::open_pack(&pack_path).unwrap();
     let mut view = FileSystem::open_pack_view(&pack_path, true).unwrap();
     let mut modded =
@@ -330,7 +330,7 @@ fn a_pack_holds_the_mod_and_the_stock_game() {
     main.write_pack(&mut plain, &[]).unwrap();
     let plain_path = root.join("plain.idpk");
     fs::write(&plain_path, plain.into_inner()).unwrap();
-    assert!(!iron_dunes_formats::vfs::pack_has_stock_view(&plain_path).unwrap());
+    assert!(!oxide_hour_formats::vfs::pack_has_stock_view(&plain_path).unwrap());
     assert!(FileSystem::open_pack_view(&plain_path, true).is_err());
     let _ = fs::remove_dir_all(&root);
 }
@@ -351,7 +351,7 @@ fn a_cut_short_copy_of_a_packaged_program_is_found() {
         let whole = file.metadata().unwrap().len();
         let start = find_pack_start(&mut file).unwrap().expect("a pack");
         assert_eq!(
-            iron_dunes_formats::vfs::find_truncated_pack(&mut file).unwrap(),
+            oxide_hour_formats::vfs::find_truncated_pack(&mut file).unwrap(),
             None
         );
         let mut head = Vec::new();
@@ -363,7 +363,7 @@ fn a_cut_short_copy_of_a_packaged_program_is_found() {
         let cut = root.join("cut");
         fs::write(&cut, &head).unwrap();
         let found =
-            iron_dunes_formats::vfs::find_truncated_pack(&mut fs::File::open(&cut).unwrap())
+            oxide_hour_formats::vfs::find_truncated_pack(&mut fs::File::open(&cut).unwrap())
                 .unwrap()
                 .unwrap_or_else(|| panic!("{} cut short not found", exe.display()));
         assert_eq!(found.start, start, "{}", exe.display());
@@ -411,7 +411,7 @@ fn pe_program(len: usize) -> Vec<u8> {
 /// appended, with the least length a whole copy has.
 #[test]
 fn a_program_whose_pack_was_cut_short_is_found_with_its_whole_length() {
-    use iron_dunes_formats::vfs::{executable_image_end, find_truncated_pack, TruncatedPack};
+    use oxide_hour_formats::vfs::{executable_image_end, find_truncated_pack, TruncatedPack};
     let root = scratch("truncated");
     let (game, base, _) = install(&root);
     let mut out = Cursor::new(Vec::new());

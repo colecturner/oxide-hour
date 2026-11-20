@@ -4,26 +4,26 @@
 // modules) or have no logic in their die callback (the neutron missile's,
 // which only clears a decal). The names without a ported die callback stay
 // explicit errors.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::structure_topple::StructureToppleState;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::structure_topple::StructureToppleState;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::io::ErrorKind;
 
 const OBJECTS: &str = "\
@@ -447,7 +447,7 @@ fn ai(list: &ObjectList, object: usize) -> &AiState {
         .expect("an AI module")
 }
 
-fn deck_mut(list: &mut ObjectList, carrier: usize) -> &mut iron_dunes_logic::module::FlightDeck {
+fn deck_mut(list: &mut ObjectList, carrier: usize) -> &mut oxide_hour_logic::module::FlightDeck {
     list.objects[carrier]
         .modules
         .iter_mut()
@@ -544,7 +544,7 @@ fn a_neutron_blast_kills_infantry_and_unmans_vehicles() {
             can_turn_in_place: false,
         };
         assert_eq!(list.objects[vehicle].team, computer_team);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 
@@ -587,10 +587,10 @@ fn a_neutron_blast_takes_an_unmanned_vehicles_veterancy() {
             computer_team,
             [100.0, 110.0, 0.0],
         );
-        iron_dunes_logic::object::set_veterancy_level(list, vehicle, 1, ctx).unwrap();
+        oxide_hour_logic::object::set_veterancy_level(list, vehicle, 1, ctx).unwrap();
         list.objects[vehicle].experience = 45;
         assert_eq!(list.objects[vehicle].veterancy_level, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 
@@ -633,7 +633,7 @@ fn a_neutron_blast_kills_the_riders_of_a_container() {
             state.contain.contained.push(rider);
         }
         list.set_contained_by(rider, Some(bunker));
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 
@@ -676,7 +676,7 @@ fn a_neutron_blast_kills_a_transports_riders_in_place() {
             state.contained.push(rider);
         }
         list.set_contained_by(rider, Some(transport));
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 
@@ -719,7 +719,7 @@ fn a_neutron_blast_kills_an_internet_hack_containers_riders() {
             state.contained.push(rider);
         }
         list.set_contained_by(rider, Some(van));
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         // `InternetHackContain` has no exit path of its own: reading it as
         // one used to stop the shell's whole `onDie`.
@@ -800,7 +800,7 @@ fn a_neutron_blast_leaves_an_overlord_and_kills_only_its_redirected_riders() {
             state.contained.push(plain_rider);
         }
         list.set_contained_by(plain_rider, Some(plain));
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 
@@ -835,7 +835,7 @@ fn a_neutron_blast_kills_a_parachute_riders_of_a_chute() {
             state.rider = Some(rider);
         }
         list.set_contained_by(rider, Some(chute));
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 
@@ -872,7 +872,7 @@ fn a_neutron_blast_does_not_empty_a_non_redirecting_overlord() {
             state.contained.push(rider);
         }
         list.set_contained_by(rider, Some(overlord));
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
 

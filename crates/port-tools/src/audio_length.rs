@@ -10,10 +10,10 @@
 //! sound and decay files' lengths, read from the installation the first
 //! time an event is asked about.
 use crate::headless::InstallPaths;
-use iron_dunes_data::audio::{AudioEventInfo, AudioEvents, AudioType};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::object::ObjectList;
-use iron_dunes_logic::script_engine::{set_audio_length, AudioLengthHook};
+use oxide_hour_data::audio::{AudioEventInfo, AudioEvents, AudioType};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::object::ObjectList;
+use oxide_hour_logic::script_engine::{set_audio_length, AudioLengthHook};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -179,7 +179,7 @@ pub fn stream_length_ms(bytes: &[u8]) -> u64 {
         }
         return 0;
     }
-    match iron_dunes_formats::mp3::decode_mp3(bytes) {
+    match oxide_hour_formats::mp3::decode_mp3(bytes) {
         Ok(pcm) if pcm.sample_rate > 0 => pcm.frames() as u64 * 1000 / u64::from(pcm.sample_rate),
         _ => 0,
     }

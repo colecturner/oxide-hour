@@ -1,5 +1,5 @@
 use super::*;
-use iron_dunes_formats::w3d::Pivot;
+use oxide_hour_formats::w3d::Pivot;
 
 #[test]
 fn a_texture_no_file_gives_is_retails_missing_texture() {
@@ -8,7 +8,7 @@ fn a_texture_no_file_gives_is_retails_missing_texture() {
     // (a machine gun's `TracerCore.tga` lens flare draws with it).
     let dir = std::env::temp_dir().join(format!("iron-dunes-missing-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("Art").join("Textures")).unwrap();
-    let mut fs = iron_dunes_formats::vfs::FileSystem::open(&dir, None).unwrap();
+    let mut fs = oxide_hour_formats::vfs::FileSystem::open(&dir, None).unwrap();
     let mut library = ModelLibrary::new();
     let id = library.texture(&mut fs, b"TracerCore.tga");
     assert_eq!(id, Some(0));
@@ -104,8 +104,8 @@ fn the_base_pose_chains_each_pivot_to_its_parent() {
         raw: true,
         pivots: vec![
             Default::default(),
-            iron_dunes_formats::w3d_anim::PivotMotion {
-                x: Some(iron_dunes_formats::w3d_anim::Channel::Raw {
+            oxide_hour_formats::w3d_anim::PivotMotion {
+                x: Some(oxide_hour_formats::w3d_anim::Channel::Raw {
                     first: 0,
                     last: 0,
                     len: 1,
@@ -422,12 +422,12 @@ fn headlights_are_named_in_upper_case() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "loads the game data")]
 fn a_supply_trucks_headlights_show_only_at_night() {
-    let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+    let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
         eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
-    let data = iron_dunes_tools::headless::load_game_data(&mut fs).expect("the game data");
+    let data = oxide_hour_tools::headless::load_game_data(&mut fs).expect("the game data");
     let truck = data
         .things
         .templates

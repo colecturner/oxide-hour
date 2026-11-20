@@ -6,8 +6,8 @@
 //! `MappedImage` blocks.
 use crate::fields::parse_bit_string32;
 use crate::mouse::ICoord2D;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_int, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{scan_int, FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 use std::collections::HashMap;
 
 /// `imageStatusNames`.

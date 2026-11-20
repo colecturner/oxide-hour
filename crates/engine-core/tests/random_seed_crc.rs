@@ -1,4 +1,4 @@
-use iron_dunes_core::random::Random;
+use oxide_hour_core::random::Random;
 
 const INITIAL: [u32; 6] = [
     0xf22d0e56, 0x883126e9, 0xc624dd2f, 0x0702c49c, 0x9e353f7d, 0x6fdf3b64,

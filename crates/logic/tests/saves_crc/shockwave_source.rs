@@ -4,22 +4,22 @@
 // launcher (reference/ea-Weapon.cpp:1413-1414,1452,1488). The direction is
 // also taken before the damage is dealt, so a victim its own death moves is
 // still pushed from where it stood.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -195,7 +195,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -319,7 +319,7 @@ fn a_projectile_detonation_pushes_upward_from_the_impact_point() {
             update_objects(list, ctx).unwrap();
             if !placed {
                 let shell = list.objects.iter().position(|o| {
-                    o.id != iron_dunes_logic::object::INVALID_ID && o.template == shell_template
+                    o.id != oxide_hour_logic::object::INVALID_ID && o.template == shell_template
                 });
                 let last = shell.and_then(|shell| {
                     list.objects[shell]
@@ -364,7 +364,7 @@ fn a_projectile_detonation_pushes_upward_from_the_impact_point() {
         );
         // It flails (`ea-Object.cpp:1858`), which a contain's
         // `monitorConditionChanges` sees.
-        let flailing = iron_dunes_logic::art::condition_bit("STUNNED_FLAILING");
+        let flailing = oxide_hour_logic::art::condition_bit("STUNNED_FLAILING");
         assert_ne!(list.objects[target].module_conditions & flailing, 0);
 
         // Only the shockwave direction comes from the projectile: the
@@ -430,7 +430,7 @@ fn the_push_is_measured_before_the_damage_moves_the_victim() {
             update_objects(list, ctx).unwrap();
             if impact.is_none() {
                 let shell = list.objects.iter().position(|o| {
-                    o.id != iron_dunes_logic::object::INVALID_ID && o.template == shell_template
+                    o.id != oxide_hour_logic::object::INVALID_ID && o.template == shell_template
                 });
                 impact = shell.and_then(|shell| {
                     list.objects[shell]
@@ -499,7 +499,7 @@ fn a_hive_slave_given_the_damage_takes_the_hive_shock_wave() {
             .objects
             .iter()
             .position(|o| {
-                o.id != iron_dunes_logic::object::INVALID_ID && o.template == slave_template
+                o.id != oxide_hour_logic::object::INVALID_ID && o.template == slave_template
             })
             .expect("the hive made its slave");
         // Outside the weapon's damage radius: only the hive's hit reaches it.
@@ -523,7 +523,7 @@ fn a_hive_slave_given_the_damage_takes_the_hive_shock_wave() {
             update_objects(list, ctx).unwrap();
             if !placed {
                 let shell = list.objects.iter().position(|o| {
-                    o.id != iron_dunes_logic::object::INVALID_ID && o.template == shell_template
+                    o.id != oxide_hour_logic::object::INVALID_ID && o.template == shell_template
                 });
                 let last = shell.and_then(|shell| {
                     list.objects[shell]
@@ -562,7 +562,7 @@ fn a_hive_slave_given_the_damage_takes_the_hive_shock_wave() {
         let pushed = accel(slave);
         assert!(pushed[2] > 1.0, "the slave was pushed: {pushed:?}");
         assert_eq!(pushed, accel(hive), "the hive's push");
-        let flailing = iron_dunes_logic::art::condition_bit("STUNNED_FLAILING");
+        let flailing = oxide_hour_logic::art::condition_bit("STUNNED_FLAILING");
         assert_ne!(list.objects[slave].module_conditions & flailing, 0);
     });
 }

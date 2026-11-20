@@ -4,20 +4,20 @@
 //! and `calcStealthOwner` takes the first contained rider of an ordinary
 //! container or of an activated overlord's redirected one.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -542,13 +542,13 @@ fn a_bike_forwards_a_grant_to_its_rider() {
         let bike_module = module_of(list, bike, "stealth");
         let granted = status_bit("CAN_STEALTH") | status_bit("STEALTHED");
 
-        iron_dunes_logic::stealth::receive_grant(list, ctx, bike, bike_module, true, 5).unwrap();
+        oxide_hour_logic::stealth::receive_grant(list, ctx, bike, bike_module, true, 5).unwrap();
         for object in [bike, rider] {
             assert_eq!(list.objects[object].status & granted, granted);
             assert_eq!(frames_granted(list, object), 5);
         }
 
-        iron_dunes_logic::stealth::receive_grant(list, ctx, bike, bike_module, false, 0).unwrap();
+        oxide_hour_logic::stealth::receive_grant(list, ctx, bike, bike_module, false, 0).unwrap();
         for object in [bike, rider] {
             assert_eq!(list.objects[object].status & granted, 0);
             assert_eq!(frames_granted(list, object), 0);

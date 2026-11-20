@@ -24,9 +24,9 @@ use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::hud::{HudFrame, HudTexture};
 use crate::wnd::Layout;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -255,7 +255,7 @@ impl Defaults {
 }
 
 /// `GameLODManager::init`: `GameLOD.ini`'s static levels.
-fn load_lod(fs: &mut FileSystem) -> Vec<iron_dunes_data::game_lod::StaticGameLodInfo> {
+fn load_lod(fs: &mut FileSystem) -> Vec<oxide_hour_data::game_lod::StaticGameLodInfo> {
     let mut data = GameData::default();
     let mut bytes = Vec::new();
     if matches!(fs.copy(b"Data\\INI\\GameLOD.ini", &mut bytes), Ok(Some(_))) {
@@ -461,7 +461,7 @@ pub struct Menus {
     /// The settings in force.
     pub settings: Settings,
     /// `GameLOD.ini`'s static levels (`StaticGameLODNames` order).
-    lod: Vec<iron_dunes_data::game_lod::StaticGameLodInfo>,
+    lod: Vec<oxide_hour_data::game_lod::StaticGameLodInfo>,
     /// The detail entry the options opened with (`getStaticLODLevel`), and
     /// whether they opened in a game.
     detail_at_open: usize,

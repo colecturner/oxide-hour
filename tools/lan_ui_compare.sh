@@ -4,7 +4,7 @@
 # loopback, each bot-played and writing its interface state
 # (LAN_UI_DUMP=1, $OUT/<tag>.ui); then each client's recording
 # (config-<tag>/Replays/LastReplay.rep) is played headless as that client's
-# slot (`iron-dunes-viewer ui-dump`, $OUT/<tag>-solo.ui), and
+# slot (`oxide-hour-viewer ui-dump`, $OUT/<tag>-solo.ui), and
 # tools/lan_ui_compare.py checks that every client showed what a solo game
 # shows its player, only its own player's state, and no draw-check
 # violation.
@@ -25,7 +25,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 export LAN_UI_DUMP=1 LAN_BOT_JOIN=${LAN_BOT_JOIN:-0}
 bash tools/lan_two_viewers.sh "$OUT" "$FRAMES" "$MAP" || { echo "LAN UI COMPARE: THE LAN GAME FAILED"; exit 1; }
-BIN=${LAN_VIEWER_BIN:-${CARGO_TARGET_DIR:-$PWD/target/lan-viewers}/release/iron-dunes-viewer}
+BIN=${LAN_VIEWER_BIN:-${CARGO_TARGET_DIR:-$PWD/target/lan-viewers}/release/oxide-hour-viewer}
 tags=()
 for ui in "$OUT"/*.ui; do
   tag=$(basename "$ui" .ui)

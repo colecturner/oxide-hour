@@ -10,8 +10,8 @@
 use super::ModuleRefs;
 use crate::fields::{parse_audio_event_rts, parse_duration_unsigned_int};
 use crate::science::{scan_science, ScienceType};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `TheOCLCreateLocTypeNames`, in `OCLCreateLocType` order.
 pub const OCL_CREATE_LOC_NAMES: [&str; 6] = [

@@ -170,7 +170,7 @@ pub fn detect_source() -> Source {
     if env_set("IRON_DUNES_INSTALL") {
         if let Some(dir) = std::env::var_os("IRON_DUNES_MOD_DIR").filter(|v| !v.is_empty()) {
             if matches!(
-                iron_dunes_formats::vfs::find_loose(Path::new(&dir), SHOCKWAVE_MAP),
+                oxide_hour_formats::vfs::find_loose(Path::new(&dir), SHOCKWAVE_MAP),
                 Ok(Some(_))
             ) {
                 return Source::ModDir;
@@ -179,9 +179,9 @@ pub fn detect_source() -> Source {
     }
     let pack = std::env::current_exe()
         .ok()
-        .and_then(|exe| iron_dunes_tools::headless::executable_pack(&exe));
+        .and_then(|exe| oxide_hour_tools::headless::executable_pack(&exe));
     match pack {
-        Some(file) if iron_dunes_formats::vfs::pack_has_stock_view(&file).unwrap_or(false) => {
+        Some(file) if oxide_hour_formats::vfs::pack_has_stock_view(&file).unwrap_or(false) => {
             Source::Pack(file)
         }
         _ => Source::None,
@@ -202,13 +202,13 @@ pub fn apply_at_startup(flagged: bool) {
     }
     if explicit {
         // What actually runs, for the log.
-        decision.current = match iron_dunes_tools::headless::profile_from_env() {
-            Ok(iron_dunes_formats::vfs::GameProfile::Stock)
-            | Ok(iron_dunes_formats::vfs::GameProfile::PackStock(_)) => Choice::Stock,
+        decision.current = match oxide_hour_tools::headless::profile_from_env() {
+            Ok(oxide_hour_formats::vfs::GameProfile::Stock)
+            | Ok(oxide_hour_formats::vfs::GameProfile::PackStock(_)) => Choice::Stock,
             _ => Choice::ShockWave,
         };
     }
-    let name = iron_dunes_tools::headless::profile_from_env()
+    let name = oxide_hour_tools::headless::profile_from_env()
         .map(|p| p.name())
         .unwrap_or("invalid");
     eprintln!(

@@ -3,8 +3,8 @@
 //! `ViewShake`), and the C3 camera shakers (`CAMERA_ADD_SHAKER_AT`) that
 //! wobble the camera's axes. The window steps both once a client update.
 
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
 
 /// `GlobalData`'s shake settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,7 +19,7 @@ pub struct ShakeSettings {
 }
 
 impl ShakeSettings {
-    fn of(g: &iron_dunes_data::global_data::GlobalData) -> Self {
+    fn of(g: &oxide_hour_data::global_data::GlobalData) -> Self {
         Self {
             intensities: [
                 g.shake_subtle_intensity,
@@ -36,7 +36,7 @@ impl ShakeSettings {
 
     /// `GameData.ini`'s, over the defaults.
     pub fn load(fs: &mut FileSystem) -> Self {
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         for name in [
             &b"Data\\INI\\Default\\GameData.ini"[..],
             b"Data\\INI\\GameData.ini",
@@ -52,7 +52,7 @@ impl ShakeSettings {
 
 impl Default for ShakeSettings {
     fn default() -> Self {
-        Self::of(&iron_dunes_data::GameData::default().global_data)
+        Self::of(&oxide_hour_data::GameData::default().global_data)
     }
 }
 

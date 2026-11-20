@@ -11,26 +11,26 @@
 // start index (`reference/ea-Player.cpp:923-955`). Map objects keep the
 // unqualified `originalOwner`, so `validateTeam` falls back to the neutral
 // player. `start_challenge_game` avoids that path.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::multiplayer::MultiplayerColor;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::game_logic::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::multiplayer::MultiplayerColor;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::game_logic::{
     place_map_objects, prepare_skirmish_game_sides, start_challenge_game, PlacementOptions,
 };
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{GameMode, NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::map_object::MapObject;
-use iron_dunes_map::script::{Condition, Script, ScriptList, ScriptTemplateKeys};
-use iron_dunes_map::script_templates::condition;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{GameMode, NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::map_object::MapObject;
+use oxide_hour_map::script::{Condition, Script, ScriptList, ScriptTemplateKeys};
+use oxide_hour_map::script_templates::condition;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const TEMPLATES: &str = "\
 PlayerTemplate FactionAmerica
@@ -65,7 +65,7 @@ fn dict(name_keys: &mut NameKeyGenerator, pairs: &[(&str, DictValue)]) -> Dict {
 }
 
 fn read(name_keys: &mut NameKeyGenerator, dict: &Dict, name: &str) -> Option<Vec<u8>> {
-    iron_dunes_logic::dict::ascii(dict, name_keys.name_to_key(name.as_bytes()))
+    oxide_hour_logic::dict::ascii(dict, name_keys.name_to_key(name.as_bytes()))
 }
 
 fn side(dict: Dict) -> SidesInfo {

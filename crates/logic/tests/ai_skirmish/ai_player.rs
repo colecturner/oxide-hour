@@ -1,20 +1,20 @@
 // The computer players' AIPlayer: their build lists and timers.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{DozerAction, DozerPrimary, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{DozerAction, DozerPrimary, ModuleState};
+use oxide_hour_logic::object::{
     new_object, NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{AiKind, NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{AiKind, NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -258,11 +258,11 @@ where
 
 #[test]
 fn upgrade_buttons_research_at_a_price_and_complete_for_the_player_or_object() {
-    use iron_dunes_logic::ai_player::build_upgrade;
-    use iron_dunes_logic::command_button::do_command_button;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::production::{cancel_and_refund_all_production, production};
-    use iron_dunes_logic::script_engine::ScriptEngine;
+    use oxide_hour_logic::ai_player::build_upgrade;
+    use oxide_hour_logic::command_button::do_command_button;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::production::{cancel_and_refund_all_production, production};
+    use oxide_hour_logic::script_engine::ScriptEngine;
     let mut data = GameData::default();
     data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
@@ -351,7 +351,7 @@ fn upgrade_buttons_research_at_a_price_and_complete_for_the_player_or_object() {
             .iter()
             .find(|u| u.name == name)
             .unwrap();
-        iron_dunes_logic::upgrade::template_mask(upgrade)
+        oxide_hour_logic::upgrade::template_mask(upgrade)
     };
     let run = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
         for _ in 0..4 {
@@ -418,7 +418,7 @@ fn upgrade_buttons_research_at_a_price_and_complete_for_the_player_or_object() {
         ctx.players.players[computer].upgrades_in_progress,
         mask(&ctx, b"Upgrade_Speed") | armor_mask
     );
-    let module = iron_dunes_logic::production::production_module(&list, &ctx, lab).unwrap();
+    let module = oxide_hour_logic::production::production_module(&list, &ctx, lab).unwrap();
     cancel_and_refund_all_production(&mut list, &mut ctx, lab, module);
     assert_eq!(ctx.players.players[computer].money, 50);
     assert_eq!(
@@ -430,8 +430,8 @@ fn upgrade_buttons_research_at_a_price_and_complete_for_the_player_or_object() {
 
 #[test]
 fn a_computer_player_builds_a_team_and_activates_it_when_done() {
-    use iron_dunes_logic::ai_team::build_specific_ai_team;
-    use iron_dunes_logic::team::CreateUnitsInfo;
+    use oxide_hour_logic::ai_team::build_specific_ai_team;
+    use oxide_hour_logic::team::CreateUnitsInfo;
     let mut data = GameData::default();
     data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
@@ -839,10 +839,10 @@ End
 
 #[test]
 fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::partition;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::partition;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let mut data = GameData::default();
     data.init_upgrade_center();
     data.load_ini(DOZER_OBJECTS.as_bytes(), LoadType::Overwrite, None)
@@ -961,7 +961,7 @@ fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
     assert_eq!((o.producer, o.builder), (dozer_id, dozer_id));
     assert_ne!(o.status & OBJECT_STATUS_UNDER_CONSTRUCTION, 0);
     assert_eq!(o.construction_percent, 0.0);
-    assert_eq!(iron_dunes_logic::body::health(o), 1.0);
+    assert_eq!(oxide_hour_logic::body::health(o), 1.0);
     // The average under the site, 10.67, rounds to raw height 17, which
     // the bump levels down to.
     assert_eq!(o.position, [100.0, 100.0, 17.0 * 0.625]);
@@ -1021,7 +1021,7 @@ fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
     assert_eq!(frames_working, 29);
     assert_eq!(o.construction_percent, -1.0);
     // The list's entry then gives it its 50 percent of the initial health.
-    assert_eq!(iron_dunes_logic::body::health(o), 100.0);
+    assert_eq!(oxide_hour_logic::body::health(o), 100.0);
 
     // Its task is done, the list knows, and it moves off to its end point.
     let d = primary(&list);
@@ -1045,7 +1045,7 @@ fn a_computer_players_dozer_starts_its_structure_on_flattened_ground() {
 
 #[test]
 fn power_counts_finished_producers_and_consumers_and_browns_out() {
-    use iron_dunes_logic::energy::adjust_power;
+    use oxide_hour_logic::energy::adjust_power;
     let mut data = GameData::default();
     data.init_upgrade_center();
     data.load_ini(POWER_OBJECTS.as_bytes(), LoadType::Overwrite, None)
@@ -1317,12 +1317,12 @@ fn a_computer_player_buys_the_sciences_of_its_skill_set_and_they_wake_its_powers
 
 #[test]
 fn a_supply_source_is_safe_unless_a_seen_enemy_that_counts_is_near() {
-    use iron_dunes_logic::ai_player::is_supply_source_safe;
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::partition;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai_player::is_supply_source_safe;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::partition;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let mut data = GameData::default();
     data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
@@ -1367,7 +1367,7 @@ fn a_supply_source_is_safe_unless_a_seen_enemy_that_counts_is_near() {
         .players
         .iter()
         .position(|p| {
-            p.ai.is_none() && p.player_type == iron_dunes_logic::player::PlayerType::Human
+            p.ai.is_none() && p.player_type == oxide_hour_logic::player::PlayerType::Human
         })
         .expect("a human player");
     players.players[computer]
@@ -1482,7 +1482,7 @@ fn a_computer_player_rebuilds_a_lost_structure_from_its_hole() {
                 .find(ctx.players.players[computer].build_list[entry].object_id)
                 .expect("the depot");
             let depot_id = list.objects[depot].id;
-            let info = iron_dunes_logic::body::DamageInfo {
+            let info = oxide_hour_logic::body::DamageInfo {
                 damage_type: 0,
                 death_type: 0,
                 source: None,
@@ -1490,7 +1490,7 @@ fn a_computer_player_rebuilds_a_lost_structure_from_its_hole() {
                 kill: false,
                 status_type: 0,
             };
-            iron_dunes_logic::body::attempt_damage(list, ctx, depot, &info).unwrap();
+            oxide_hour_logic::body::attempt_damage(list, ctx, depot, &info).unwrap();
             let hole_template = ctx.things.find_index(b"DepotHole").unwrap();
             let hole = list
                 .objects

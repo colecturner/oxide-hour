@@ -31,7 +31,7 @@ impl ModelLibrary {
         let mut bones = Vec::new();
         skeleton.pose(&IDENTITY, None, &[], &mut bones);
         let bone = |b: u32| bones[(b as usize).min(bones.len() - 1)];
-        let sub_box = |sub: &iron_dunes_formats::w3d::SubObject| {
+        let sub_box = |sub: &oxide_hour_formats::w3d::SubObject| {
             let k = upper(&sub.name);
             let b = if let Some(m) = self.meshes.get(&k) {
                 mesh_box(m)

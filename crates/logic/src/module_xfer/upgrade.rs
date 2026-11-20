@@ -14,7 +14,7 @@
 //! The upgrade modules, `UpgradeModule`'s classes.
 use super::{upgrade_module, ModuleXfer, ModuleXferArgs};
 use crate::object_xfer::version;
-use iron_dunes_core::xfer::Xfer;
+use oxide_hour_core::xfer::Xfer;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {

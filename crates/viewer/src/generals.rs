@@ -20,21 +20,21 @@
 
 use crate::controlbar::{short_name, ImageLoader, Tooltip};
 use crate::hud::{HudFrame, ImageRef};
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
-use iron_dunes_data::game_text::{csf_file_name, GameText, STR_FILE};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::science::{ScienceType, SCIENCE_INVALID};
-use iron_dunes_data::special_power::SpecialPowerTemplate;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::client_action::{self as act, option_bit, Availability};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::economy::MSG_PURCHASE_SCIENCE;
-use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_data::command::GUI_COMMAND_NAMES;
+use oxide_hour_data::game_text::{csf_file_name, GameText, STR_FILE};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::science::{ScienceType, SCIENCE_INVALID};
+use oxide_hour_data::special_power::SpecialPowerTemplate;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::client_action::{self as act, option_bit, Availability};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::economy::MSG_PURCHASE_SCIENCE;
+use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::player::Player;
+use oxide_hour_logic::player::Player;
 
 /// `MAX_PURCHASE_SCIENCE_RANK_1`, `_3` and `_8` (`ControlBar.h:409-411`).
 pub const RANK_SLOTS: [usize; 3] = [4, 15, 4];
@@ -269,7 +269,7 @@ fn ready_frame(
 ) -> u32 {
     let now = ctx.frame;
     if power.shared_synced_timer {
-        let player = iron_dunes_logic::client::controlling_player(list, ctx, object);
+        let player = oxide_hour_logic::client::controlling_player(list, ctx, object);
         return ctx.players.players[player]
             .special_power_ready_timers
             .iter()
@@ -384,7 +384,7 @@ fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
     }
     let things = ctx.things;
     let (ta, tb) = (&things.templates[a], &things.templates[b]);
-    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+    let from = |t: &oxide_hour_data::thing::ThingTemplate| {
         t.reskinned_from
             .as_deref()
             .and_then(|n| things.find_index(n))
@@ -469,8 +469,8 @@ fn cost_text(text: &Text, label: &[u8], cost: i32) -> Option<String> {
 /// button with neither a `TextLabel` nor a science gets no tooltip
 /// (`setControlCommand`).
 pub fn science_tooltip(
-    b: &iron_dunes_data::command::CommandButton,
-    sciences: &iron_dunes_data::science::ScienceStore,
+    b: &oxide_hour_data::command::CommandButton,
+    sciences: &oxide_hour_data::science::ScienceStore,
     has_science: impl Fn(ScienceType) -> bool,
     text: &Text,
 ) -> Option<Tooltip> {
@@ -525,8 +525,8 @@ pub fn science_tooltip(
 /// `shortcutButton`: that button's `ConflictingLabel` as the name, its
 /// `DescriptLabel` as the description, each only when it has one).
 pub fn shortcut_tooltip(
-    b: &iron_dunes_data::command::CommandButton,
-    from: Option<&iron_dunes_data::command::CommandButton>,
+    b: &oxide_hour_data::command::CommandButton,
+    from: Option<&oxide_hour_data::command::CommandButton>,
     text: &Text,
 ) -> Option<Tooltip> {
     let mut name_label = &b.text_label;
@@ -1535,8 +1535,8 @@ mod tests {
         assert!(text.fetch_shown(b"GUI:Nowhere").starts_with("MISSING"));
     }
 
-    fn command_button(science: Vec<ScienceType>) -> iron_dunes_data::command::CommandButton {
-        iron_dunes_data::command::CommandButton {
+    fn command_button(science: Vec<ScienceType>) -> oxide_hour_data::command::CommandButton {
+        oxide_hour_data::command::CommandButton {
             name: b"Command_Test".to_vec(),
             command: 0,
             options: 0,
@@ -1565,7 +1565,7 @@ mod tests {
     /// when there is one.
     #[test]
     fn a_science_tooltip_shows_the_first_level_not_had() {
-        use iron_dunes_data::science::{ScienceInfo, ScienceStore};
+        use oxide_hour_data::science::{ScienceInfo, ScienceStore};
         let text = Text(
             GameText::load_str(
                 b"SCIENCE:A\n\"A1\"\nEND\n\nSCIENCE:B\n\"B2\"\nEND\n\n\
@@ -1645,7 +1645,7 @@ mod tests {
     /// not. Run with `IRON_DUNES_MOD_DIR` set for ShockWave's.
     #[test]
     fn each_promotion_button_names_and_describes_its_science() {
-        use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+        use oxide_hour_tools::headless::{load_game_data, InstallPaths};
         let Ok(paths) = InstallPaths::from_env() else {
             eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
             return;

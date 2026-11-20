@@ -19,8 +19,8 @@ use crate::partition::handle_partition_cell_maintenance;
 use crate::properties::{set_script_status, OBJECT_STATUS_SCRIPT_UNSELLABLE};
 use crate::update::{Phase, UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::ThingTemplate;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::ThingTemplate;
 use std::io;
 
 /// `Object::UNDETECTED_DEFECTOR`, one of the object's private status bits,

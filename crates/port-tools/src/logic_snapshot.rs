@@ -3,18 +3,18 @@
 // See LICENSE.md.
 //! The live logic's snapshot for LAN desync recovery: the boundary the
 //! network's `recovery::StateSnapshot` asks of the save system, over
-//! [`iron_dunes_logic::snapshot::save`] and
-//! [`iron_dunes_logic::snapshot::load`].
+//! [`oxide_hour_logic::snapshot::save`] and
+//! [`oxide_hour_logic::snapshot::load`].
 //!
 //! [`LogicSnapshot`] borrows a running game's logic between frames. Its
 //! `capture`, `restore` and `crc` have the trait's signatures, so the
 //! network side implements the trait by forwarding to them.
 use crate::save_game::CampaignBlock;
-use iron_dunes_data::ai_data::AiData;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::snapshot::{self, GameState};
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_data::ai_data::AiData;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::snapshot::{self, GameState};
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::io;
 
 /// A running game's logic, borrowed between two frames.
@@ -30,8 +30,8 @@ pub struct LogicSnapshot<'s, 'c> {
     /// The loaded `AIData` behind the overrides (`None`: `ctx.ai_data`).
     pub ai_base: Option<&'s AiData>,
     /// The game's secret unit content, which a snapshot of a game that
-    /// loaded it needs (`iron_dunes_logic::kaiju`); `None` refuses one.
-    pub kaiju: Option<&'c iron_dunes_logic::kaiju::KaijuCell<'c>>,
+    /// loaded it needs (`oxide_hour_logic::kaiju`); `None` refuses one.
+    pub kaiju: Option<&'c oxide_hour_logic::kaiju::KaijuCell<'c>>,
 }
 
 fn with_state<R>(
@@ -83,7 +83,7 @@ impl LogicSnapshot<'_, '_> {
     /// error the logic is put back as it was.
     pub fn restore(&mut self, frame: u32, bytes: &[u8]) -> io::Result<()> {
         let backup = with_state(self, snapshot::save)?;
-        iron_dunes_logic::kaiju::prepare_snapshot(self.kaiju, self.ctx, bytes)?;
+        oxide_hour_logic::kaiju::prepare_snapshot(self.kaiju, self.ctx, bytes)?;
         let result = with_state(self, |state| snapshot::load(state, bytes)).and_then(|_| {
             if self.ctx.frame == frame {
                 Ok(())
@@ -105,14 +105,14 @@ impl LogicSnapshot<'_, '_> {
     /// computes it.
     pub fn crc(&self) -> u32 {
         let list = &*self.list;
-        iron_dunes_logic::logic_crc::logic_crc(
+        oxide_hour_logic::logic_crc::logic_crc(
             list,
             self.ctx.weapons,
             self.ctx.random,
             self.ctx.players,
             self.ai_base.unwrap_or(self.ctx.ai_data),
             self.ai_overrides,
-            &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+            &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
         )
     }
 }

@@ -4,15 +4,15 @@
 //! each in-use player's battle-plan presence byte and, when allocated, the
 //! plan bonuses' scalars, weapon flags and kind masks, then skill points and
 //! science purchase points, and nothing else.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{LoadType, XferCrc};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::player_crc::crc_player_list;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::upgrade::{PlayerUpgrade, UpgradeStatus};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{LoadType, XferCrc};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::player_crc::crc_player_list;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::upgrade::{PlayerUpgrade, UpgradeStatus};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 fn crc(players: &PlayerList) -> u32 {
     let mut crc = XferCrc::new();
@@ -98,7 +98,7 @@ fn fields_outside_player_crc_do_not_change_the_digest() {
     player.upgrades_completed = 1;
     player
         .relations
-        .insert(0, iron_dunes_logic::player::Relationship::Enemies);
+        .insert(0, oxide_hour_logic::player::Relationship::Enemies);
 
     // Player::crc adds only the presence Bool, skill points and purchase
     // points; Player::xfer's other fields are not part of it.

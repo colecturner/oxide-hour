@@ -32,8 +32,8 @@ use crate::module::{
 };
 use crate::pathfind::path::{Path, PathNode, PointOnPath};
 pub(crate) use crate::sx::{sx_enum, sx_struct, Blank, Sx};
-use iron_dunes_data::ocl::DeliverPayloadData;
-use iron_dunes_data::radius_decal::RadiusDecalTemplate;
+use oxide_hour_data::ocl::DeliverPayloadData;
+use oxide_hour_data::radius_decal::RadiusDecalTemplate;
 
 sx_struct!(RadiusDecalTemplate {
     name,

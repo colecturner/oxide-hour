@@ -4,7 +4,7 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use iron_dunes_net::transport::{Transport, TransportMessage, MAX_PACKET_SIZE};
+use oxide_hour_net::transport::{Transport, TransportMessage, MAX_PACKET_SIZE};
 
 fn loopback(last: u8) -> u32 {
     u32::from(Ipv4Addr::new(127, 0, 0, last))

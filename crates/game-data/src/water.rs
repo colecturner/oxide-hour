@@ -6,7 +6,7 @@
 //! `WaterSet`, `WaterTransparency` and `Weather` blocks.
 use crate::color::{parse_rgb_color, parse_rgba_color_int, RgbColor, RgbaColorInt};
 use crate::global_data::TIME_OF_DAY_NAMES;
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
 
 /// `WaterSetting`: one per time of day, all zero until read.
 #[derive(Debug, Clone, Default, PartialEq)]

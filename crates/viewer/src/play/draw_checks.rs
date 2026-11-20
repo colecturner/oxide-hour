@@ -24,7 +24,7 @@
 //! - No model draw shows its `HEADLIGHT` sub-objects unless its condition
 //!   has `NIGHT` (`W3DModelDraw::hideAllHeadlights`).
 //!
-//! `iron-dunes-viewer draw-check` runs them over a replay as one of its
+//! `oxide-hour-viewer draw-check` runs them over a replay as one of its
 //! players; the release tests run them over scripted skirmishes.
 
 use super::{owner, snapshot, Loaders, Snapshot};
@@ -33,12 +33,12 @@ use crate::fog::{invisible_by_stealth, kind_bit};
 use crate::models::{ModelInstance, ModelLibrary, StateRef};
 use crate::watch3d::PlayScene;
 use crate::{anim2d, generals, icons};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::player::Relationship;
-use iron_dunes_tools::headless::{InstallPaths, LiveFrame};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_logic::player::Relationship;
+use oxide_hour_tools::headless::{InstallPaths, LiveFrame};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
@@ -389,7 +389,7 @@ impl Checker {
             let (_, _, colour_player) = crate::play::tip_identity(list, ctx, index, frame.human);
             let expected = colour_player
                 .and_then(|p| ctx.players.players.get(p))
-                .map(|p| iron_dunes_viewer::player_rgb(p.color).map(|c| f32::from(c) / 255.0));
+                .map(|p| oxide_hour_viewer::player_rgb(p.color).map(|c| f32::from(c) / 255.0));
             if let Some(expected) = expected {
                 if let Some(m) = by_owner[&id].iter().find(|m| m.house != expected) {
                     self.fail(
@@ -778,7 +778,7 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
 /// damaged and airborne objects, as `S frame x y score dying firing
 /// stealth garrison damaged air templates...`.
 fn scene_find(frame: &LiveFrame<'_, '_>) {
-    use iron_dunes_logic::death::status_bit;
+    use oxide_hour_logic::death::status_bit;
     let (list, ctx) = (&*frame.list, &*frame.ctx);
     let firing = status_bit("IS_FIRING_WEAPON");
     let stealthed = status_bit("STEALTHED");
@@ -797,7 +797,7 @@ fn scene_find(frame: &LiveFrame<'_, '_>) {
             continue;
         }
         let thing = &ctx.things.templates[o.template];
-        let c = iron_dunes_logic::art::model_condition(list, ctx, index).unwrap_or(0);
+        let c = oxide_hour_logic::art::model_condition(list, ctx, index).unwrap_or(0);
         let flags = [
             crate::animate::death_conditions(list, index) & dying != 0,
             o.status & firing != 0,
@@ -856,7 +856,7 @@ pub(crate) fn run(
     let mut loaders = loaders(&mut fs);
     // A replay's players keep the recorded slots' names.
     loaders.replay_selection = Some(None);
-    if let Some(info) = iron_dunes_formats::replay::parse_replay(&std::fs::read(replay)?)?
+    if let Some(info) = oxide_hour_formats::replay::parse_replay(&std::fs::read(replay)?)?
         .header
         .game_info
     {

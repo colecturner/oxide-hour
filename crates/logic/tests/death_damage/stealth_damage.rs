@@ -2,21 +2,21 @@
 //! non-healing damage in the last frame or two prevents stealth, while
 //! healing, the `0xffff_ffff` sentinel and older damage do not.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, attempt_healing, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::UpdateRef;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, attempt_healing, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::UpdateRef;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -118,7 +118,7 @@ fn is_stealthed(list: &ObjectList, made: usize) -> bool {
     list.objects[made].status & (1 << 16) != 0
 }
 
-fn active_body(list: &mut ObjectList, made: usize) -> &mut iron_dunes_logic::body::ActiveBody {
+fn active_body(list: &mut ObjectList, made: usize) -> &mut oxide_hour_logic::body::ActiveBody {
     let module = list.objects[made].body.unwrap();
     match &mut list.objects[made].modules[module].state {
         ModuleState::ActiveBody(body) => body,

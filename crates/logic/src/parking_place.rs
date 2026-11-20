@@ -14,7 +14,7 @@ use crate::object::{
 use crate::production::set_hold_door_open;
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
-use iron_dunes_data::module::{ModuleData, ParkingPlaceBehaviorModuleData};
+use oxide_hour_data::module::{ModuleData, ParkingPlaceBehaviorModuleData};
 use std::io;
 
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -541,13 +541,13 @@ pub(crate) fn reserve_space(
     }
     let mut info = calc_pp_info(list, ctx, object, module, id).expect("the space just reserved");
     if parking_offset != 0.0 {
-        info.parking_space[0] += iron_dunes_core::fast_math::x87_mul_ext(
+        info.parking_space[0] += oxide_hour_core::fast_math::x87_mul_ext(
             parking_offset,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(orientation).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(orientation).1,
         );
-        info.parking_space[1] += iron_dunes_core::fast_math::x87_mul_ext(
+        info.parking_space[1] += oxide_hour_core::fast_math::x87_mul_ext(
             parking_offset,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(orientation).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(orientation).0,
         );
     }
     set_hold_door_open(list, ctx, object, door, true);

@@ -2,28 +2,28 @@
 // detonation weapon slot and a dead trap that detonates when killed all
 // fire the detonation weapon and kill the trap, rather than stopping by
 // name.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::contain::relationship;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy::process_destroy_list;
-use iron_dunes_logic::frame::update_sleepy_modules;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::contain::relationship;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy::process_destroy_list;
+use oxide_hour_logic::frame::update_sleepy_modules;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -130,7 +130,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -208,7 +208,7 @@ fn trap_module(list: &ObjectList, object: usize) -> usize {
         .expect("a DemoTrapUpdate")
 }
 
-fn trap_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::demo_trap::DemoTrap {
+fn trap_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::demo_trap::DemoTrap {
     let module = trap_module(list, object);
     let ModuleState::DemoTrap(state) = &list.objects[object].modules[module].state else {
         unreachable!("a DemoTrapUpdate")
@@ -269,7 +269,7 @@ fn an_enemy_in_range_fires_the_detonation_weapon_and_kills_the_trap() {
         assert!(!trap_state(list, trap).detonated);
         assert!(!list.objects[trap].effectively_dead);
 
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ctx.frame = 2;
         update_sleepy_modules(list, ctx).unwrap();
 

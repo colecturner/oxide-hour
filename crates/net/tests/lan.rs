@@ -5,13 +5,13 @@ mod ports;
 
 use std::path::{Path, PathBuf};
 
-use iron_dunes_formats::game_info::{parse_ascii_string_to_game_info, SlotState};
-use iron_dunes_formats::replay::parse_replay;
-use iron_dunes_net::lan::api::{
+use oxide_hour_formats::game_info::{parse_ascii_string_to_game_info, SlotState};
+use oxide_hour_formats::replay::parse_replay;
+use oxide_hour_net::lan::api::{
     LanApi, LanConfig, LanEvent, LanGameStart, LanMenu, LanPreferences, SystemMessage,
 };
-use iron_dunes_net::lan::game_info::{game_info_to_ascii_string, MapCache, MapMetaData};
-use iron_dunes_net::lan::message::ReturnType;
+use oxide_hour_net::lan::game_info::{game_info_to_ascii_string, MapCache, MapMetaData};
+use oxide_hour_net::lan::message::ReturnType;
 
 fn corpus_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")

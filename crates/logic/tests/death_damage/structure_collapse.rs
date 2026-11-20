@@ -4,23 +4,23 @@
 // gravity and CollapseDamping, the FINAL phase at the ground, the BoneFX
 // stop and the final sleep. It also covers `InternetHackContain`, which has
 // no `onDie` override and inherits `TransportContain`/`OpenContain`'s.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::bonefx::BoneFx;
-use iron_dunes_logic::death::{StructureCollapse, StructureCollapseState};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::bonefx::BoneFx;
+use oxide_hour_logic::death::{StructureCollapse, StructureCollapseState};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -329,7 +329,7 @@ fn spawned(list: &ObjectList, ctx: &NewObjectContext<'_>, name: &[u8]) -> usize 
     let template = template(ctx, name);
     list.objects
         .iter()
-        .filter(|o| o.id != iron_dunes_logic::object::INVALID_ID && o.template == template)
+        .filter(|o| o.id != oxide_hour_logic::object::INVALID_ID && o.template == template)
         .count()
 }
 
@@ -367,7 +367,7 @@ fn structure_collapse_runs_initial_burst_and_final_phases() {
             "the collapse does not destroy the object"
         );
         assert_eq!(
-            list.objects[tower].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+            list.objects[tower].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
             0
         );
 
@@ -396,7 +396,7 @@ fn structure_collapse_runs_initial_burst_and_final_phases() {
             let state = collapse(list, tower);
             // The original reads the template's geometry (`getTemplateGeometryInfo`),
             // not the object's: death has already made the object's geometry rubble.
-            let max_height = iron_dunes_logic::collide::max_height_above_position(
+            let max_height = oxide_hour_logic::collide::max_height_above_position(
                 &ctx.things.templates[list.objects[tower].template].geometry,
             );
             match state.state {
@@ -427,7 +427,7 @@ fn structure_collapse_runs_initial_burst_and_final_phases() {
         // The first falling update has a zero velocity, so the height after
         // n updates is -(n - 1) n / 2 under gravity -1.
         let (mut height, mut velocity, mut updates) = (0.0f32, 0.0f32, 0u32);
-        let template_max_height = iron_dunes_logic::collide::max_height_above_position(
+        let template_max_height = oxide_hour_logic::collide::max_height_above_position(
             &ctx.things.templates[list.objects[tower].template].geometry,
         );
         loop {
@@ -445,11 +445,11 @@ fn structure_collapse_runs_initial_burst_and_final_phases() {
         let bone_fx = bone_fx(list, tower);
         assert_eq!(
             bone_fx.next_fx_frame,
-            [-1; iron_dunes_data::module::BONE_FX_MAX_BONES]
+            [-1; oxide_hour_data::module::BONE_FX_MAX_BONES]
         );
         assert_eq!(
             bone_fx.next_ocl_frame,
-            [-1; iron_dunes_data::module::BONE_FX_MAX_BONES]
+            [-1; oxide_hour_data::module::BONE_FX_MAX_BONES]
         );
         assert!(
             list.is_live(tower),

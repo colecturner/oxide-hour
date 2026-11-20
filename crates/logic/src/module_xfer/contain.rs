@@ -21,8 +21,8 @@ use crate::contain::{GarrisonPoint, GarrisonPoints, GarrisonState, TransportCont
 use crate::module::ModuleState;
 use crate::object::{ObjectId, ObjectList, INVALID_ID};
 use crate::object_xfer::{invalid, version, xfer_bit_names};
-use iron_dunes_core::xfer::{Coord3D, Xfer, XferMode};
-use iron_dunes_data::module::MODEL_CONDITION_NAMES;
+use oxide_hour_core::xfer::{Coord3D, Xfer, XferMode};
+use oxide_hour_data::module::MODEL_CONDITION_NAMES;
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
@@ -169,7 +169,7 @@ fn find_all(list: &ObjectList, ids: &[ObjectId]) -> io::Result<Vec<usize>> {
 /// The container's module data's `OpenContainModuleData` part.
 fn open_data<'a>(
     args: &ModuleXferArgs<'_, 'a>,
-) -> io::Result<&'a iron_dunes_data::module::OpenContainModuleData> {
+) -> io::Result<&'a oxide_hour_data::module::OpenContainModuleData> {
     crate::upgrade::module_data(args.list, args.ctx, args.object, args.module)
         .and_then(crate::contain::open_contain_data)
         .ok_or_else(|| invalid("a contain module without its data"))

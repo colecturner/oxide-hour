@@ -6,9 +6,9 @@
 //! each corner and the natural rally point.
 
 use crate::picking::Vec3;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_logic::module::ModuleKind;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_logic::module::ModuleKind;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
 
 /// One rally line: its points and its nodes.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -74,7 +74,7 @@ fn exit_points(
                 // The helipad: door and natural rally point are both its
                 // `HeliPark01` bone, else the position.
                 let p =
-                    iron_dunes_logic::parking_place::get_exit_position(list, ctx, object, module)
+                    oxide_hour_logic::parking_place::get_exit_position(list, ctx, object, module)
                         .ok()
                         .flatten()
                         .unwrap_or(o.position);

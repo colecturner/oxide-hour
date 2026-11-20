@@ -6,29 +6,29 @@
 // `goal_path` carries the destination and `and_exit`, while the machine's goal
 // object and position stay with a combat drop or evacuation run in progress.
 // A landed Chinook still compares the destination with `THRESH = 3.0`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::combat_drop::Rope;
-use iron_dunes_logic::ai::evacuate::ai_move_to_and_evacuate;
-use iron_dunes_logic::ai::moving::ai_move_to_position;
-use iron_dunes_logic::art::Matrix3D;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::combat_drop::Rope;
+use oxide_hour_logic::ai::evacuate::ai_move_to_and_evacuate;
+use oxide_hour_logic::ai::moving::ai_move_to_position;
+use oxide_hour_logic::art::Matrix3D;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiCommand, AiStateId, ChinookFlightStatus, CommandSource, ModuleState,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `EVAC_EXIT_MARKER`: the machine goal object of an evacuation that leaves.
 const EVAC_EXIT_MARKER: u32 = u32::MAX;
@@ -204,7 +204,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .unwrap()
 }
 
-fn ai_of(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_of(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,

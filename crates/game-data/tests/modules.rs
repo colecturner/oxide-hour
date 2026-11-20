@@ -3,17 +3,17 @@
 mod common;
 
 use common::load;
-use iron_dunes_core::name_key::NAMEKEY_INVALID;
-use iron_dunes_data::armor::{damage_type_from_name, DEATH_NAMES};
-use iron_dunes_data::fields::{self, Coord3D};
-use iron_dunes_data::module::{
+use oxide_hour_core::name_key::NAMEKEY_INVALID;
+use oxide_hour_data::armor::{damage_type_from_name, DEATH_NAMES};
+use oxide_hour_data::fields::{self, Coord3D};
+use oxide_hour_data::module::{
     data_parser, ChinookAiUpdateModuleData, ModelConditionInfo, ModuleData,
     ANIMS_COPIED_FROM_DEFAULT_STATE, ANIM_MODE_ONCE_BACKWARDS, HAS_FX, HAS_OCL, MODULES,
 };
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_data::weapon::OBJECT_STATUS_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::IniErrorKind;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_data::weapon::OBJECT_STATUS_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::IniErrorKind;
 
 const DEATH_REFS: &str = "\
 FXList FX_A
@@ -790,7 +790,7 @@ End
     };
     assert_eq!(
         heal.open.allow_inside_kind_of,
-        iron_dunes_data::module::ALL_KIND_OF
+        oxide_hour_data::module::ALL_KIND_OF
     );
     assert_eq!((heal.open.contain_max, heal.open.door_open_time), (-1, 1));
     let ModuleData::RiderChangeContain(rider) = module_data(&data, b"Bunker", 9) else {
@@ -1131,7 +1131,7 @@ End
     };
     assert_eq!(
         (veterancy.starting_level, veterancy.science_required),
-        (0, iron_dunes_data::science::SCIENCE_INVALID)
+        (0, oxide_hour_data::science::SCIENCE_INVALID)
     );
 }
 
@@ -2176,7 +2176,7 @@ End
     };
     assert_eq!(
         heal.pickup_science,
-        iron_dunes_data::science::SCIENCE_INVALID
+        oxide_hour_data::science::SCIENCE_INVALID
     );
 }
 
@@ -2743,7 +2743,7 @@ End
     assert_eq!(
         (bonus.bonus_condition_type, bonus.bonus_range),
         (
-            iron_dunes_data::weapon::WEAPON_BONUS_NAMES
+            oxide_hour_data::weapon::WEAPON_BONUS_NAMES
                 .iter()
                 .position(|n| *n == "ENTHUSIASTIC")
                 .unwrap() as i32,

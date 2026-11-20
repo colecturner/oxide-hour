@@ -15,11 +15,11 @@
 //! the list.
 
 use crate::hud::HudFrame;
-use iron_dunes_data::science::SCIENCE_INVALID;
-use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_data::science::SCIENCE_INVALID;
+use oxide_hour_data::special_power::SPECIAL_POWER_NAMES;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };

@@ -3,22 +3,22 @@
 // button's `OPTION_*` names, activates it, and later packs it up before
 // unpacking the next. The state machine is driven by `update_objects`, so
 // the module's real wake frames and the command dispatch are exercised.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::battle_plan::{BattlePlan, Plan, TransitionStatus};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::battle_plan::{BattlePlan, Plan, TransitionStatus};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -257,7 +257,7 @@ fn turret_state(
     list: &ObjectList,
     object: usize,
     module: usize,
-) -> iron_dunes_logic::module::Turret {
+) -> oxide_hour_logic::module::Turret {
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai.turrets[0].clone().expect("a turret"),
         _ => panic!("an AI module"),
@@ -492,11 +492,11 @@ fn destroying_a_strategy_center_with_an_active_or_packing_plan_is_clean() {
 
 #[test]
 fn a_bombardment_turret_wakes_and_aims_after_activation() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::module::TurretState;
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::partition;
-    use iron_dunes_logic::player::Relationship;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::module::TurretState;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::partition;
+    use oxide_hour_logic::player::Relationship;
 
     with_game(|list, ctx, player| {
         ctx.players.players[player]
@@ -557,7 +557,7 @@ fn a_battle_plan_update_module_starts_attack_does_not_trigger_the_power() {
     with_game(|list, ctx, player| {
         let team = ctx.players.players[player].default_team.unwrap();
         let center = spawn(list, ctx, b"StrategyCenterWithTurret", team);
-        list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+        list.scripts = Some(oxide_hour_logic::script_engine::new_map(
             ctx.teams,
             ctx.name_keys,
             ctx.random,

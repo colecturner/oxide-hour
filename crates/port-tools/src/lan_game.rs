@@ -2,7 +2,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! A LAN game: the lobby's [`LanGameStart`] started as retail's `GAME_LAN`
-//! and run in lockstep through `iron_dunes_net`'s `Network`.
+//! and run in lockstep through `oxide_hour_net`'s `Network`.
 //!
 //! The loop is retail's `GameEngine::update` with the globals explicit:
 //! the client's messages for the frame (`on_frame` stands in for the
@@ -96,32 +96,32 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState, MAX_SLOTS, NET_CRC_INTERVAL};
-use iron_dunes_formats::ini::engine_ini_crc;
-use iron_dunes_formats::replay::ReplayArgument;
-use iron_dunes_logic::command_list::{
+use oxide_hour_formats::game_info::{GameInfo, GameSlot, SlotState, MAX_SLOTS, NET_CRC_INTERVAL};
+use oxide_hour_formats::ini::engine_ini_crc;
+use oxide_hour_formats::replay::ReplayArgument;
+use oxide_hour_logic::command_list::{
     CommandList, GameMessage as LogicMessage, MessageArgument, ScheduledCommand,
 };
-use iron_dunes_logic::dispatch::misc::{NetworkCrc, NetworkCrcCheck};
-use iron_dunes_logic::frame::{update_network_frame, FrameHooks, LogicCrc};
-use iron_dunes_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
-use iron_dunes_logic::player::GameMode;
-use iron_dunes_net::command::{GameMessage as NetMessage, NetLocalStatus};
-use iron_dunes_net::connection_manager::NetEvent;
-use iron_dunes_net::frame_metrics::NetworkTiming;
-use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::link_sim::{link_filter_by_source, LinkSpec, TcpLinkProxy, TcpStall};
-use iron_dunes_net::network::{
+use oxide_hour_logic::dispatch::misc::{NetworkCrc, NetworkCrcCheck};
+use oxide_hour_logic::frame::{update_network_frame, FrameHooks, LogicCrc};
+use oxide_hour_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
+use oxide_hour_logic::player::GameMode;
+use oxide_hour_net::command::{GameMessage as NetMessage, NetLocalStatus};
+use oxide_hour_net::connection_manager::NetEvent;
+use oxide_hour_net::frame_metrics::NetworkTiming;
+use oxide_hour_net::lan::api::LanGameStart;
+use oxide_hour_net::link_sim::{link_filter_by_source, LinkSpec, TcpLinkProxy, TcpStall};
+use oxide_hour_net::network::{
     is_transfer_command, Network, MSG_CLEAR_GAME_DATA, MSG_FRAME_TICK, MSG_LOGIC_CRC,
 };
-use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_MESH, CAP_REJOIN};
-use iron_dunes_net::recovery::{RecoveryConfig, RecoveryEvent};
-use iron_dunes_net::rejoin::{
+use oxide_hour_net::profile::{Capabilities, NetProfile, CAP_MESH, CAP_REJOIN};
+use oxide_hour_net::recovery::{RecoveryConfig, RecoveryEvent};
+use oxide_hour_net::rejoin::{
     choose_rejoin_path, RejoinAccept, RejoinClient, RejoinDeny, RejoinPath, RejoinReadyHandle,
     RejoinRequest, RejoinServer, RejoinServerEvent, SnapshotFallback, SnapshotOffer,
     TransferProgress,
 };
-use iron_dunes_net::transport::TransportMessage;
+use oxide_hour_net::transport::TransportMessage;
 
 use crate::headless::{start_game, InstallPaths, LiveFrame};
 
@@ -144,7 +144,7 @@ const PROGRESS_COMPLETE_TIMEOUT: Duration = Duration::from_millis(60_000);
 pub const STALL_THRESHOLD: Duration = Duration::from_millis(100);
 
 /// `GameMessage::MSG_SELF_DESTRUCT`.
-const MSG_SELF_DESTRUCT: i32 = iron_dunes_net::network::MSG_SELF_DESTRUCT;
+const MSG_SELF_DESTRUCT: i32 = oxide_hour_net::network::MSG_SELF_DESTRUCT;
 
 /// Knobs for [`run_lan_game_with`].
 #[derive(Debug, Clone, PartialEq)]
@@ -196,7 +196,7 @@ pub struct LanGameOptions {
     /// game packet from the one at `from`. One way only.
     pub block: Option<(u32, u32, Duration)>,
     /// A rejoin asks the survivor for a snapshot of its logic and loads it
-    /// ([`iron_dunes_net::rejoin`]); false re-simulates the game from the
+    /// ([`oxide_hour_net::rejoin`]); false re-simulates the game from the
     /// survivor's command log, as protocol version 1 did.
     pub rejoin_snapshot: bool,
     /// A test knob: a rejoiner's check of the survivor's snapshot fails
@@ -420,7 +420,7 @@ impl LanGameSummary {
 /// a living ally or kills us. Returns whether it ordered. Retail then
 /// silences the client (`setClientQuiet`); the caller stops ordering.
 pub fn surrender(live: &mut LiveFrame<'_, '_>) -> bool {
-    if iron_dunes_logic::frame::is_local_allied_victory(live.list, live.ctx) {
+    if oxide_hour_logic::frame::is_local_allied_victory(live.list, live.ctx) {
         return false;
     }
     let mut message = LogicMessage::new(MSG_SELF_DESTRUCT, live.human as i32);
@@ -463,7 +463,7 @@ pub fn exit_game(live: &mut LiveFrame<'_, '_>) {
 ///   value is no longer retail's `m_iniCRC`; no retail peer matches our
 ///   `exe_crc` anyway.
 pub fn lan_checksums(paths: &InstallPaths) -> io::Result<(u32, u32)> {
-    let exe_crc = iron_dunes_net::crc::crc_of(sim_identity().as_bytes());
+    let exe_crc = oxide_hour_net::crc::crc_of(sim_identity().as_bytes());
     let mut fs = paths.open_file_system()?;
     let ini_crc = engine_ini_crc(&mut fs)?.total;
     Ok((exe_crc, content_crc(&mut fs, ini_crc)?))
@@ -515,8 +515,8 @@ pub fn build_identity() -> String {
 /// Archives in the game directory itself (a mod copied in as retail's
 /// mods are) are not listed, since stock installs of different languages
 /// differ there; their INI and script changes count as above.
-pub fn content_crc(fs: &mut iron_dunes_formats::vfs::FileSystem, ini_crc: u32) -> io::Result<u32> {
-    let mut crc = iron_dunes_net::crc::Crc::new();
+pub fn content_crc(fs: &mut oxide_hour_formats::vfs::FileSystem, ini_crc: u32) -> io::Result<u32> {
+    let mut crc = oxide_hour_net::crc::Crc::new();
     crc.compute(&ini_crc.to_le_bytes());
     for script in [
         &b"Data\\Scripts\\SkirmishScripts.scb"[..],
@@ -569,7 +569,7 @@ pub fn run_lan_game<F: FnMut(&mut LiveFrame) -> io::Result<bool>>(
 /// network events and the desync as they happen ([`LanFrame`]).
 ///
 /// When every human advertised [`CAP_REJOIN`] (`start.capabilities`), the
-/// game also serves rejoins ([`iron_dunes_net::rejoin`]) on TCP at the game
+/// game also serves rejoins ([`oxide_hour_net::rejoin`]) on TCP at the game
 /// address: a player whose process died can come back with
 /// [`rejoin_lan_game_with`] while we hold the game frozen.
 pub fn run_lan_game_with<F>(
@@ -932,7 +932,7 @@ where
     network.set_mesh(
         start.capabilities.has(CAP_MESH)
             && options.mesh
-            && (options.force_mesh || iron_dunes_net::profile::mesh_suits(humans)),
+            && (options.force_mesh || oxide_hour_net::profile::mesh_suits(humans)),
     );
     network.set_local_address(start.local_ip, start.local_port);
     network.init_transport()?;
@@ -1043,7 +1043,7 @@ where
             .filter(|&slot| slot != local_slot && game_info.slots[slot].is_occupied())
             .filter(|&slot| {
                 game_info.slots[slot].player_template
-                    != iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER
+                    != oxide_hour_formats::game_info::PLAYERTEMPLATE_OBSERVER
             })
             .find_map(|slot| slot_players[slot])
             .unwrap_or(human);
@@ -1097,7 +1097,7 @@ where
         let mut player_defeated = started.ctx.players.is_defeated;
         let mut wait_start: Option<Duration> = None;
         // The wait being measured: the last poll's time and cause.
-        let mut last_poll: Option<(Duration, iron_dunes_net::network::WaitCause)> = None;
+        let mut last_poll: Option<(Duration, oxide_hour_net::network::WaitCause)> = None;
         // Our sent commands not run yet: (execution frame, sent at, frame
         // ordered on).
         let mut in_flight: Vec<(u32, Duration, u32)> = Vec::new();
@@ -1129,7 +1129,7 @@ where
                 if let Some((offer, bytes)) = c.snapshot.take() {
                     let point = c.accept.point;
                     let at = Instant::now();
-                    let mut checked = iron_dunes_net::rejoin::load_rejoin_snapshot(
+                    let mut checked = oxide_hour_net::rejoin::load_rejoin_snapshot(
                         &mut crate::lan_recovery::snapshot_of(started, false),
                         point.frame,
                         &bytes,
@@ -1585,8 +1585,8 @@ where
             }
             let end_timer_before = started.list.scripts.as_ref().map(|s| s.end_game_timer);
             // The secret unit's content, before the frame whose commands
-            // first summon it (`iron_dunes_logic::kaiju`).
-            iron_dunes_logic::kaiju::before_frame(
+            // first summon it (`oxide_hour_logic::kaiju`).
+            oxide_hour_logic::kaiju::before_frame(
                 started.kaiju,
                 started.list,
                 started.ctx,
@@ -2636,7 +2636,7 @@ pub const HOME_WIFI_LINK: LinkSpec = LinkSpec {
     jitter_ms: 3,
     loss_permille: 5,
     outage: None,
-    bursts: Some(iron_dunes_net::link_sim::Bursts {
+    bursts: Some(oxide_hour_net::link_sim::Bursts {
         min_gap_ms: 30_000,
         max_gap_ms: 90_000,
         length_ms: 300,
@@ -2706,7 +2706,7 @@ pub fn run_soak(paths: &InstallPaths, test: &SelfTestOptions) -> io::Result<Self
 }
 
 /// Whether `network`'s disconnect screen is up, for soak measurements.
-fn screen_on(network: &iron_dunes_net::network::Network) -> bool {
+fn screen_on(network: &oxide_hour_net::network::Network) -> bool {
     network.connection_manager().disconnect_manager().state()
-        != iron_dunes_net::connection_manager::DisconnectState::ScreenOff
+        != oxide_hour_net::connection_manager::DisconnectState::ScreenOff
 }

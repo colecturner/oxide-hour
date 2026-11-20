@@ -33,11 +33,11 @@ use crate::player::{
 use crate::score_keeper::ScoreKeeper;
 use crate::team::TeamFactory;
 use crate::upgrade::{PlayerUpgrade, UpgradeStatus};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::xfer::{Coord2D, Coord3D, Xfer, XferMode, XferVersion};
-use iron_dunes_data::science::{ScienceStore, ScienceType};
-use iron_dunes_data::thing::{ThingFactory, KIND_OF_NAMES};
-use iron_dunes_map::sides::BuildListInfo;
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::xfer::{Coord2D, Coord3D, Xfer, XferMode, XferVersion};
+use oxide_hour_data::science::{ScienceStore, ScienceType};
+use oxide_hour_data::thing::{ThingFactory, KIND_OF_NAMES};
+use oxide_hour_map::sides::BuildListInfo;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -729,7 +729,7 @@ fn xfer_ai_player(
     player: usize,
     things: &ThingFactory,
     teams: &TeamFactory,
-    ai_data: &iron_dunes_data::ai_data::AiData,
+    ai_data: &oxide_hour_data::ai_data::AiData,
 ) -> io::Result<()> {
     let skirmish = ai.kind == AiKind::Skirmish;
     if skirmish {
@@ -791,7 +791,7 @@ fn xfer_ai_player_base(
     player: usize,
     things: &ThingFactory,
     teams: &TeamFactory,
-    ai_data: &iron_dunes_data::ai_data::AiData,
+    ai_data: &oxide_hour_data::ai_data::AiData,
 ) -> io::Result<()> {
     version(xfer, 1)?;
     xfer_team_queue(xfer, &mut ai.team_build_queue, things, teams)?;

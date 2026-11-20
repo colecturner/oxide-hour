@@ -224,7 +224,7 @@ fn escape_walks_back_to_the_main_menu_then_quits() {
 
 #[test]
 fn the_load_drop_down_and_the_credits_back_out_to_the_main_menu() {
-    use iron_dunes_data::credits::{Credits, CreditsLine, CREDIT_STYLE_TITLE};
+    use oxide_hour_data::credits::{Credits, CreditsLine, CREDIT_STYLE_TITLE};
     let mut s = setup();
     s.screen = Screen::LoadReplay;
     assert_eq!(s.drop_down(), Some(DropDown::LoadReplay));
@@ -249,7 +249,7 @@ fn the_load_drop_down_and_the_credits_back_out_to_the_main_menu() {
 }
 
 fn with_campaigns(mut s: Setup) -> Setup {
-    use iron_dunes_data::campaign::{Campaign, Mission};
+    use oxide_hour_data::campaign::{Campaign, Mission};
     let campaign = |name: &str, map: &str| Campaign {
         name: name.into(),
         first_mission: b"mission01".to_vec(),

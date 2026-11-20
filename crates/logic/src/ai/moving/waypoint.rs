@@ -136,7 +136,7 @@ pub(in crate::ai) fn clear_for_command(
 
 pub(in crate::ai) fn waypoints<'a>(
     ctx: &NewObjectContext<'a>,
-) -> &'a [iron_dunes_map::terrain_logic::Waypoint] {
+) -> &'a [oxide_hour_map::terrain_logic::Waypoint] {
     ctx.terrain.map_or(&[][..], |t| t.waypoints)
 }
 

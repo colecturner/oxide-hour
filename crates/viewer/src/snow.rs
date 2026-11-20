@@ -30,9 +30,9 @@
 //! gives, among the translucent particles instead of before them.
 
 use crate::particles::{Shader, Sprite, WHOLE_TEXTURE};
-use iron_dunes_data::water::WeatherSetting;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::water::WeatherSetting;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
 
 const NOISE_X: usize = 64;
 const NOISE_Y: usize = 64;
@@ -56,7 +56,7 @@ pub fn load_settings(
     fs: &mut FileSystem,
     real_map: Option<&[u8]>,
 ) -> (WeatherSetting, WeatherSetting) {
-    let mut data = iron_dunes_data::GameData::default();
+    let mut data = oxide_hour_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\Weather.ini"[..],
         b"Data\\INI\\Weather.ini",
@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert!(blocks[0].starts_with(b"Weather"));
         assert!(blocks[0].ends_with(b"End\r\n"));
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         data.load_ini(
             b"Weather\r\n SnowVelocity = 4.0\r\nEnd\r\n",
             LoadType::Overwrite,

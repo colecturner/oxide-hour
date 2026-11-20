@@ -9,8 +9,8 @@ use crate::map_object::{parse_object, MapObject};
 use crate::polygon_trigger::{parse_polygon_triggers, PolygonTriggers};
 use crate::script::{ScriptReadInfo, ScriptTemplateKeys, ScriptUserData};
 use crate::sides::{parse_sides_list, SidesList};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
 
 /// What the logic pass reads, with the name keys it allocates (move the

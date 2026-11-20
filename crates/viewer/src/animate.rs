@@ -43,10 +43,10 @@
 //! original's `GameClientRandomValue` sequence.
 
 use crate::models::{ModelLibrary, Rows, Shown, Skeleton, StateRef, SubObjectOverrides};
-use iron_dunes_data::module::{ModelConditionInfo, ModuleData, AC_BITS_NAMES};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_data::module::{ModelConditionInfo, ModuleData, AC_BITS_NAMES};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList};
 use std::collections::HashMap;
 
 /// `RenderObjClass::AnimMode`, the index into `ANIM_MODE_NAMES`.
@@ -278,8 +278,8 @@ fn physics_speed(list: &ObjectList, object: usize) -> Option<f32> {
 /// animation, which runs `ONCE` and holds its last frame while the body
 /// sinks and the slow death destroys it.
 pub fn death_conditions(list: &ObjectList, object: usize) -> u128 {
-    use iron_dunes_logic::art::condition_bit;
-    use iron_dunes_logic::module::AiStateId;
+    use oxide_hour_logic::art::condition_bit;
+    use oxide_hour_logic::module::AiStateId;
     let mut c = 0;
     for m in &list.objects[object].modules {
         match &m.state {
@@ -292,7 +292,7 @@ pub fn death_conditions(list: &ObjectList, object: usize) -> u128 {
                 c |= condition_bit("DYING");
             }
             ModuleState::SlowDeath(s) => {
-                if let Some(name) = iron_dunes_logic::slow_death::exploded_condition(s) {
+                if let Some(name) = oxide_hour_logic::slow_death::exploded_condition(s) {
                     c |= condition_bit(name);
                 }
             }
@@ -309,8 +309,8 @@ pub fn death_conditions(list: &ObjectList, object: usize) -> u128 {
 /// both. So an extended module still waiting to wake is upgrading, and one
 /// asleep for good is upgraded (the state with the reactor's sparks).
 pub fn power_plant_conditions(list: &ObjectList, object: usize) -> u128 {
-    use iron_dunes_logic::art::condition_bit;
-    use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
+    use oxide_hour_logic::art::condition_bit;
+    use oxide_hour_logic::update::UPDATE_SLEEP_FOREVER;
     let mut c = 0;
     for m in &list.objects[object].modules {
         if !matches!(m.state, ModuleState::PowerPlant { extended: true }) {
@@ -360,7 +360,7 @@ fn radar_state_conditions(
     extend_done_frame: u32,
     extend_complete: bool,
 ) -> u128 {
-    use iron_dunes_logic::art::condition_bit;
+    use oxide_hour_logic::art::condition_bit;
     if extend_complete {
         let again = if extend_done_frame != 0 {
             condition_bit("RADAR_EXTENDING")
@@ -386,8 +386,8 @@ fn radar_state_conditions(
 ///   resets its timer, :1378-1381), through the takeoff run, until
 ///   `JetTakeoffOrLandingState::onExit` turns them off (:902).
 pub fn jet_conditions(list: &ObjectList, object: usize) -> u128 {
-    use iron_dunes_logic::art::condition_bit;
-    use iron_dunes_logic::module::AiStateId;
+    use oxide_hour_logic::art::condition_bit;
+    use oxide_hour_logic::module::AiStateId;
     let mut c = 0;
     for m in &list.objects[object].modules {
         let ModuleState::Ai(ai) = &m.state else {
@@ -486,7 +486,7 @@ pub fn warehouse_supply(
 /// (`SupplyWarehouseDockUpdate`, `SupplyTruckAIUpdate` and
 /// `WorkerAIUpdate` report each change of their boxes).
 pub fn supply_conditions(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> u128 {
-    use iron_dunes_logic::art::condition_bit;
+    use oxide_hour_logic::art::condition_bit;
     let carrying = warehouse_supply(list, ctx, object).is_some_and(|(_, boxes)| boxes > 0)
         || list.objects[object]
             .modules
@@ -505,7 +505,7 @@ pub fn supply_conditions(list: &ObjectList, ctx: &NewObjectContext<'_>, object: 
 /// and `MOVING`. Nothing sets them again on a dead object, so a drawable
 /// whose object is in the dead state keeps none of them.
 pub fn dead_cleared_conditions(list: &ObjectList, object: usize) -> u128 {
-    use iron_dunes_logic::art::condition_bit;
+    use oxide_hour_logic::art::condition_bit;
     if death_conditions(list, object) & condition_bit("DYING") == 0 {
         return 0;
     }
@@ -577,7 +577,7 @@ fn show_sub_object(vec: &mut SubObjectOverrides, name: &[u8], show: bool) {
 
 pub fn turret_angles(list: &ObjectList, object: usize) -> [(f32, f32); 2] {
     let mut out = [(0.0, 0.0); 2];
-    if let Some(m) = iron_dunes_logic::pathfind::ai_module(list, object) {
+    if let Some(m) = oxide_hour_logic::pathfind::ai_module(list, object) {
         if let ModuleState::Ai(ai) = &list.objects[object].modules[m].state {
             for (i, t) in ai.turrets.iter().enumerate() {
                 if let Some(t) = t {
@@ -1003,7 +1003,7 @@ impl Animator {
         // The sale's two setAnimationLoopDuration calls follow its
         // condition changes: when it starts, and when it sets SOLD.
         let selling = list.sell_list.iter().any(|s| s.id == o.id);
-        let sold = iron_dunes_logic::art::condition_bit("SOLD");
+        let sold = oxide_hour_logic::art::condition_bit("SOLD");
         let loop_duration = selling
             && (!entry.selling
                 || (condition & sold != 0 && entry.condition.is_some_and(|c| c & sold == 0)));
@@ -1019,7 +1019,7 @@ impl Animator {
         if subs_changed {
             entry.sub_objects = sub_objects;
         }
-        let night = condition & iron_dunes_logic::art::condition_bit("NIGHT") != 0;
+        let night = condition & oxide_hour_logic::art::condition_bit("NIGHT") != 0;
         for (module, m) in entry.modules.iter_mut().enumerate() {
             let mut env = Env {
                 fs,
@@ -1097,7 +1097,7 @@ impl Animator {
 pub fn turret_captures(
     info: &ModelConditionInfo,
     skeleton: &Skeleton,
-    name_keys: &iron_dunes_core::name_key::NameKeyGenerator,
+    name_keys: &oxide_hour_core::name_key::NameKeyGenerator,
     angles: [(f32, f32); 2],
     out: &mut Vec<(usize, Rows)>,
 ) {
@@ -1121,9 +1121,9 @@ pub fn turret_captures(
 
 /// The template of the object's drawable, whose draw modules the client
 /// runs: its own, or while it is disguised its disguise's
-/// ([`iron_dunes_logic::art::drawable_template`]).
+/// ([`oxide_hour_logic::art::drawable_template`]).
 pub fn drawn_template(list: &ObjectList, object: usize) -> usize {
-    iron_dunes_logic::art::drawable_template(list, object)
+    oxide_hour_logic::art::drawable_template(list, object)
 }
 
 #[cfg(test)]
@@ -1148,7 +1148,7 @@ mod tests {
 
     #[test]
     fn a_radar_extends_after_its_upgrade_then_shows_upgraded() {
-        use iron_dunes_logic::art::condition_bit;
+        use oxide_hour_logic::art::condition_bit;
         // No upgrade: the command center's radar dish module draws nothing.
         assert_eq!(radar_state_conditions(false, 0, false), 0);
         // extendRadar: active, extending until its done frame passes.
@@ -1166,7 +1166,7 @@ mod tests {
 
     #[test]
     fn a_radar_extended_again_after_completing_keeps_both_conditions() {
-        use iron_dunes_logic::art::condition_bit;
+        use oxide_hour_logic::art::condition_bit;
         // A second extendRadar sets RADAR_EXTENDING and a done frame;
         // update, the extension already complete, never clears it.
         assert_eq!(

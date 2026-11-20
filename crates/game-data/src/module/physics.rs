@@ -9,8 +9,8 @@ use crate::fields::{
     parse_ascii_string_vector_append, parse_audio_event_rts, parse_duration_unsigned_int,
     parse_positive_non_zero_real, parse_velocity_real,
 };
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniResult};
 
 /// `PhysicsBehaviorModuleData`.
 #[derive(Debug, Clone, PartialEq)]

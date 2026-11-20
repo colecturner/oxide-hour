@@ -6,18 +6,18 @@
 //! `reference/ea-AI.cpp:142-168,953-1027`, `reference/ea-AIPathfind.cpp:11067-11106`
 //! and `reference/ea-XferCRC.cpp:98-184`.
 
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::ai_data::{parse_override_definition, AiData};
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_data::weapon::WeaponStore;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::{Ini, LoadType, XferCrc};
-use iron_dunes_logic::logic_crc::{logic_crc, write_taidata, MARKER_AI_GROUP, MARKER_TAI_DATA};
-use iron_dunes_logic::object::{ObjectList, INVALID_ID};
-use iron_dunes_logic::partition::{PartitionManager, ShroudLevel};
-use iron_dunes_logic::pathfind::{Pathfinder, PATHFIND_QUEUE_LEN};
-use iron_dunes_logic::player::{PlayerList, MAX_PLAYER_COUNT};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::ai_data::{parse_override_definition, AiData};
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_data::weapon::WeaponStore;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::{Ini, LoadType, XferCrc};
+use oxide_hour_logic::logic_crc::{logic_crc, write_taidata, MARKER_AI_GROUP, MARKER_TAI_DATA};
+use oxide_hour_logic::object::{ObjectList, INVALID_ID};
+use oxide_hour_logic::partition::{PartitionManager, ShroudLevel};
+use oxide_hour_logic::pathfind::{Pathfinder, PATHFIND_QUEUE_LEN};
+use oxide_hour_logic::player::{PlayerList, MAX_PLAYER_COUNT};
 
 /// `XferCRC::addCRC` over one `Xfer::xferImplementation` call, written from
 /// the original rather than through [`XferCrc`]: whole words are native

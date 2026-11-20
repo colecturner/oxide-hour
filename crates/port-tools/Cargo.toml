@@ -1,17 +1,17 @@
 [package]
-name = "iron-dunes-tools"
+name = "oxide-hour-tools"
 version.workspace = true
 edition.workspace = true
 license-file = "../../LICENSE.md"
 publish.workspace = true
 
 [dependencies]
-iron-dunes-core = { path = "../engine-core" }
-iron-dunes-data = { path = "../game-data" }
-iron-dunes-formats = { path = "../formats" }
-iron-dunes-logic = { path = "../logic" }
-iron-dunes-map = { path = "../map" }
-iron-dunes-net = { path = "../net" }
+oxide-hour-core = { path = "../engine-core" }
+oxide-hour-data = { path = "../game-data" }
+oxide-hour-formats = { path = "../formats" }
+oxide-hour-logic = { path = "../logic" }
+oxide-hour-map = { path = "../map" }
+oxide-hour-net = { path = "../net" }
 
 [lints]
 workspace = true

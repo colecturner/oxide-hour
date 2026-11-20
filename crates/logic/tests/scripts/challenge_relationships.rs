@@ -6,12 +6,12 @@
 //! `PlayerList::apply_challenge_relationships` after `newMap` on a challenge
 //! campaign map (`reference/ea-GameLogic.cpp:2097-2144`).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::GameData;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_data::GameData;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// A player list and team factory as `PlayerList::new_game` makes them for
 /// one named side per entry, with each side's `team<playerName>` default

@@ -6,13 +6,13 @@
 //! logic's CRC unchanged, and a client's messages go through the normal
 //! command path.
 
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
-use iron_dunes_logic::client;
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::economy::MSG_QUEUE_UNIT_CREATE;
-use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_tools::headless::{
+use oxide_hour_data::command::GUI_COMMAND_NAMES;
+use oxide_hour_logic::client;
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::economy::MSG_QUEUE_UNIT_CREATE;
+use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_tools::headless::{
     run_scenario, run_skirmish, InstallPaths, ScenarioOptions, SkirmishOptions,
 };
 use std::io;
@@ -28,14 +28,14 @@ fn opt_in_install() -> Option<InstallPaths> {
 }
 
 fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
-    iron_dunes_logic::logic_crc::logic_crc(
+    oxide_hour_logic::logic_crc::logic_crc(
         list,
         ctx.weapons,
         ctx.random,
         ctx.players,
         ctx.ai_data,
         &[],
-        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+        &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
     )
 }
 
@@ -53,7 +53,7 @@ fn scenario() -> ScenarioOptions {
 /// The CRC before each frame of a skirmish, with `each` run before it.
 fn skirmish_crcs(
     paths: &InstallPaths,
-    mut each: impl FnMut(&mut iron_dunes_tools::headless::LiveFrame<'_, '_>),
+    mut each: impl FnMut(&mut oxide_hour_tools::headless::LiveFrame<'_, '_>),
 ) -> io::Result<Vec<u32>> {
     let options = SkirmishOptions {
         scenario: scenario(),
@@ -107,7 +107,7 @@ fn ask_everything(list: &ObjectList, ctx: &mut NewObjectContext<'_>, human: usiz
                 }
             }
         }
-        if let Some(production) = iron_dunes_logic::production::production(list, ctx, object) {
+        if let Some(production) = oxide_hour_logic::production::production(list, ctx, object) {
             for entry in production.queue.clone() {
                 let p = client::percent_complete(list, ctx, object, &entry);
                 assert!((0.0..=100.0).contains(&p), "{p}");

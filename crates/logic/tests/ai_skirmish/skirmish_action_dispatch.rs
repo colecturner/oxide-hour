@@ -5,25 +5,25 @@
 // the sequential-only command-button waits. The implementations live in the
 // skirmish AI modules; these tests prove the dispatch reaches them with the
 // original parameters and order.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition};
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition};
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 /// `OBJECT_STATUS_SOLD` and `OBJECT_STATUS_UNSELECTABLE`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -329,7 +329,7 @@ where
             .as_ref()
             .expect("the computer's AI")
             .kind,
-        iron_dunes_logic::player::AiKind::Skirmish
+        oxide_hour_logic::player::AiKind::Skirmish
     );
     teams.create_team(b"BuildTeam", &mut keys).unwrap();
 

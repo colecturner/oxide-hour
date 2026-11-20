@@ -5,24 +5,24 @@
 //! `AIUpdateInterface::computeAttackPath`, both gated by
 //! `isDoingGroundMovement` (AIStates.cpp/AIUpdate.cpp).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::chase::ai_attack_position;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, AttackStage, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind::{self, CellType, PATHFIND_CELL_SIZE_F};
-use iron_dunes_logic::physics::is_doing_ground_movement;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::chase::ai_attack_position;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, AttackStage, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind::{self, CellType, PATHFIND_CELL_SIZE_F};
+use oxide_hour_logic::physics::is_doing_ground_movement;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The original's `PATHFIND_CELL_SIZE_F`, for the cells a ground attacker
 /// checks (skipCount = 0; an off-ground one skips 3).
@@ -229,7 +229,7 @@ fn spawn(
 ) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, Some(team), 0).unwrap();
-    iron_dunes_logic::object::set_position(list, ctx, object, pos).unwrap();
+    oxide_hour_logic::object::set_position(list, ctx, object, pos).unwrap();
     object
 }
 
@@ -249,7 +249,7 @@ fn ai_state(list: &ObjectList, object: usize) -> &AiState {
     }
 }
 
-fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMachine {
+fn machine(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiMachine {
     ai_state(list, object).machine.as_ref().expect("a machine")
 }
 
@@ -458,7 +458,7 @@ fn a_position_attack_path_checks_the_view_of_its_own_position() {
                     [40.0 * CELL, 30.0 * CELL, 0.0];
                 ai.waiting_for_path = true;
                 ai.is_attack_path = true;
-                ai.requested_victim = iron_dunes_logic::object::INVALID_ID;
+                ai.requested_victim = oxide_hour_logic::object::INVALID_ID;
                 ai.requested_destination = clear;
             }
             _ => unreachable!("an AI module"),

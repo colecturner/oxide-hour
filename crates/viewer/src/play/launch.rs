@@ -87,7 +87,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             Err(_) => (
                 None,
                 HashMap::new(),
-                mouse_tip::Style::of(&iron_dunes_data::mouse::Mouse::new(true)),
+                mouse_tip::Style::of(&oxide_hour_data::mouse::Mouse::new(true)),
             ),
         };
     eprintln!("cursors: {} from Mouse.ini", cursor_art.len());
@@ -190,8 +190,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                 {
                     let shared = shared.clone();
                     let proxy = proxy.clone();
-                    iron_dunes_tools::load_progress::set_listener(Some(Box::new(move |event| {
-                        use iron_dunes_tools::load_progress::LoadEvent;
+                    oxide_hour_tools::load_progress::set_listener(Some(Box::new(move |event| {
+                        use oxide_hour_tools::load_progress::LoadEvent;
                         let mut status = lock(&shared.status);
                         match event {
                             LoadEvent::Progress(_) | LoadEvent::Resolved(_) => {

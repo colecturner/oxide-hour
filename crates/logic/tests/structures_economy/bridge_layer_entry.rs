@@ -7,38 +7,38 @@
 // zones, takes its layer to rubble through the bridge object's real
 // `BridgeBehavior`/`ActiveBody` lifecycle, and repairs it: the destroyed
 // layer disconnects the ground cells, and the repair reconnects them.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::roads::{TerrainRoadType, TerrainRoads};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
-use iron_dunes_formats::vfs::{find_archives, FileSystem};
-use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::{
+use oxide_hour_core::random::Random;
+use oxide_hour_data::roads::{TerrainRoadType, TerrainRoads};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::ini::{engine_ini_crc, LoadType};
+use oxide_hour_formats::vfs::{find_archives, FileSystem};
+use oxide_hour_logic::art::{time_and_weather, ArtLibrary};
+use oxide_hour_logic::body::{
     attempt_damage, attempt_healing, BodyGlobals, DamageInfo, BODY_RUBBLE,
 };
-use iron_dunes_logic::game_logic::{place_map_objects, PlacementOptions};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_logic::game_logic::{place_map_objects, PlacementOptions};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, LAYER_GROUND,
 };
-use iron_dunes_logic::pathfind::path::Path as SearchPath;
-use iron_dunes_logic::pathfind::search::find_ground_path;
-use iron_dunes_logic::pathfind::zone::ZONE_UPDATE_FREQUENCY;
-use iron_dunes_logic::pathfind::{
+use oxide_hour_logic::pathfind::path::Path as SearchPath;
+use oxide_hour_logic::pathfind::search::find_ground_path;
+use oxide_hour_logic::pathfind::zone::ZONE_UPDATE_FREQUENCY;
+use oxide_hour_logic::pathfind::{
     self, valid_surfaces_for_cell_type, CellFlags, CellInfo, CellType, PATHFIND_CELL_SIZE_F,
 };
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::sides::SidesList;
-use iron_dunes_map::terrain_logic::TerrainLogic;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::sides::SidesList;
+use oxide_hour_map::terrain_logic::TerrainLogic;
 use std::io;
 use std::path::Path;
 
@@ -69,7 +69,7 @@ fn path_layers(path: &SearchPath) -> Vec<u8> {
 /// The kind of the cell a path node stands on, on its own layer.
 fn node_cell_kind(
     list: &ObjectList,
-    node: &iron_dunes_logic::pathfind::path::PathNode,
+    node: &oxide_hour_logic::pathfind::path::PathNode,
 ) -> CellType {
     let x = (node.position[0] / PATHFIND_CELL_SIZE_F).floor() as i32;
     let y = (node.position[1] / PATHFIND_CELL_SIZE_F).floor() as i32;
@@ -297,7 +297,7 @@ fn a_ground_path_crosses_every_winding_river_bridge() -> io::Result<()> {
     // must include the ground surface the path query searches, and every
     // path node they cross must accept those surfaces.
     let ground_surface = 1
-        << iron_dunes_data::locomotor::SURFACE_TYPE_NAMES
+        << oxide_hour_data::locomotor::SURFACE_TYPE_NAMES
             .iter()
             .position(|&name| name == "GROUND")
             .expect("the ground surface type");

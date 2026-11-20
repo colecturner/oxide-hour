@@ -5,8 +5,8 @@
 //! the retail trace in `target/retail-traces/_Golden_-nk/` has
 //! `DefaultUpgrade` 2265 and `Upgrade_InfantryCaptureBuilding` 2285, and a
 //! replay records the latter in `MSG_QUEUE_UPGRADE`.
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_tools::headless::{load_game_data, InstallPaths};
 use std::path::PathBuf;
 
 /// Opt-in: `IRON_DUNES_INSTALL=<Zero Hour dir>` [and `IRON_DUNES_BASE_INSTALL`].

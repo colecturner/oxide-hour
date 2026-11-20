@@ -6,18 +6,18 @@
 // writes its new frame without rebalancing it, so other modules with the same
 // frame come out in another order (12-11-35: an AutoHealBehavior healing a
 // mine that then damages itself, from frame 27256).
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::NewGameContext;
-use iron_dunes_logic::player::PlayerList;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::Phase;
-use iron_dunes_map::sides::SidesList;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::NewGameContext;
+use oxide_hour_logic::player::PlayerList;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::Phase;
+use oxide_hour_map::sides::SidesList;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionCivilian

@@ -343,7 +343,7 @@ Patch: forkPERF13.patch (7dad0010).
   1's clock restarted 800 times and commands waited 0.3 s; after, the rate
   adapts to 22-24, 370 and 48 slowed frames, 315 restarts and no waits.
 - New profiling aid `IRON_DUNES_FRAME_PROFILE=MS` (per-phase times of slow
-  frames) and `iron-dunes-viewer draw-check` with `IRON_DUNES_CLIENT_PROFILE=1`;
+  frames) and `oxide-hour-viewer draw-check` with `IRON_DUNES_CLIENT_PROFILE=1`;
   both only read the clock. No simulation result changes.
 
 ### Note 529

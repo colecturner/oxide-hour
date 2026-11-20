@@ -7,25 +7,25 @@
 // `ParachuteContain::update` starts with `OpenContain::update`, whose
 // `monitorConditionChanges` redeploys the rider on a change of the chute's
 // art: without `FIREPOINT` bones the rider goes to the chute's position.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::physics::{ALLOW_TO_FALL, IS_IN_FREEFALL};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::{Phase, UpdateRef, UPDATE_SLEEP_NONE};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::physics::{ALLOW_TO_FALL, IS_IN_FREEFALL};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::{Phase, UpdateRef, UPDATE_SLEEP_NONE};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -301,8 +301,8 @@ fn a_change_of_the_chutes_art_redeploys_its_rider_to_the_chute() {
 /// nobody else.
 #[test]
 fn an_empty_chute_can_be_entered_and_an_occupied_one_cannot() {
-    use iron_dunes_logic::ai::guard::can_enter_object;
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::ai::guard::can_enter_object;
+    use oxide_hour_logic::module::CommandSource;
     with_game(|list, ctx| {
         let chute = spawn(list, ctx, b"OpenChute", [100.0, 100.0, 0.0]);
         let first = spawn(list, ctx, b"Rider", [120.0, 100.0, 0.0]);
@@ -312,7 +312,7 @@ fn an_empty_chute_can_be_entered_and_an_occupied_one_cannot() {
         };
         assert!(can_enter(list, ctx, first));
         let module = parachute_module(list, chute);
-        iron_dunes_logic::parachute::add_to_contain(list, ctx, chute, module, first).unwrap();
+        oxide_hour_logic::parachute::add_to_contain(list, ctx, chute, module, first).unwrap();
         assert!(!can_enter(list, ctx, second));
     });
 }

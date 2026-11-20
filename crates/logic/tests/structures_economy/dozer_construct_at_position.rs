@@ -3,27 +3,27 @@
 //! instantiates for every other constructor, leaving the starting
 //! under-construction status for the dozer (or a matching AI build-list
 //! entry) to clear. Object.cpp; BuildAssistant.cpp; AIPlayer.cpp.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_position;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, DozerIdle, DozerPrimary, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_position;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, DozerIdle, DozerPrimary, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -435,7 +435,7 @@ fn a_missing_thing_template_is_a_no_op() {
 
 #[test]
 fn a_dozer_at_its_site_shows_the_scaffold_before_any_construction() {
-    use iron_dunes_logic::art::{condition_bit, model_condition};
+    use oxide_hour_logic::art::{condition_bit, model_condition};
     with_game(|list, ctx, team| {
         let dozer = spawn(list, ctx, b"Dozer", team, [500.0, 500.0, 0.0]);
         partition::update(list, ctx).unwrap();
@@ -497,8 +497,8 @@ fn a_dozer_at_its_site_shows_the_scaffold_before_any_construction() {
 
 #[test]
 fn a_dozer_deleted_mid_build_leaves_the_scaffold_actively_being_constructed() {
-    use iron_dunes_logic::art::{condition_bit, model_condition};
-    use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
+    use oxide_hour_logic::art::{condition_bit, model_condition};
+    use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
     with_game(|list, ctx, team| {
         let dozer = spawn(list, ctx, b"Dozer", team, [500.0, 500.0, 0.0]);
         partition::update(list, ctx).unwrap();

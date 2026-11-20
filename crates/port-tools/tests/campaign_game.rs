@@ -8,8 +8,8 @@
 //! general a computer. Both run their first frames with the scripts at
 //! the chosen difficulty.
 
-use iron_dunes_logic::player::PlayerType;
-use iron_dunes_tools::headless::{run_campaign_game, CampaignGame, InstallPaths};
+use oxide_hour_logic::player::PlayerType;
+use oxide_hour_tools::headless::{run_campaign_game, CampaignGame, InstallPaths};
 use std::path::PathBuf;
 
 fn opt_in_install() -> Option<InstallPaths> {

@@ -27,16 +27,16 @@
 //! - `port-logic-only.sav`: retail's three header blocks, then only the
 //!   port's blocks.
 
-use iron_dunes_core::xfer::{XferLoad, XferSave};
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
-use iron_dunes_formats::save_game::{
+use oxide_hour_core::xfer::{XferLoad, XferSave};
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_formats::save_game::{
     GameStateMap, MapDirectories, SkirmishGameInfo, SkirmishSlot, GAME_SKIRMISH,
 };
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::snapshot::{self, GameState};
-use iron_dunes_tools::headless::{InstallPaths, LiveFrame};
-use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
-use iron_dunes_tools::save_game::{blocks, CampaignBlock};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::snapshot::{self, GameState};
+use oxide_hour_tools::headless::{InstallPaths, LiveFrame};
+use oxide_hour_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
+use oxide_hour_tools::save_game::{blocks, CampaignBlock};
 use std::io::{self, Cursor};
 use std::path::PathBuf;
 
@@ -54,14 +54,14 @@ const RETAIL_LAYOUT: [&[u8]; 6] = [
 ];
 
 fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
-    iron_dunes_logic::logic_crc::logic_crc(
+    oxide_hour_logic::logic_crc::logic_crc(
         list,
         ctx.weapons,
         ctx.random,
         ctx.players,
         ctx.ai_data,
         &[],
-        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+        &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
     )
 }
 
@@ -253,7 +253,7 @@ fn a_retail_save_against_the_ports_snapshot() -> io::Result<()> {
         .find(|n| n.contains(&key))
         .expect("the replay is in the corpus");
     let bytes = std::fs::read(corpus.join("Replays").join(&replay_name))?;
-    let replay = iron_dunes_formats::replay::parse_replay_strict(&bytes)?;
+    let replay = oxide_hour_formats::replay::parse_replay_strict(&bytes)?;
     let retail_file = std::fs::read(&sav)?;
     let mut done = false;
     let mut hook = |frame: &mut LiveFrame<'_, '_>| {

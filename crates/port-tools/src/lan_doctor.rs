@@ -29,8 +29,8 @@ use std::io;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
-use iron_dunes_net::lan::api::{LanApi, LanConfig, LanPreferences, LOBBY_PORT};
-use iron_dunes_net::transport::NETWORK_BASE_PORT_NUMBER;
+use oxide_hour_net::lan::api::{LanApi, LanConfig, LanPreferences, LOBBY_PORT};
+use oxide_hour_net::transport::NETWORK_BASE_PORT_NUMBER;
 
 /// The doctor's lobby name while it listens.
 pub const DOCTOR_NAME: &str = "LANDoctor";
@@ -421,7 +421,7 @@ pub fn firewall_hint(lobby_port: u16, game_port: u16) -> Vec<String> {
     if cfg!(windows) {
         out.push(format!(
             "Windows Defender Firewall may ask the first time whether to allow \
-             iron-dunes-viewer: allow it on Private networks (and set this network to \
+             oxide-hour-viewer: allow it on Private networks (and set this network to \
              Private). If it never asked or you said no, in an administrator prompt: netsh \
              advfirewall firewall add rule name=\"Iron Dunes LAN\" dir=in action=allow \
              protocol=UDP localport={lobby_port},{game_port}"

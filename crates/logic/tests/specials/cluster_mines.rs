@@ -8,20 +8,20 @@
 // `HeightDieUpdate` is not ported in `crates/logic`; the stock bomb's
 // `TargetHeight = 60` death is represented by killing the bomb while it is at
 // height 60, through the ordinary `attempt_damage`/`onDie` entry point.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::{GenerateMinefield, MinefieldGlobals};
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::{GenerateMinefield, MinefieldGlobals};
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionChina
@@ -270,7 +270,7 @@ fn step(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> Result<(), (u3
 }
 
 /// The drop delivery's state, from the OCL-created transport's AI module.
-fn deliver(list: &mut ObjectList, plane: usize) -> &mut iron_dunes_logic::ai::deliver::Deliver {
+fn deliver(list: &mut ObjectList, plane: usize) -> &mut oxide_hour_logic::ai::deliver::Deliver {
     let ai = pathfind::ai_module(list, plane).expect("the delivery AI");
     let ModuleState::Ai(state) = &mut list.objects[plane].modules[ai].state else {
         unreachable!("an AI module")
@@ -399,8 +399,8 @@ fn cluster_mines_take_the_delivery_move_to_position() {
             .fx_events
             .iter()
             .filter_map(|e| match e {
-                iron_dunes_logic::fx_events::FxEvent::Fx {
-                    cause: iron_dunes_logic::fx_events::FxCause::MinefieldGenerated,
+                oxide_hour_logic::fx_events::FxEvent::Fx {
+                    cause: oxide_hour_logic::fx_events::FxCause::MinefieldGenerated,
                     primary,
                     ..
                 } => Some(*primary),

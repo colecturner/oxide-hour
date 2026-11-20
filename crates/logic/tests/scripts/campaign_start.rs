@@ -2,18 +2,18 @@
 // `validateSides`, `TeamFactory::reset`, `PlayerList::newGame`,
 // `ScriptEngine::newMap` and `VICTORY_NOBUILDINGS`
 // (`reference/ea-GameLogic.cpp:1460-1498`, `:1628-1630`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::multiplayer::MultiplayerColor;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::game_logic::start_campaign_game;
-use iron_dunes_logic::player::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::multiplayer::MultiplayerColor;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::game_logic::start_campaign_game;
+use oxide_hour_logic::player::{
     AiKind, NewGameContext, PlayerList, PlayerType, VICTORY_NOBUILDINGS,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const TEMPLATES: &str = "\
 PlayerTemplate FactionAmerica
@@ -50,7 +50,7 @@ fn side(dict: Dict) -> SidesInfo {
 }
 
 fn read(name_keys: &mut NameKeyGenerator, dict: &Dict, name: &str) -> Option<Vec<u8>> {
-    iron_dunes_logic::dict::ascii(dict, name_keys.name_to_key(name.as_bytes()))
+    oxide_hour_logic::dict::ascii(dict, name_keys.name_to_key(name.as_bytes()))
 }
 
 fn output_color(data: &mut GameData) {

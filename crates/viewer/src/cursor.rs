@@ -16,7 +16,7 @@
 //!   what a click would do ([`for_hint`]).
 
 use crate::context::Hint;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::vfs::FileSystem;
 use std::collections::HashMap;
 
 /// One frame of a cursor.

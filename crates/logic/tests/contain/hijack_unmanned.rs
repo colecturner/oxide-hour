@@ -7,26 +7,26 @@
 // infantry's team is still hijacked because `defect`'s same-team early
 // return does not stop the surrounding effects (PhysicsUpdate.cpp,
 // Object.cpp, ScriptEngine.cpp).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::physics::Physics;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine::ScriptEngine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::physics::Physics;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine::ScriptEngine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `DISABLED_UNMANNED` (bit 5), which `PhysicsBehavior` holds privately.
 const DISABLED_UNMANNED: u32 = 1 << 5;
@@ -154,7 +154,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -253,16 +253,16 @@ fn physics_state(list: &ObjectList, object: usize) -> &Physics {
 fn overlaps(list: &ObjectList, a: usize, b: usize) -> bool {
     let info = |i: usize| {
         let object = &list.objects[i];
-        iron_dunes_logic::collide::CollideInfo {
+        oxide_hour_logic::collide::CollideInfo {
             position: object.position,
             geom: object.geometry,
             angle: object.orientation,
         }
     };
-    iron_dunes_logic::collide::collide_test(
+    oxide_hour_logic::collide::collide_test(
         &info(a),
         &info(b),
-        &mut iron_dunes_logic::collide::CollideLocAndNormal::default(),
+        &mut oxide_hour_logic::collide::CollideLocAndNormal::default(),
     )
 }
 

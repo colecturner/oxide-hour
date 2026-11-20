@@ -22,9 +22,9 @@
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::models::{ModelLibrary, StateRef};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::vfs::FileSystem;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
 
@@ -162,7 +162,7 @@ pub fn sweep(fs: &mut FileSystem, data: &mut GameData) -> String {
         for &b in &found.buttons {
             let button = &data.commands.buttons[b];
             let bname = name(&button.name);
-            let command = iron_dunes_data::command::GUI_COMMAND_NAMES
+            let command = oxide_hour_data::command::GUI_COMMAND_NAMES
                 .get(button.command)
                 .copied()
                 .unwrap_or("");
@@ -293,8 +293,8 @@ pub fn sweep(fs: &mut FileSystem, data: &mut GameData) -> String {
 
 /// `build-sweep`: the sweep of the profile's game data.
 pub fn run() -> std::io::Result<String> {
-    let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+    let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
     let mut fs = paths.open_file_system()?;
-    let mut data = iron_dunes_tools::headless::load_game_data(&mut fs)?;
+    let mut data = oxide_hour_tools::headless::load_game_data(&mut fs)?;
     Ok(sweep(&mut fs, &mut data))
 }

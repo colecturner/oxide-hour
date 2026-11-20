@@ -3,7 +3,7 @@
 
 #[test]
 fn the_oracle_desired_points_match() {
-    use iron_dunes_logic::ai::locomotion::towards_angle_desired;
+    use oxide_hour_logic::ai::locomotion::towards_angle_desired;
 
     let cases = [
         // goal, pos x/y, desired x/y

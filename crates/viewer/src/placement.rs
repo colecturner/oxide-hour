@@ -7,14 +7,14 @@
 //! angle)`.
 //!
 //! The window asks; the worker answers with the logic's own legality test
-//! (read-only, through `iron_dunes_logic::client`) and the ghost's models.
+//! (read-only, through `oxide_hour_logic::client`) and the ghost's models.
 
 use crate::models::{ModelInstance, ModelLibrary, Rows, Shown};
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::orientation_rotation;
-use iron_dunes_logic::client;
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::art::orientation_rotation;
+use oxide_hour_logic::client;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList};
 
 /// What the window is placing.
 #[derive(Debug, Clone, PartialEq)]

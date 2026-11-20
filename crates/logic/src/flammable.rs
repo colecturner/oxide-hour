@@ -13,8 +13,8 @@ use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_FOREVER;
 use crate::upgrade::module_data;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::{FlammableUpdateModuleData, ModuleData};
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::{FlammableUpdateModuleData, ModuleData};
 use std::io;
 
 /// `FlammabilityStatusType`.

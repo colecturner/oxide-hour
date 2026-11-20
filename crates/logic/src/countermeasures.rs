@@ -15,7 +15,7 @@ use crate::pathfind::ai_module;
 use crate::physics::{apply_motive_force_of, physics_module, transfer_velocity_to};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{CountermeasuresBehaviorModuleData, ModuleData};
+use oxide_hour_data::module::{CountermeasuresBehaviorModuleData, ModuleData};
 use std::io;
 
 /// `CountermeasuresBehavior`'s state.
@@ -202,12 +202,12 @@ pub(crate) fn update(
 fn flare_direction(dir: [f32; 2], angle: f32) -> (f32, f32) {
     let len2 = dir[0] * dir[0] + dir[1] * dir[1];
     let (x, y) = if len2 != 0.0 {
-        let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+        let oolen = oxide_hour_core::fast_math::inv_sqrt(len2);
         (dir[0] * oolen, dir[1] * oolen)
     } else {
         (dir[0], dir[1])
     };
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
+    let (s, c) = oxide_hour_core::fast_math::x87_sin_cos(angle);
     (x * c - y * s, x * s + y * c)
 }
 

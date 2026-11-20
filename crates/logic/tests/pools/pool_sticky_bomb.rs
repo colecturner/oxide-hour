@@ -4,23 +4,23 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::special_power::{do_special_power, do_special_power_at_object};
-use iron_dunes_logic::sticky_bomb::{place_on_target, set_boobytrapped};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::special_power::{do_special_power, do_special_power_at_object};
+use oxide_hour_logic::sticky_bomb::{place_on_target, set_boobytrapped};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = r#"
 PlayerTemplate FactionAmerica
@@ -334,7 +334,7 @@ fn with_game(f: impl FnOnce(&mut ObjectList, &mut NewObjectContext<'_>, Ids)) {
 /// bomb once a second, as its ping frame comes round.
 #[test]
 fn a_charge_pings_its_unit_bomb_ping_once_a_second() {
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_logic::fx_events::FxEvent;
     with_game(|list, ctx, ids| {
         let team = ctx.players.players[1].default_team;
         let bomb = new_object(list, ctx, ids.bomb, team, 0).unwrap();
@@ -486,7 +486,7 @@ fn a_remote_charge_ability_makes_its_charge_and_detonates_it() {
 }
 
 fn status_bit(list: &ObjectList, object: usize, name: &str) -> bool {
-    list.objects[object].status & iron_dunes_logic::death::status_bit(name) != 0
+    list.objects[object].status & oxide_hour_logic::death::status_bit(name) != 0
 }
 
 /// Run frames until `done`, at most `limit` updates; whether it is.

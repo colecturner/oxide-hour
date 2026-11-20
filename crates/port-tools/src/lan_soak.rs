@@ -2,13 +2,13 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Not in retail: the LAN soak harness. Bot-driven peers play a real game
-//! over loopback behind simulated links ([`iron_dunes_net::link_sim`]), and
+//! over loopback behind simulated links ([`oxide_hour_net::link_sim`]), and
 //! each peer measures where its time goes ([`NetMeasure`]): waiting for each
 //! player's commands, waiting on the frame clock, run-ahead, how long a
 //! command takes from the order to its frame, resends and traffic. A peer
 //! can be killed at a frame and rejoin a little later.
 //!
-//! `iron-dunes-tools lan-soak` drives it; `--peers N` humans (2 to 8, on
+//! `oxide-hour-tools lan-soak` drives it; `--peers N` humans (2 to 8, on
 //! Twilight Flame above four), `--profile lan|vpn|bad` for the link.
 
 use std::io;
@@ -17,12 +17,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iron_dunes_formats::game_info::{SlotState, MAX_SLOTS};
-use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::link_sim::LinkSpec;
-use iron_dunes_net::network::WaitCause;
-use iron_dunes_net::profile::{Capabilities, NetProfile};
-use iron_dunes_net::transport::TransportTotals;
+use oxide_hour_formats::game_info::{SlotState, MAX_SLOTS};
+use oxide_hour_net::lan::api::LanGameStart;
+use oxide_hour_net::link_sim::LinkSpec;
+use oxide_hour_net::network::WaitCause;
+use oxide_hour_net::profile::{Capabilities, NetProfile};
+use oxide_hour_net::transport::TransportTotals;
 
 use crate::headless::InstallPaths;
 use crate::lan_game::{
@@ -83,7 +83,7 @@ pub struct NetMeasure {
     /// The transport's totals at the end of the game.
     pub traffic: TransportTotals,
     /// The frame clock's pacing at the end of the game.
-    pub pacing: iron_dunes_net::network::PacingStats,
+    pub pacing: oxide_hour_net::network::PacingStats,
     /// Every gap of at least 200 ms (network clock) between two frames
     /// run, whatever held it: (the later frame, the gap).
     pub gaps: Vec<(u32, Duration)>,
@@ -273,7 +273,7 @@ pub struct SoakOptions {
     pub rejoin_hold: Duration,
     /// The rejoin's TCP connection to the first survivor asked stalls once
     /// (`--rejoin-stall <s>[@<bytes>]`).
-    pub rejoin_tcp_stall: Option<iron_dunes_net::link_sim::TcpStall>,
+    pub rejoin_tcp_stall: Option<oxide_hour_net::link_sim::TcpStall>,
     /// The map's path (`maps\<name>\<name>.map`), or `None` for the
     /// default (Tournament Island, Twilight Flame above four players).
     pub map: Option<Vec<u8>>,
@@ -333,7 +333,7 @@ impl SoakOptions {
             capabilities: if self.mesh {
                 Capabilities::LOCAL
             } else {
-                Capabilities(Capabilities::LOCAL.0 & !iron_dunes_net::profile::CAP_MESH)
+                Capabilities(Capabilities::LOCAL.0 & !oxide_hour_net::profile::CAP_MESH)
             },
             ..SelfTestOptions::default()
         };
@@ -695,7 +695,7 @@ fn play(
         if trace_events {
             for event in &frame.events {
                 use crate::lan_game::LanGameEvent;
-                use iron_dunes_net::connection_manager::NetEvent;
+                use oxide_hour_net::connection_manager::NetEvent;
                 if matches!(
                     event,
                     LanGameEvent::Net(
@@ -973,7 +973,7 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         let peer_recovered = s
             .recovery_events
             .iter()
-            .filter(|e| matches!(e, iron_dunes_net::recovery::RecoveryEvent::Done { .. }))
+            .filter(|e| matches!(e, oxide_hour_net::recovery::RecoveryEvent::Done { .. }))
             .count();
         desyncs += peer_desyncs;
         recovered += peer_recovered;

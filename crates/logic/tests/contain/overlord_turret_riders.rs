@@ -4,22 +4,22 @@
 //! transform. Without the flag the bone is used directly, and without art
 //! the rider falls back to the container's position.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::art::{ArtLibrary, Matrix3D};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::art::{ArtLibrary, Matrix3D};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::cell::RefCell;
 
 const OBJECTS: &str = "\
@@ -443,7 +443,7 @@ fn tilt_art() -> RefCell<ArtLibrary> {
     art
 }
 
-fn ai_module(object: &iron_dunes_logic::object::Object) -> usize {
+fn ai_module(object: &oxide_hour_logic::object::Object) -> usize {
     object
         .modules
         .iter()
@@ -532,7 +532,7 @@ fn an_overlord_not_redirecting_shows_no_pips_even_loaded() {
         // `OverlordContain::getContainerPipsToShow` is false without a
         // redirected contain, whatever rides in it.
         assert_eq!(
-            iron_dunes_logic::client::container_pips(list, ctx, carrier),
+            oxide_hour_logic::client::container_pips(list, ctx, carrier),
             None
         );
     });
@@ -832,11 +832,11 @@ fn an_upgraded_last_draw_module_turns_riders_about_its_own_turret_bone() {
             std::f32::consts::FRAC_PI_2,
         );
         assert_eq!(list.objects[rider].contained_by, Some(carrier));
-        let upgraded = iron_dunes_logic::art::condition_bit("POWER_PLANT_UPGRADED");
+        let upgraded = oxide_hour_logic::art::condition_bit("POWER_PLANT_UPGRADED");
         for _ in 0..10 {
             update_objects(list, ctx).unwrap();
         }
-        let condition = iron_dunes_logic::art::model_condition(list, ctx, carrier).unwrap();
+        let condition = oxide_hour_logic::art::model_condition(list, ctx, carrier).unwrap();
         assert_ne!(condition & upgraded, 0);
         // A move redeploys the rider: (4, 2) off the armor's turret at
         // (-4, 0) is (8, 2), turned a quarter (-2, 8), back at (-6, 8).

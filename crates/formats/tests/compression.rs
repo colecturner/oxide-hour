@@ -1,9 +1,9 @@
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::{
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::{
     declared_size, decompress, detect, read_chunk_file, refpack_decode, Compression,
 };
-use iron_dunes_formats::inflate::{adler32, zlib_decode};
-use iron_dunes_formats::vfs::find_archives;
+use oxide_hour_formats::inflate::{adler32, zlib_decode};
+use oxide_hour_formats::vfs::find_archives;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 

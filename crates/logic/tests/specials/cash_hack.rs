@@ -1,24 +1,24 @@
 // `CashHackSpecialPower::doSpecialPowerAtObject`: the base
 // `SpecialPowerModule` trigger and recharge, then the stolen cash and the
 // source player's earned money. The location form is a no-op.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::special_power::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::special_power::{
     do_special_power, do_special_power_at_location, do_special_power_at_object, SpecialPowerTimer,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptList};
-use iron_dunes_map::script_templates::condition;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptList};
+use oxide_hour_map::script_templates::condition;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The stock `SuperweaponCashHack` template and China command center module,
 /// with the stock ReloadTime of 240000 ms and the stock amount and upgrades.
@@ -128,7 +128,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -167,8 +167,8 @@ where
         terrain: None,
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
-    iron_dunes_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx, human, computer);
 }
 
@@ -249,7 +249,7 @@ fn prime_shared_power(
         }],
         groups: Vec::new(),
     };
-    list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+    list.scripts = Some(oxide_hour_logic::script_engine::new_map(
         &*ctx.teams,
         &mut *ctx.name_keys,
         &mut *ctx.random,

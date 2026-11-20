@@ -4,23 +4,23 @@
 // the path the enemy player's multiplayer start index qualifies; following
 // orders each member, moving orders the team's group. These tests use real
 // INI, map waypoints, the script engine and the object factory.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -109,7 +109,7 @@ fn script(name: &[u8], action: ScriptAction) -> Script {
 }
 
 fn side(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     name: &str,
     human: bool,
 ) -> SidesInfo {
@@ -127,7 +127,7 @@ fn side(
     }
 }
 
-fn team(keys: &mut iron_dunes_core::name_key::NameKeyGenerator, name: &str, owner: &str) -> Dict {
+fn team(keys: &mut oxide_hour_core::name_key::NameKeyGenerator, name: &str, owner: &str) -> Dict {
     let mut dict = Dict::default();
     let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
     set(b"teamName", DictValue::AsciiString(name.into()));
@@ -235,7 +235,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, &scripts);
 }
 
@@ -342,7 +342,7 @@ fn follow_approach_path_orders_each_member_individually() {
         let first = spawn(list, ctx, team, [695.0, 705.0, 10.0]);
         let second = spawn(list, ctx, team, [705.0, 695.0, 10.0]);
         set_enemy(ctx, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -369,7 +369,7 @@ fn follow_approach_path_orders_each_member_as_a_team() {
         let first = spawn(list, ctx, team, [695.0, 705.0, 10.0]);
         let second = spawn(list, ctx, team, [705.0, 695.0, 10.0]);
         set_enemy(ctx, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -398,7 +398,7 @@ fn move_to_approach_path_moves_the_group_to_the_waypoint() {
         let team = approach_team(ctx);
         let unit = spawn(list, ctx, team, [695.0, 705.0, 10.0]);
         set_enemy(ctx, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -426,7 +426,7 @@ fn the_approach_path_looks_for_the_enemy_again_when_due() {
             .as_mut()
             .unwrap()
             .frame_to_check_enemy = ctx.frame;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let frame = ctx.frame;
 
         run_scripts(list, ctx, scripts);
@@ -445,7 +445,7 @@ fn the_label_is_the_path_name_and_the_enemy_start_index_plus_one() {
         let team = approach_team(ctx);
         let unit = spawn(list, ctx, team, [695.0, 705.0, 10.0]);
         set_enemy(ctx, 0);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -476,7 +476,7 @@ fn a_missing_team_or_label_does_nothing() {
         let team = approach_team(ctx);
         let unit = spawn(list, ctx, team, [695.0, 705.0, 10.0]);
         set_enemy(ctx, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -499,7 +499,7 @@ fn a_missing_team_or_label_does_nothing() {
         let team = approach_team(ctx);
         let unit = spawn(list, ctx, team, [695.0, 705.0, 10.0]);
         set_enemy(ctx, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -520,7 +520,7 @@ fn a_missing_enemy_or_empty_team_does_nothing() {
             player.player_type = PlayerType::Computer;
             player.current_enemy = None;
         }
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 
@@ -546,7 +546,7 @@ fn a_missing_enemy_or_empty_team_does_nothing() {
             .create_team(b"EmptyTeam", ctx.name_keys)
             .expect("the empty team");
         set_enemy(ctx, 1);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts);
 

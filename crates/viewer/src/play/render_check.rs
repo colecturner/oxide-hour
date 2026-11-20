@@ -10,11 +10,11 @@
 use super::draw_checks::{loaders, Checker, Coverage, SECOND};
 use super::{owner, snapshot, MSG_CREATE_SELECTED_GROUP, MSG_SELF_DESTRUCT};
 use crate::fog::kind_bit;
-use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::command_list::{GameMessage, MSG_DO_MOVETO};
-use iron_dunes_logic::object::{ObjectId, OBJECT_STATUS_DESTROYED};
-use iron_dunes_tools::headless::{
+use oxide_hour_formats::game_info::{GameInfo, GameSlot, SlotState};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::command_list::{GameMessage, MSG_DO_MOVETO};
+use oxide_hour_logic::object::{ObjectId, OBJECT_STATUS_DESTROYED};
+use oxide_hour_tools::headless::{
     run_skirmish, run_skirmish_game, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishGame,
     SkirmishOptions,
 };
@@ -242,7 +242,7 @@ fn two_computer_players_are_drawn_only_as_the_first_one_sees_them() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
 fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
-    use iron_dunes_logic::object::{new_object, set_position};
+    use oxide_hour_logic::object::{new_object, set_position};
     let Ok(paths) = InstallPaths::from_env() else {
         eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
         return;
@@ -285,7 +285,7 @@ fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
             let team = ctx.players.players[frame.computer].default_team;
             let t = new_object(list, ctx, template, team, 0).expect("the truck");
             set_position(list, ctx, t, [at[0] + 30.0, at[1] + 30.0, at[2]]).expect("placed");
-            iron_dunes_logic::stealth::disguise_as_object(list, ctx, t, Some(dozer))
+            oxide_hour_logic::stealth::disguise_as_object(list, ctx, t, Some(dozer))
                 .expect("disguised");
             truck = Some(list.objects[t].id);
         }
@@ -310,7 +310,7 @@ fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
 fn an_overlords_gattling_cannon_is_drawn_on_its_fire_point() {
-    use iron_dunes_logic::object::{new_object, set_position};
+    use oxide_hour_logic::object::{new_object, set_position};
     let Ok(paths) = InstallPaths::from_env() else {
         eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
         return;
@@ -391,7 +391,7 @@ fn an_overlords_gattling_cannon_is_drawn_on_its_fire_point() {
                 .find_index(b"ChinaTankOverlordGattlingCannon")
                 .expect("a Gattling cannon");
             let gattling = new_object(list, ctx, cannon, team, 0).expect("the cannon");
-            iron_dunes_logic::contain::add_to_transport(list, ctx, overlord, gattling)
+            oxide_hour_logic::contain::add_to_transport(list, ctx, overlord, gattling)
                 .expect("contained");
             assert_eq!(list.objects[gattling].contained_by, Some(overlord));
             pair = Some((list.objects[overlord].id, list.objects[gattling].id));

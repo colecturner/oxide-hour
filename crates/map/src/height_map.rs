@@ -9,9 +9,9 @@
 //! The original reads the counts of texture classes, blend tiles and cliff
 //! infos into fixed arrays without checking them; a count past an array is
 //! an error here. Where it leaves memory uninitialized, the port zeroes it.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
 
 /// `K_HEIGHT_MAP_VERSION_1`: cells were half as wide; the data is

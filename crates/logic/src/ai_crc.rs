@@ -18,8 +18,8 @@
 use crate::ai::group::AiGroups;
 use crate::logic_crc::{with_crc_debug, CrcDebug};
 use crate::object::INVALID_ID;
-use iron_dunes_data::ai_data::AiData;
-use iron_dunes_formats::ini::XferCrc;
+use oxide_hour_data::ai_data::AiData;
+use oxide_hour_formats::ini::XferCrc;
 
 /// `TAiData::crc`: 24 fields in the original's order
 /// (`reference/ea-AI.cpp:953-981`). `m_wallHeight`,

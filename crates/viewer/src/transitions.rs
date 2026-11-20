@@ -20,7 +20,7 @@
 //! theirs (and of [`Handler::hide_window`]'s) since the last
 //! [`Handler::reset_windows`] wins.
 
-use iron_dunes_data::window_transition::TransitionGroup;
+use oxide_hour_data::window_transition::TransitionGroup;
 
 use crate::hud::{HudFrame, ImageRef};
 use crate::wnd::Layout;
@@ -1137,7 +1137,7 @@ fn draw_flash(frame: &mut HudFrame, state: i32, [x, y, w, h]: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_data::window_transition::TransitionWindow;
+    use oxide_hour_data::window_transition::TransitionWindow;
 
     fn groups() -> Vec<TransitionGroup> {
         let window = |name: &str, style, delay| TransitionWindow {

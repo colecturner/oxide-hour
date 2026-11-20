@@ -11,7 +11,7 @@
 use super::*;
 
 /// The logic thread's LAN game:
-/// [`iron_dunes_tools::lan_game::run_lan_game_with`] with the shell's frame
+/// [`oxide_hour_tools::lan_game::run_lan_game_with`] with the shell's frame
 /// callback (which must not pace: the network does), its desync,
 /// disconnects and rejoins shown, its chat carried and its summary as a
 /// skirmish's.
@@ -29,8 +29,8 @@ pub fn run_lan<F>(
 where
     F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 {
-    use iron_dunes_net::connection_manager::NetEvent;
-    use iron_dunes_tools::lan_game::{
+    use oxide_hour_net::connection_manager::NetEvent;
+    use oxide_hour_tools::lan_game::{
         lan_checksums, rejoin_lan_game_with, run_lan_game_with, LanFrame, LanGameEvent,
         LanGameOptions,
     };
@@ -121,7 +121,7 @@ where
                     set_desync(Some(desync.frame));
                 }
                 LanGameEvent::Recovery(event) => {
-                    use iron_dunes_net::recovery::RecoveryEvent;
+                    use oxide_hour_net::recovery::RecoveryEvent;
                     eprintln!("lan: resync: {event:?}");
                     let line = match event {
                         RecoveryEvent::Done { frame, .. } => {
@@ -131,7 +131,7 @@ where
                         }
                         RecoveryEvent::Failed { failure, .. } => Some(format!(
                             "Resync failed: {}",
-                            iron_dunes_tools::lan_recovery::failure_text(*failure)
+                            oxide_hour_tools::lan_recovery::failure_text(*failure)
                         )),
                         _ => None,
                     };

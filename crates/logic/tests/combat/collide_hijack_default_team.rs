@@ -9,25 +9,25 @@
 // the rest of the original's effects in order; `UnitCrateCollide` likewise
 // hands its null team to `newObject`, which puts the units on that neutral
 // team.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::{install_logic_rng_log, take_logic_rng_log, Random};
-use iron_dunes_data::thing::WEAPON_SET_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::{install_logic_rng_log, take_logic_rng_log, Random};
+use oxide_hour_data::thing::WEAPON_SET_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -339,7 +339,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, human, computer);
 }
 
@@ -459,7 +459,7 @@ fn a_hijack_without_a_default_team_converts_to_the_neutral_team() {
             unreachable!("an AI module");
         };
         let machine = state.machine.as_ref().expect("a state machine");
-        assert_eq!(machine.state, iron_dunes_logic::module::AiStateId::Idle);
+        assert_eq!(machine.state, oxide_hour_logic::module::AiStateId::Idle);
         assert_eq!(state.last_command_source, CommandSource::Ai);
         assert_ne!(list.objects[hijacker].status & status_bit("DESTROYED"), 0);
         destroy::process_destroy_list(list, ctx).unwrap();

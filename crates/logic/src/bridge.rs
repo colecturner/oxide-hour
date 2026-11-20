@@ -17,9 +17,9 @@ use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, LAYER_GROUND};
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::BridgeBehaviorModuleData;
-use iron_dunes_data::roads::TerrainRoadType;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::BridgeBehaviorModuleData;
+use oxide_hour_data::roads::TerrainRoadType;
 use std::io;
 
 /// `getBridgeBehaviorInterfaceFromObject`'s `getTowerID`s.
@@ -453,7 +453,7 @@ fn handle_objects_on_bridge_on_die(
     let info = &list.bridges[bridge].info;
     let polygon = [info.from_left, info.from_right, info.to_right, info.to_left];
     let low_z = polygon.iter().fold(polygon[0][2], |low, p| low.min(p[2]));
-    let radius = iron_dunes_core::fast_math::x87_hypot(
+    let radius = oxide_hour_core::fast_math::x87_hypot(
         info.to_left[0] - bridge_pos[0],
         info.to_left[1] - bridge_pos[1],
     );

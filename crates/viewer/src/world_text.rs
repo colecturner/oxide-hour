@@ -5,9 +5,9 @@
 
 use crate::hud::HudFrame;
 use crate::particles::Rng;
-use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_logic::fx_events::FxEvent;
-use iron_dunes_logic::object::{
+use oxide_hour_data::thing::GEOMETRY_NAMES;
+use oxide_hour_logic::fx_events::FxEvent;
+use oxide_hour_logic::object::{
     ObjectId, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 
@@ -298,7 +298,7 @@ pub fn draw_labels(
         let y = px[1] - l.rise;
         let a = l.colour[3];
         let points = if l.adjusted {
-            iron_dunes_data::language::GlobalLanguage::default()
+            oxide_hour_data::language::GlobalLanguage::default()
                 .adjust_font_size(l.points as i32, size[0] as i32)
                 .max(1) as u32
         } else {

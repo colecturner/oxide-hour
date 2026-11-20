@@ -12,7 +12,7 @@ use crate::fields::{
 };
 use crate::roads::BODY_DAMAGE_TYPE_NAMES;
 use crate::weapon::{parse_weapon_bonus_set, WeaponBonusSet, NEW_WEAPON_BONUS_SET};
-use iron_dunes_formats::ini::{
+use oxide_hour_formats::ini::{
     scan_int, FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS,
 };
 

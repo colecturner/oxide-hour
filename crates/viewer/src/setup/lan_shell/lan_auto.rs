@@ -28,7 +28,7 @@
 //!   (`lobby_chat`, `game_chat`).
 //!
 //! In the game, `--lan-auto-bot` plays the local player with
-//! [`iron_dunes_tools::bot::Bot`] beside the window's own input,
+//! [`oxide_hour_tools::bot::Bot`] beside the window's own input,
 //! `--lan-max-frames` caps the frames, and `--lan-report` writes the frames
 //! run, the slots, every CRC, the desync, the chat and the outcome when the
 //! game ends. Once the score screen is up (or the game ended without one),
@@ -67,13 +67,13 @@
 //! report adds the network profile and the disconnect and rejoin events.
 
 use super::{Action, ChatScope, LanScreen, Screen, Setup};
-use iron_dunes_formats::game_info::{SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
-use iron_dunes_net::frame_metrics::NetworkTiming;
-use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::network::MSG_LOGIC_CRC;
-use iron_dunes_tools::bot::{Bot, BotConfig};
-use iron_dunes_tools::headless::LiveFrame;
-use iron_dunes_tools::lan_game::{LanGameOptions, LanGameSummary};
+use oxide_hour_formats::game_info::{SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
+use oxide_hour_net::frame_metrics::NetworkTiming;
+use oxide_hour_net::lan::api::LanGameStart;
+use oxide_hour_net::network::MSG_LOGIC_CRC;
+use oxide_hour_tools::bot::{Bot, BotConfig};
+use oxide_hour_tools::headless::LiveFrame;
+use oxide_hour_tools::lan_game::{LanGameOptions, LanGameSummary};
 use std::fmt::Write as _;
 use std::io;
 use std::path::PathBuf;
@@ -773,7 +773,7 @@ pub struct GameDriver {
     /// In-game chat lines received from the other players.
     game_chat: Vec<String>,
     /// The network profile the game plays.
-    profile: iron_dunes_net::profile::NetProfile,
+    profile: oxide_hour_net::profile::NetProfile,
     /// The disconnect and rejoin events, as report lines.
     net_events: Vec<String>,
     /// We watch as an observer.
@@ -862,8 +862,8 @@ impl GameDriver {
 
     /// A network event, kept for the report when it is a disconnect or a
     /// rejoin.
-    pub fn net_event(&mut self, event: &iron_dunes_net::connection_manager::NetEvent) {
-        use iron_dunes_net::connection_manager::NetEvent;
+    pub fn net_event(&mut self, event: &oxide_hour_net::connection_manager::NetEvent) {
+        use oxide_hour_net::connection_manager::NetEvent;
         if matches!(
             event,
             NetEvent::DisconnectScreenOn
@@ -909,7 +909,7 @@ impl GameDriver {
         if let (Some(at), None) = (self.args.surrender_at, self.surrendered) {
             if frame >= at {
                 // The quit menu's Surrender, once.
-                let ordered = iron_dunes_tools::lan_game::surrender(live);
+                let ordered = oxide_hour_tools::lan_game::surrender(live);
                 eprintln!("lan-auto: surrender at frame {frame} (ordered {ordered})");
                 self.surrendered = Some(frame);
             }
@@ -1046,7 +1046,7 @@ impl GameDriver {
         // Each desync recovery: the barrier every peer resumed at from the
         // host's state (CRCs before it may differ), or the failure.
         for event in &summary.recovery_events {
-            use iron_dunes_net::recovery::RecoveryEvent;
+            use oxide_hour_net::recovery::RecoveryEvent;
             match event {
                 RecoveryEvent::Done { frame, .. } => {
                     let _ = writeln!(out, "resynced_at {frame}");

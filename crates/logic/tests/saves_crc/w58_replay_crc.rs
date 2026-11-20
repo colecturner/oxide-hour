@@ -9,17 +9,17 @@
 //! command list one frame later. `reference/checkouts/ea/GeneralsMD/Code/
 //! GameEngine/Source/Common/Recorder.cpp:927-1016`: playback CRCs are queued
 //! and a recorded message pops and compares the oldest.
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::command_list::{
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::command_list::{
     CommandList, GameMessage, MessageArgument, MSG_CLEAR_GAME_DATA, MSG_LOGIC_CRC,
 };
-use iron_dunes_logic::dispatch::{self, misc};
-use iron_dunes_logic::frame::{update_frame, FrameHooks, LogicCrc};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::player::PlayerList;
-use iron_dunes_logic::team::TeamFactory;
+use oxide_hour_logic::dispatch::{self, misc};
+use oxide_hour_logic::frame::{update_frame, FrameHooks, LogicCrc};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::player::PlayerList;
+use oxide_hour_logic::team::TeamFactory;
 
 fn with_world<F>(f: F)
 where
@@ -56,8 +56,8 @@ where
         sciences: &data.sciences,
         armors: &data.armor,
         player_templates: &data.player_templates,
-        body: iron_dunes_logic::body::BodyGlobals::new(&data.global_data),
-        minefield: iron_dunes_logic::minefield::MinefieldGlobals::new(&data.global_data),
+        body: oxide_hour_logic::body::BodyGlobals::new(&data.global_data),
+        minefield: oxide_hour_logic::minefield::MinefieldGlobals::new(&data.global_data),
         terrain: None,
         art: None,
     };

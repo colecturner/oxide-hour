@@ -51,14 +51,14 @@
 //! (queries on loaded models), `textures`, `mapping` (texture coordinate
 //! mappers) and `skeleton` ([`Skeleton`] and the transform maths).
 
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     ModelConditionInfo, ModuleData, TireData, TreadData, W3DModelDrawModuleData,
 };
-use iron_dunes_formats::texture::{self, Rgba};
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_formats::w3d::{HLod, Hierarchy};
-use iron_dunes_formats::w3d_anim::{read_animations, Animation};
-use iron_dunes_formats::w3d_render::{
+use oxide_hour_formats::texture::{self, Rgba};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_formats::w3d::{HLod, Hierarchy};
+use oxide_hour_formats::w3d_anim::{read_animations, Animation};
+use oxide_hour_formats::w3d_render::{
     read_model_file, EmitterDef, MaterialPass, RenderBox, RenderMesh, Shader, VertexMaterial,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -310,7 +310,7 @@ pub struct ModelLibrary {
     pub check_only: bool,
     /// Each `W3DScienceModelDraw` module's `RequiredScience`, by
     /// (template, module).
-    sciences: HashMap<(usize, usize), iron_dunes_data::science::ScienceType>,
+    sciences: HashMap<(usize, usize), oxide_hour_data::science::ScienceType>,
     /// Each `W3DSupplyDraw` module's `SupplyBonePrefix`, by (template,
     /// module).
     supply_prefixes: HashMap<(usize, usize), Vec<u8>>,

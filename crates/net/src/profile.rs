@@ -391,7 +391,7 @@ pub fn mesh_suits(humans: usize) -> bool {
     MESH_HUMANS.contains(&humans)
 }
 /// Capability bit: the peer can play the port's secret unit, content
-/// version 3 (`iron_dunes_logic::kaiju`: a creature with its own commands).
+/// version 3 (`oxide_hour_logic::kaiju`: a creature with its own commands).
 /// A game offers its summon only when every human advertised it, so a
 /// retail peer, or a port build with other unit stats, never sees one. Any
 /// later change to what the logic reads of the unit takes a new bit. Bit 4

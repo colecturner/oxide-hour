@@ -4,7 +4,7 @@
 // See LICENSE.md.
 //! `Campaign` blocks.
 use crate::fields::parse_audio_event_rts;
-use iron_dunes_formats::ini::{FieldParser, Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniResult, SEPS};
 
 /// `MAX_OBJECTIVE_LINES`.
 pub const MAX_OBJECTIVE_LINES: usize = 5;

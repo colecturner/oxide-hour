@@ -3,7 +3,7 @@
 //! `GameMessage`s a client sends: selection, `MSG_DOZER_CONSTRUCT`,
 //! `MSG_QUEUE_UNIT_CREATE`, `MSG_DO_ATTACKMOVETO`, `MSG_PURCHASE_SCIENCE`
 //! and `MSG_DO_SPECIAL_POWER*`. It reads the logic's state through the
-//! read-only `iron_dunes_logic::client` and `client_action` queries, and
+//! read-only `oxide_hour_logic::client` and `client_action` queries, and
 //! never changes the logic directly. Like any script, it sees the whole
 //! map.
 //!
@@ -28,20 +28,20 @@
 //!   `canDoSpecialPower*`.
 
 use crate::headless::LiveFrame;
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::science::ScienceType;
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_logic::client;
-use iron_dunes_logic::client_action::{self as act, option_bit};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::economy::{
+use oxide_hour_data::command::GUI_COMMAND_NAMES;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::science::ScienceType;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_logic::client;
+use oxide_hour_logic::client_action::{self as act, option_bit};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::economy::{
     MSG_DOZER_CANCEL_CONSTRUCT, MSG_DOZER_CONSTRUCT, MSG_PURCHASE_SCIENCE, MSG_QUEUE_UNIT_CREATE,
     MSG_QUEUE_UPGRADE,
 };
-use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
@@ -994,7 +994,7 @@ impl Bot {
         for factory in producers {
             let (list, ctx) = (&*frame.list, &mut *frame.ctx);
             let Some(production) =
-                iron_dunes_logic::production::production(list, ctx, factory.index)
+                oxide_hour_logic::production::production(list, ctx, factory.index)
             else {
                 continue;
             };
@@ -1561,7 +1561,7 @@ impl Bot {
                     continue;
                 }
                 let p = &ctx.players.players[player];
-                let mask = iron_dunes_logic::upgrade::template_mask(u);
+                let mask = oxide_hour_logic::upgrade::template_mask(u);
                 if (p.upgrades_in_progress | p.upgrades_completed) & mask != 0
                     || money < i64::from(u.cost) + if name.contains(UPGRADES[0]) { 0 } else { 1500 }
                     || !client::can_produce_upgrade(list, ctx, o.index, upgrade)
@@ -1675,7 +1675,7 @@ impl Bot {
                     continue;
                 };
                 let has_science = power.required_science
-                    == iron_dunes_data::science::SCIENCE_INVALID
+                    == oxide_hour_data::science::SCIENCE_INVALID
                     || ctx.players.players[player].has_science(power.required_science);
                 if !has_science
                     || act::percent_ready(list, ctx, source.index, name).is_none_or(|p| p < 1.0)

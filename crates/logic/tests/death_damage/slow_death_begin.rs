@@ -7,22 +7,22 @@
 // reference/ea-NeutronMissileSlowDeathUpdate.cpp and
 // reference/ea-BattleBusSlowDeathBehavior.cpp. Client FX, sounds and
 // particles are omitted.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::slow_death::SlowDeathState;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::slow_death::SlowDeathState;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `SLOW_DEATH_ACTIVATED` and `FLUNG_INTO_AIR` in
 /// `reference/ea-SlowDeathBehavior.cpp`.
@@ -477,12 +477,12 @@ fn a_flung_slow_death_lifts_off_and_takes_its_force_at_once() {
         assert!(force.iter().any(|f| f.abs() > 0.0), "{force:?}");
         assert_eq!(p.extra_bounciness, -1.0);
         assert!((p.extra_friction - -3.0 * (1.0 / 30.0)).abs() < f32::EPSILON);
-        assert_ne!(p.flags & iron_dunes_logic::physics::ALLOW_TO_FALL, 0);
-        assert_ne!(p.flags & iron_dunes_logic::physics::ALLOW_BOUNCE, 0);
+        assert_ne!(p.flags & oxide_hour_logic::physics::ALLOW_TO_FALL, 0);
+        assert_ne!(p.flags & oxide_hour_logic::physics::ALLOW_BOUNCE, 0);
         assert!((list.objects[object].orientation - force[1].atan2(force[0])).abs() < f32::EPSILON);
         // The drawable flails (`ea-SlowDeathBehavior.cpp:310`), which picks
         // the state the logic's pristine bones come from.
-        let flailing = iron_dunes_logic::art::condition_bit("EXPLODED_FLAILING");
+        let flailing = oxide_hour_logic::art::condition_bit("EXPLODED_FLAILING");
         assert_ne!(list.objects[object].module_conditions & flailing, 0);
     });
 }
@@ -496,7 +496,7 @@ fn a_helicopter_begins_its_spiral_at_its_least_spin_and_less_lift() {
             _ => None,
         });
         let object = spawn(list, ctx, b"Copter", team, [100.0, 100.0, 500.0]);
-        iron_dunes_logic::object::set_orientation(list, ctx, object, 1.25).unwrap();
+        oxide_hour_logic::object::set_orientation(list, ctx, object, 1.25).unwrap();
         ctx.frame = 3;
         attempt_damage(list, ctx, object, &lethal()).unwrap();
 
@@ -528,7 +528,7 @@ fn a_helicopter_begins_its_spiral_at_its_least_spin_and_less_lift() {
         );
         // Its AI has entered `AIDeadState`, whose `onEnter` sets `DYING`
         // (`ea-AIStates.cpp:1507`).
-        let dying = iron_dunes_logic::art::condition_bit("DYING");
+        let dying = oxide_hour_logic::art::condition_bit("DYING");
         assert_ne!(list.objects[object].module_conditions & dying, 0);
     });
 }
@@ -538,7 +538,7 @@ fn a_helicopter_begins_its_spiral_at_its_least_spin_and_less_lift() {
 /// for the client.
 #[test]
 fn a_helicopter_holds_its_death_sound_until_it_hits_the_ground() {
-    use iron_dunes_logic::fx_events::{FxEvent, HeldSound};
+    use oxide_hour_logic::fx_events::{FxEvent, HeldSound};
     with_game(|list, ctx| {
         let team = some_team(ctx);
         let object = spawn(list, ctx, b"Copter", team, [100.0, 100.0, 500.0]);
@@ -654,7 +654,7 @@ fn a_battle_bus_first_death_throws_spins_and_hurts_its_riders() {
             .iter()
             .position(|o| o.template == template(ctx, b"BusRider"))
             .expect("a rider");
-        assert_eq!(iron_dunes_logic::body::health(&list.objects[rider]), 100.0);
+        assert_eq!(oxide_hour_logic::body::health(&list.objects[rider]), 100.0);
 
         let frame = ctx.frame;
         // The spin adds to the rates physics already had; `stopPhysically`
@@ -693,7 +693,7 @@ fn a_battle_bus_first_death_throws_spins_and_hurts_its_riders() {
             "GROUND_CHECK_DELAY"
         );
         assert_eq!(count(list, ctx, b"Debris"), 1);
-        assert_eq!(iron_dunes_logic::body::health(&list.objects[rider]), 50.0);
+        assert_eq!(oxide_hour_logic::body::health(&list.objects[rider]), 50.0);
 
         let module = physics_module(list, bus);
         let ModuleState::Physics(p) = &list.objects[bus].modules[module].state else {
@@ -702,7 +702,7 @@ fn a_battle_bus_first_death_throws_spins_and_hurts_its_riders() {
         let scale = 1.0 - physics_data.shock_resistance.clamp(0.0, 1.0);
         assert!((p.accel[2] - d.throw_force * scale / physics_data.mass).abs() < 0.001);
         assert_eq!([p.vel[0], p.vel[1]], [0.0, 0.0]);
-        assert_ne!(p.flags & iron_dunes_logic::physics::ALLOW_BOUNCE, 0);
+        assert_ne!(p.flags & oxide_hour_logic::physics::ALLOW_BOUNCE, 0);
         // `applyRandomRotation` draws one integer random in -1 to 1 per
         // axis (`GameLogicRandomValue`), so each rate is -max, 0 or +max
         // and the draws follow the roll and the initial list's pick.

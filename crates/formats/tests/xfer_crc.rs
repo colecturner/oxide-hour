@@ -4,7 +4,7 @@
 //! `reference/ea-XferCRC.cpp:98-177`, `reference/ea-BaseType.h:124,134`, and
 //! the base `Xfer::xferAsciiString` that `XferCRC` inherits.
 
-use iron_dunes_formats::ini::XferCrc;
+use oxide_hour_formats::ini::XferCrc;
 
 fn digest(transfer: impl FnOnce(&mut XferCrc)) -> u32 {
     let mut crc = XferCrc::new();

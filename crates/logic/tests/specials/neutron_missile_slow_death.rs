@@ -10,25 +10,25 @@
 // The tests drive the real INI parser, the object lifecycle and
 // `GameLogic`'s frame loop: kill the object through `attempt_damage`, then
 // update until the missile leaves the destroy list.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{ModuleData, NeutronMissileSlowDeathBehaviorModuleData};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::slow_death::NeutronMissileState;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::topple::ToppleState;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{ModuleData, NeutronMissileSlowDeathBehaviorModuleData};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::slow_death::NeutronMissileState;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::topple::ToppleState;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The stock six damage rings' `BlastNDelay`, in milliseconds.
 const DELAYS_MS: [u32; 6] = [580, 660, 720, 850, 1000, 1180];
@@ -312,7 +312,7 @@ fn lethal() -> DamageInfo {
 
 /// A model condition as a bit, from the same name table the engine uses.
 fn condition_bit(name: &str) -> u128 {
-    let index = iron_dunes_data::module::MODEL_CONDITION_NAMES
+    let index = oxide_hour_data::module::MODEL_CONDITION_NAMES
         .iter()
         .position(|&n| n == name)
         .expect("a model condition");
@@ -332,13 +332,13 @@ fn six_blasts_damage_and_the_missile_is_destroyed_at_the_destruction_delay() {
         for (index, blast) in d.blast_info[..6].iter().enumerate() {
             assert_eq!(
                 blast.delay,
-                iron_dunes_data::fields::duration_msecs_to_frames(DELAYS_MS[index] as f32),
+                oxide_hour_data::fields::duration_msecs_to_frames(DELAYS_MS[index] as f32),
                 "Blast{}Delay",
                 index + 1
             );
             assert_eq!(
                 blast.scorch_delay,
-                iron_dunes_data::fields::duration_msecs_to_frames(SCORCH_DELAYS_MS[index] as f32),
+                oxide_hour_data::fields::duration_msecs_to_frames(SCORCH_DELAYS_MS[index] as f32),
                 "Blast{}ScorchDelay",
                 index + 1
             );
@@ -408,8 +408,8 @@ fn the_activation_plays_its_fx_list_once_on_the_ground_below_the_missile() {
         for _ in 0..5 {
             update_objects(list, ctx).expect("the neutron missile update is ported");
             for e in list.fx_events.iter() {
-                if let iron_dunes_logic::fx_events::FxEvent::Fx {
-                    cause: iron_dunes_logic::fx_events::FxCause::NeutronMissileActivation,
+                if let oxide_hour_logic::fx_events::FxEvent::Fx {
+                    cause: oxide_hour_logic::fx_events::FxCause::NeutronMissileActivation,
                     position,
                     primary,
                     ..

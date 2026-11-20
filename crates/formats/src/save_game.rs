@@ -45,7 +45,7 @@
 //! Malformed input is reported instead of being trusted: a negative embedded
 //! map size is `InvalidData`, and a truncated token, block size or payload
 //! reaches `UnexpectedEof` through the underlying `XferLoad`.
-use iron_dunes_core::xfer::{
+use oxide_hour_core::xfer::{
     AsciiString, DrawableID, Int, ObjectID, Snapshot, UnicodeString, Xfer, XferLoad, XferMode,
     XferSave, XferVersion,
 };

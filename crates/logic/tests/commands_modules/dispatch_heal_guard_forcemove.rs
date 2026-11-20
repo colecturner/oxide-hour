@@ -8,28 +8,28 @@
 //! (`AIUpdate.cpp:4092-4111`), and the group move a forced move shares
 //! with `MSG_DO_MOVETO`.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::guard::ai_guard;
-use iron_dunes_logic::ai::moving::ai_get_healed_at;
-use iron_dunes_logic::body::{health, BodyGlobals};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::orders;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::guard::ai_guard;
+use oxide_hour_logic::ai::moving::ai_get_healed_at;
+use oxide_hour_logic::body::{health, BodyGlobals};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::orders;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiState, AiStateId, CommandSource, GuardMode, GuardTarget, ModuleState,
 };
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::WeaponLock;
-use iron_dunes_logic::{partition, pathfind};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::WeaponLock;
+use oxide_hour_logic::{partition, pathfind};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const MSG_GET_HEALED: i32 = 1063;
 const MSG_DO_MOVETO: i32 = 1068;
@@ -297,7 +297,7 @@ where
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    iron_dunes_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx, human, enemy)
 }
 

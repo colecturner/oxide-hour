@@ -4,21 +4,21 @@
 // and the `AISkirmishPlayer` cluster-mines override. These tests use real
 // INI, map waypoints, the object factory and the special-power module entry
 // points.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::special_power::fire_special_power_at_most_cost;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::special_power::fire_special_power_at_most_cost;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -258,7 +258,7 @@ where
         players.players[player].set_player_type(PlayerType::Computer, true, false);
     }
     let mut random = Random::new(1);
-    let side_scripts: Vec<Option<&iron_dunes_map::script::ScriptList>> =
+    let side_scripts: Vec<Option<&oxide_hour_map::script::ScriptList>> =
         vec![None; players.player_count];
     let scripts = script_engine::new_map(&teams, &mut keys, &mut random, &side_scripts);
 
@@ -304,7 +304,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, 1, 2);
 }
 
@@ -519,13 +519,13 @@ fn sneak_attack_adjusts_an_occupied_target_to_a_construction_zone() {
         // to the first human. The generic target path also keeps the
         // placement wiggle free of the skirmish build margin.
         if let Some(ai) = &mut ctx.players.players[player].ai {
-            ai.kind = iron_dunes_logic::player::AiKind::Campaign;
+            ai.kind = oxide_hour_logic::player::AiKind::Campaign;
         }
         ctx.players.players[enemy].set_player_type(PlayerType::Human, false, false);
         spawn(list, ctx, player, b"SneakLauncher", [20.0, 20.0, 0.0]);
         spawn(list, ctx, enemy, b"TestStructure", [300.0, 300.0, 0.0]);
         // The build-nearness check reads the partition's object cells.
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let before = list.objects.len();
 
         fire(list, ctx, player, b"SneakPower").unwrap();
@@ -596,7 +596,7 @@ fn cluster_mines_choose_center_flank_or_backdoor_and_mine_the_base_edge() {
             ctx.players.players[player].current_enemy = Some(enemy);
             ctx.players.players[player].mp_start_index = 1;
             if let Some(ai) = &mut ctx.players.players[player].ai {
-                ai.kind = iron_dunes_logic::player::AiKind::Skirmish;
+                ai.kind = oxide_hour_logic::player::AiKind::Skirmish;
                 ai.base_center = [400.0, 400.0];
                 ai.base_radius = 100.0;
                 ai.base_center_set = true;
@@ -621,7 +621,7 @@ fn cluster_mines_without_a_path_use_the_enemy_structure_center() {
         ctx.players.players[player].current_enemy = Some(enemy);
         ctx.players.players[player].mp_start_index = 1;
         if let Some(ai) = &mut ctx.players.players[player].ai {
-            ai.kind = iron_dunes_logic::player::AiKind::Skirmish;
+            ai.kind = oxide_hour_logic::player::AiKind::Skirmish;
             ai.base_center = [400.0, 400.0];
             ai.base_radius = 100.0;
             ai.base_center_set = true;

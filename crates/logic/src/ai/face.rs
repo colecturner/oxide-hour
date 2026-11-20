@@ -11,7 +11,7 @@ use crate::module::{AiCommand, AiStateId, CommandSource, LocomotorGoalType};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::physics::relative_angle_2d;
 use crate::upgrade::module_data;
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 /// `isAllowedToRespondToAiCommands`, as `DeliverPayloadAIUpdate` extends it:

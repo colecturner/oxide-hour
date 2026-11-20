@@ -116,8 +116,8 @@ pub(crate) fn run_frames_with_scripts(
     scripts: Option<ScriptList>,
     check: impl Fn(&ObjectList, usize, u32),
 ) -> Result<(), (u32, String)> {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::pathfind;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::pathfind;
     let Game {
         mut data,
         mut players,
@@ -129,7 +129,7 @@ pub(crate) fn run_frames_with_scripts(
     let mut random = Random::new(1);
     let mut keys = std::mem::take(&mut data.name_keys);
     if let Some(scripts) = &scripts {
-        list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+        list.scripts = Some(oxide_hour_logic::script_engine::new_map(
             &teams,
             &mut keys,
             &mut random,

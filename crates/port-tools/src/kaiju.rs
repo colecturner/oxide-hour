@@ -2,10 +2,10 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Not in retail: when a game offers the port's secret unit
-//! (`iron_dunes_logic::kaiju`), and the message that summons it. The
+//! (`oxide_hour_logic::kaiju`), and the message that summons it. The
 //! viewer, the bot and scripted runs all ask [`kaiju_armed`].
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_net::profile::{Capabilities, CAP_KAIJU};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_net::profile::{Capabilities, CAP_KAIJU};
 
 /// The kind of game a client plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,7 @@ pub fn kaiju_armed(game: KaijuGame) -> bool {
 /// `MSG_IRONDUNES_SUMMON_KAIJU` from `player` at the ground point `at`.
 pub fn summon_message(player: usize, at: [f32; 3]) -> GameMessage {
     let mut m = GameMessage::new(
-        iron_dunes_logic::kaiju::MSG_IRONDUNES_SUMMON_KAIJU,
+        oxide_hour_logic::kaiju::MSG_IRONDUNES_SUMMON_KAIJU,
         player as i32,
     );
     m.append_location_argument(at);

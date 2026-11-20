@@ -289,13 +289,13 @@ pub(super) fn scatter_to_nearby_position(
     let center = list.objects[container].position;
     let dist = ctx.random.real_f32(min_radius, max_radius);
     let (x, y) = (
-        iron_dunes_core::fast_math::x87_mul_ext(
+        oxide_hour_core::fast_math::x87_mul_ext(
             dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
         ) + center[0],
-        iron_dunes_core::fast_math::x87_mul_ext(
+        oxide_hour_core::fast_math::x87_mul_ext(
             dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).0,
         ) + center[1],
     );
     let z = layer_height(list, ctx, x, y, list.objects[container].layer)?;

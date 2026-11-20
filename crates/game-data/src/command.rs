@@ -13,8 +13,8 @@ use crate::science::{parse_science_vector, ScienceStore, ScienceType};
 use crate::special_power::SpecialPowerStore;
 use crate::thing::ThingFactory;
 use crate::upgrade::UpgradeCenter;
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
 
 /// `TheGuiCommandNames`.
 pub const GUI_COMMAND_NAMES: [&str; 35] = [
@@ -219,7 +219,7 @@ struct Parse<'a, 'b> {
     lookups: Lookups<'a>,
 }
 
-fn invalid(ini: &Ini<'_>, detail: String) -> iron_dunes_formats::ini::IniError {
+fn invalid(ini: &Ini<'_>, detail: String) -> oxide_hour_formats::ini::IniError {
     ini.error(IniErrorKind::InvalidData, detail)
 }
 

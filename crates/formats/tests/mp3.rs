@@ -5,8 +5,8 @@
 //! IRON_DUNES_MP3_LSF and IRON_DUNES_MP3_LSF_REFERENCE do the same for an
 //! MPEG-2 or 2.5 stream (`lame --resample 22.05 ...`) and its decode.
 
-use iron_dunes_formats::mp3::decode_mp3;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_formats::mp3::decode_mp3;
+use oxide_hour_formats::vfs::FileSystem;
 use std::path::PathBuf;
 
 const TRACK: &[u8] = b"Data\\Audio\\Tracks\\C_Chix01.mp3";

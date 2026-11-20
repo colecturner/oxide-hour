@@ -9,8 +9,8 @@ use crate::body::{attempt_damage, wake_module, DamageInfo};
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::module::PoisonedBehaviorModuleData;
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::module::PoisonedBehaviorModuleData;
 use std::io;
 
 /// `PoisonedBehavior`'s state.
@@ -19,7 +19,7 @@ pub struct PoisonedState {
     pub damage_frame: u32,
     pub overall_stop_frame: u32,
     pub damage_amount: f32,
-    /// An index into [`DEATH_NAMES`](iron_dunes_data::armor::DEATH_NAMES).
+    /// An index into [`DEATH_NAMES`](oxide_hour_data::armor::DEATH_NAMES).
     pub death_type: usize,
 }
 

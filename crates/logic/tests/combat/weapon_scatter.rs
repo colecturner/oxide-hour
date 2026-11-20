@@ -10,23 +10,23 @@
 //! `AutoReloadsClip = NO` (the one deliberate change) where the empty clip and
 //! the later `loadAmmoNow` rebuild are observed; the stock auto-reloading
 //! definitions check the rebuild on the shot that empties the clip.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::WeaponStatus;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::WeaponStatus;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -402,12 +402,12 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn weapon(list: &ObjectList, object: usize) -> &iron_dunes_logic::weapon::Weapon {
+fn weapon(list: &ObjectList, object: usize) -> &oxide_hour_logic::weapon::Weapon {
     let set = &list.objects[object].weapon_set;
     set.weapons[set.current].as_ref().expect("a loaded weapon")
 }
 
-fn module_weapon(list: &ObjectList, object: usize) -> &iron_dunes_logic::weapon::Weapon {
+fn module_weapon(list: &ObjectList, object: usize) -> &oxide_hour_logic::weapon::Weapon {
     let module = list.objects[object]
         .modules
         .iter()
@@ -426,7 +426,7 @@ fn module_weapon(list: &ObjectList, object: usize) -> &iron_dunes_logic::weapon:
 fn module_weapon_mut(
     list: &mut ObjectList,
     object: usize,
-) -> &mut iron_dunes_logic::weapon::Weapon {
+) -> &mut oxide_hour_logic::weapon::Weapon {
     let module = list.objects[object]
         .modules
         .iter()
@@ -494,7 +494,7 @@ fn a_scatter_shot_hits_the_pattern_point_not_the_victim_object() {
     with_game(1, |list, ctx, own, theirs| {
         let shooter = spawn(list, ctx, b"Comanche", [100.0, 100.0, 0.0], own);
         let victim = spawn(list, ctx, b"Victim", [150.0, 100.0, 0.0], theirs);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         start_attack(list, ctx, shooter, victim, 1);
         assert_eq!(weapon(list, shooter).scatter_targets_unused.len(), 20);
         advance_until(list, ctx, |list| weapon(list, shooter).last_fire_frame != 0);
@@ -529,7 +529,7 @@ fn a_comanche_clip_that_does_not_auto_reload_uses_all_twenty_and_load_ammo_now_r
     with_game(1, |list, ctx, own, theirs| {
         let shooter = spawn(list, ctx, b"ComancheNoAuto", [100.0, 100.0, 0.0], own);
         let victim = spawn(list, ctx, b"ToughVictim", [150.0, 100.0, 0.0], theirs);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         start_attack(list, ctx, shooter, victim, i32::MAX);
         assert_eq!(weapon(list, shooter).scatter_targets_unused.len(), 20);
         let template = ctx
@@ -574,7 +574,7 @@ fn an_auto_reloaded_comanche_clip_rebuilds_its_pattern_at_once() {
     with_game(1, |list, ctx, own, theirs| {
         let shooter = spawn(list, ctx, b"Comanche", [100.0, 100.0, 0.0], own);
         let victim = spawn(list, ctx, b"ToughVictim", [150.0, 100.0, 0.0], theirs);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         start_attack(list, ctx, shooter, victim, i32::MAX);
         // The twentieth shot empties the clip; `privateFireWeapon` reloads
         // it then, rebuilding every entry before the next shot.
@@ -646,7 +646,7 @@ fn load_ammo_now_leaves_a_full_clip_alone_unless_its_reload_is_shared() {
     with_game(1, |list, ctx, own, theirs| {
         let shooter = spawn(list, ctx, b"Comanche", [100.0, 100.0, 0.0], own);
         let victim = spawn(list, ctx, b"ToughVictim", [150.0, 100.0, 0.0], theirs);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         // The attack loads the weapon set, as the original's is loaded lazily.
         start_attack(list, ctx, shooter, victim, 0);
         let key = weapon(list, shooter).template;
@@ -684,7 +684,7 @@ fn a_weapon_without_scatter_targets_still_hits_the_victim_object() {
     with_game(1, |list, ctx, own, theirs| {
         let shooter = spawn(list, ctx, b"PlainShooter", [100.0, 100.0, 0.0], own);
         let victim = spawn(list, ctx, b"Victim", [150.0, 100.0, 0.0], theirs);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         start_attack(list, ctx, shooter, victim, 1);
         assert!(weapon(list, shooter).scatter_targets_unused.is_empty());
         advance_until(list, ctx, |list| weapon(list, shooter).ammo_in_clip == 19);

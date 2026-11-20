@@ -3,25 +3,25 @@
 // cave or tunnel, damaging each rider with the occupant weapon's own types
 // at 100 (or killing them when no weapon is named), then fires the shockwave
 // weapon where the victim is.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::upgrade::on_build_complete;
-use iron_dunes_logic::weapon::WeaponStatus;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::upgrade::on_build_complete;
+use oxide_hour_logic::weapon::WeaponStatus;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -923,8 +923,8 @@ fn a_victimless_shockwave_fires_at_the_buster() {
             .fx_events
             .iter()
             .filter_map(|e| match e {
-                iron_dunes_logic::fx_events::FxEvent::Fx {
-                    cause: iron_dunes_logic::fx_events::FxCause::BunkerBusterDetonation,
+                oxide_hour_logic::fx_events::FxEvent::Fx {
+                    cause: oxide_hour_logic::fx_events::FxCause::BunkerBusterDetonation,
                     primary,
                     ..
                 } => Some(*primary),
@@ -1078,7 +1078,7 @@ fn a_shockwave_from_a_shared_reload_victim_resets_its_weapons_to_the_shot_delay(
 
 #[test]
 fn a_missile_killing_itself_plays_its_crash_through_list_every_frequency_frames() {
-    use iron_dunes_logic::fx_events::{FxCause, FxEvent};
+    use oxide_hour_logic::fx_events::{FxCause, FxEvent};
     with_game(|list, ctx, human, _| {
         let team = ctx.players.players[human].default_team.unwrap();
         let buster = spawn(list, ctx, b"BusterCrash", team, [100.0, 100.0, 0.0]);

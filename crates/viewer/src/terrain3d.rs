@@ -19,10 +19,10 @@
 //! textures `ST_TERRAIN_BASE_NOISE12` multiplies in. Not drawn: the extra
 //! (three-way) blend layer and custom blend edges.
 
-use iron_dunes_formats::texture::decode_tga;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_map::height_map::{WorldHeightMap, FLIPPED_MASK, MAP_HEIGHT_SCALE};
-use iron_dunes_viewer::MAP_XY_FACTOR;
+use oxide_hour_formats::texture::decode_tga;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_map::height_map::{WorldHeightMap, FLIPPED_MASK, MAP_HEIGHT_SCALE};
+use oxide_hour_viewer::MAP_XY_FACTOR;
 
 /// `TILE_PIXEL_EXTENT`.
 pub const TILE: usize = 64;
@@ -95,7 +95,7 @@ impl NoiseTexture {
             if !matches!(fs.copy(&path, &mut bytes), Ok(Some(_))) {
                 continue;
             }
-            let Ok(image) = iron_dunes_formats::texture::decode(&bytes) else {
+            let Ok(image) = oxide_hour_formats::texture::decode(&bytes) else {
                 continue;
             };
             let image = image.into_top_down();
@@ -131,7 +131,7 @@ impl Tiles {
     /// them.
     pub fn load(
         map: &WorldHeightMap,
-        types: Option<&iron_dunes_data::terrain::TerrainTypes>,
+        types: Option<&oxide_hour_data::terrain::TerrainTypes>,
         fs: &mut FileSystem,
     ) -> Self {
         let count = usize::try_from(map.num_bitmap_tiles).unwrap_or(0);
@@ -689,7 +689,7 @@ fn height_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
 
 /// `getAlphaUVData`'s corner alphas and whether the blend flips the
 /// cell's triangles.
-pub fn blend_alphas(info: &iron_dunes_map::height_map::BlendTileInfo) -> ([u8; 4], bool) {
+pub fn blend_alphas(info: &oxide_hour_map::height_map::BlendTileInfo) -> ([u8; 4], bool) {
     let mut alpha = [0u8; 4];
     let mut flip = false;
     let inverted = info.inverted & INVERTED_MASK != 0;
@@ -921,11 +921,11 @@ fn extra_blend_tiles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_map::height_map::BlendTileInfo;
+    use oxide_hour_map::height_map::BlendTileInfo;
 
     #[test]
     fn terrain_light_keeps_the_unnormalized_ray_and_truncates_to_a_byte() {
-        use iron_dunes_map::height_map::{GlobalLighting, TerrainLighting};
+        use oxide_hour_map::height_map::{GlobalLighting, TerrainLighting};
         let off = TerrainLighting {
             ambient: [0.0; 3],
             diffuse: [0.0; 3],

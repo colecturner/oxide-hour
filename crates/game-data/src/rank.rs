@@ -5,8 +5,8 @@
 //! `Rank` blocks: general's ranks, their thresholds and granted sciences.
 use crate::science::{parse_science_vector, ScienceStore, ScienceType};
 use crate::{parse_label, require_overwrite, Label};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `RankInfo`. The original leaves unset numbers uninitialized; here they
 /// are zero. Stock data sets every field.

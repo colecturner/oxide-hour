@@ -7,8 +7,8 @@
 use crate::body::is_faction_structure;
 use crate::object::{NewObjectContext, ObjectList, SellInfo};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_core::fast_math::{fast_float2long_round, fast_float_trunc};
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 /// `OBJECT_STATUS_UNSELECTABLE`.

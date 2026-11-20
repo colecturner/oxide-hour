@@ -25,7 +25,7 @@
 #
 # Environment: IRON_DUNES_TRACE_ROOT (the oracle tree, as for
 # retail_shell_screenshots.sh), IRON_DUNES_INSTALL and
-# IRON_DUNES_BASE_INSTALL, VIEWER (default target/release/iron-dunes-viewer),
+# IRON_DUNES_BASE_INSTALL, VIEWER (default target/release/oxide-hour-viewer),
 # SURRENDER, PORT_ARGS (more viewer flags), PORT_TIMEOUT (default 1200 s),
 # LIMIT (retail's, default 1500 s). Needs unshare, ip, nsenter, gamescope
 # and cage.
@@ -126,7 +126,7 @@ STOP_FILE=$OUT/stop IRON_DUNES_ORACLE_TIMEOUT=${LIMIT:-1500} SHELL_ARGS=-quickst
 RETAIL=$!
 # A retail host needs its lobby up before the port looks for games.
 if [ "$MODE" = host ]; then sleep 25; else sleep 5; fi
-VIEWER=${VIEWER:-$ROOT/target/release/iron-dunes-viewer}
+VIEWER=${VIEWER:-$ROOT/target/release/oxide-hour-viewer}
 STATUS=0
 # shellcheck disable=SC2086
 nsenter --net="$NSB" env IRON_DUNES_CONFIG_DIR="$OUT/config-port" WLR_BACKENDS=headless \

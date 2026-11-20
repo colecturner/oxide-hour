@@ -46,7 +46,7 @@ use crate::partition::{closest_object_to_position_by_sphere, real_to_int_floor};
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::{ground_height, line_in_region};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::io;
 
 mod astar;

@@ -3,23 +3,23 @@
 //! through the port's public condition and lock entry points. The expected
 //! delays are the original's `REAL_TO_INT_FLOOR(delay / rateOfFire)` and its
 //! `GameLogicRandomValue(min, max)` draw, in weapon-slot order.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::firing_tracker;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::weapon::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::firing_tracker;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::weapon::{
     fire_weapon_at_object, release_weapon_lock, set_weapon_bonus_condition, WeaponLock,
     WeaponStatus,
 };
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `WEAPONBONUSCONDITION_HORDE`, the second entry of `WEAPON_BONUS_NAMES`.
 const HORDE: u32 = 1 << 1;
@@ -273,10 +273,10 @@ where
     players.new_game(&mut teams, &mut sides, &mut game).unwrap();
     players.players[1]
         .relations
-        .insert(2, iron_dunes_logic::player::Relationship::Enemies);
+        .insert(2, oxide_hour_logic::player::Relationship::Enemies);
     players.players[2]
         .relations
-        .insert(1, iron_dunes_logic::player::Relationship::Enemies);
+        .insert(1, oxide_hour_logic::player::Relationship::Enemies);
     let player = players.local;
     let mut list = ObjectList::default();
     let mut random = Random::new(1);
@@ -330,7 +330,7 @@ fn load_and_fire(
     fire_weapon_at_object(list, ctx, firer, 0, target).unwrap();
 }
 
-fn weapon(list: &ObjectList, object: usize, slot: usize) -> &iron_dunes_logic::weapon::Weapon {
+fn weapon(list: &ObjectList, object: usize, slot: usize) -> &oxide_hour_logic::weapon::Weapon {
     list.objects[object].weapon_set.weapons[slot]
         .as_ref()
         .expect("a loaded weapon")
@@ -340,7 +340,7 @@ fn weapon_mut(
     list: &mut ObjectList,
     object: usize,
     slot: usize,
-) -> &mut iron_dunes_logic::weapon::Weapon {
+) -> &mut oxide_hour_logic::weapon::Weapon {
     list.objects[object].weapon_set.weapons[slot]
         .as_mut()
         .expect("a loaded weapon")
@@ -944,7 +944,7 @@ fn the_helper_frame_wakes_the_firing_tracker_for_its_cooldown() {
             .firing_tracker
             .frame_to_start_cooldown;
         ctx.frame = cooldown + 1;
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
         assert_eq!(
             list.objects[firer].weapon_bonus_condition
                 & (CONTINUOUS_FIRE_MEAN | CONTINUOUS_FIRE_FAST),
@@ -980,7 +980,7 @@ fn veterancy_replaces_each_weapon_condition_in_level_order() {
             gun.when_last_reload_started = 0;
             gun.when_we_can_fire_again = 100_000;
         }
-        iron_dunes_logic::object::set_veterancy_level(list, firer, 1, ctx).unwrap();
+        oxide_hour_logic::object::set_veterancy_level(list, firer, 1, ctx).unwrap();
         let gun = weapon(list, firer, 0);
         assert_eq!(
             list.objects[firer].weapon_bonus_condition & (1 << 9),
@@ -996,7 +996,7 @@ fn veterancy_replaces_each_weapon_condition_in_level_order() {
         // The level's condition is set before the older one is cleared, so
         // the elite 400% rescan is the one that survives.
         ctx.frame = 20;
-        iron_dunes_logic::object::set_veterancy_level(list, firer, 2, ctx).unwrap();
+        oxide_hour_logic::object::set_veterancy_level(list, firer, 2, ctx).unwrap();
         let gun = weapon(list, firer, 0);
         assert_eq!(list.objects[firer].weapon_bonus_condition & (1 << 9), 0);
         assert_eq!(
@@ -1015,7 +1015,7 @@ fn veterancy_replaces_each_weapon_condition_in_level_order() {
             gun.status = WeaponStatus::ReloadingClip;
             gun.when_we_can_fire_again = 100_000;
         }
-        iron_dunes_logic::object::set_veterancy_level(list, firer, 3, ctx).unwrap();
+        oxide_hour_logic::object::set_veterancy_level(list, firer, 3, ctx).unwrap();
         let gun = weapon(list, firer, 0);
         assert_eq!(
             list.objects[firer].weapon_bonus_condition & ((1 << 9) | (1 << 10)),

@@ -33,7 +33,7 @@ duplicate toolchains. Prefer the pinned files directly under reference/ over
 recursive searches through entire upstream checkouts. Never assume an agent's
 report proves its changes pass: review the diff and reproduce the checks. Never
 launch interactive game windows or inject desktop input; verify the client
-headlessly (`iron-dunes-viewer context-test`, `--shell-script`/`--game-script`
+headlessly (`oxide-hour-viewer context-test`, `--shell-script`/`--game-script`
 screenshots, tests).
 
 Inspect `git status` and `git diff` first. Preserve all pre-existing edits and

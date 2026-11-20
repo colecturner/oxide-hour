@@ -3,7 +3,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The `ChallengeGenerals` block.
-use iron_dunes_formats::ini::{FieldParser, Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniResult, SEPS};
 
 /// `NUM_GENERALS`.
 pub const NUM_GENERALS: usize = 12;

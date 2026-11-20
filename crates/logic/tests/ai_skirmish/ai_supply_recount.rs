@@ -1,24 +1,24 @@
 // `AIPlayer::queueSupplyTruck`'s recount of a full supply center's gatherers.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -216,7 +216,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let team = players.players[computer]
         .default_team
@@ -455,7 +455,7 @@ fn recount_wants_the_easy_count_of_an_easy_ai() {
                 .ai
                 .as_mut()
                 .unwrap()
-                .difficulty = iron_dunes_logic::player::DIFFICULTY_EASY;
+                .difficulty = oxide_hour_logic::player::DIFFICULTY_EASY;
             set_entry_current(ctx, computer, b"Center", 4);
             make_trucks(list, ctx, computer, 4, center_id);
             partition::update(list, ctx).unwrap();
@@ -558,7 +558,7 @@ fn no_source_zero_boxes_enemy_source_or_rebuild_hole_does_not_error() {
                 .players
                 .players
                 .iter()
-                .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+                .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
                 .unwrap();
             ctx.players.players[computer]
                 .relations

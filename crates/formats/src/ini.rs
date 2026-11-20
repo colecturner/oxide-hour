@@ -9,7 +9,7 @@
 //! Every line `INI::readLine` returns is added to the CRC, whichever block
 //! parser asked for it, so the CRC depends only on which files load, in what
 //! order, and their bytes. Block parsers themselves live with the data they
-//! fill (the `iron-dunes-data` crate); this module provides their tokens,
+//! fill (the `oxide-hour-data` crate); this module provides their tokens,
 //! field tables, scanners and errors.
 use crate::vfs::FileSystem;
 use std::fmt;

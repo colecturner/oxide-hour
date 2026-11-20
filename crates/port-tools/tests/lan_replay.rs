@@ -14,14 +14,14 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use iron_dunes_formats::game_info::SlotState;
-use iron_dunes_formats::replay::parse_replay_strict;
-use iron_dunes_net::network::{MSG_CLEAR_GAME_DATA, MSG_LOGIC_CRC};
-use iron_dunes_tools::desync_report::{diff, diff_text, DesyncReport, Difference};
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{run_selftest, selftest_report, LanGameSummary, SelfTestOptions};
-use iron_dunes_tools::lan_replay::LAST_REPLAY_FILE;
-use iron_dunes_tools::replay::{run_replay, ReplayOptions};
+use oxide_hour_formats::game_info::SlotState;
+use oxide_hour_formats::replay::parse_replay_strict;
+use oxide_hour_net::network::{MSG_CLEAR_GAME_DATA, MSG_LOGIC_CRC};
+use oxide_hour_tools::desync_report::{diff, diff_text, DesyncReport, Difference};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{run_selftest, selftest_report, LanGameSummary, SelfTestOptions};
+use oxide_hour_tools::lan_replay::LAST_REPLAY_FILE;
+use oxide_hour_tools::replay::{run_replay, ReplayOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {

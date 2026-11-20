@@ -4,9 +4,9 @@
 // See LICENSE.md.
 //! Locomotors: the movement an AI module makes from its locomotor
 //! templates.
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::locomotor::{LocomotorStore, LocomotorTemplate, SURFACE_TYPE_NAMES};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::locomotor::{LocomotorStore, LocomotorTemplate, SURFACE_TYPE_NAMES};
 
 /// `PI` (`BaseType.h`): `3.14159265359f` is the same float.
 const PI: f32 = std::f32::consts::PI;

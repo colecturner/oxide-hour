@@ -8,11 +8,11 @@
 //! `CreditsManager` does, until they have all gone by or ESC is pressed.
 
 use crate::hud::HudFrame;
-use iron_dunes_data::credits::{
+use oxide_hour_data::credits::{
     Credits, CREDIT_STYLE_BLANK, CREDIT_STYLE_COLUMN, CREDIT_STYLE_NORMAL, CREDIT_STYLE_POSITION,
     CREDIT_STYLE_TITLE,
 };
-use iron_dunes_data::language::{FontDesc, GlobalLanguage};
+use oxide_hour_data::language::{FontDesc, GlobalLanguage};
 
 /// `CREDIT_SPACE_OFFSET`.
 const CREDIT_SPACE_OFFSET: i32 = 2;
@@ -220,7 +220,7 @@ impl CreditsRoll {
 }
 
 /// `GameGetColorComponents`: a packed ARGB colour's r, g, b and a.
-fn colour_components(c: iron_dunes_data::color::Color) -> [u8; 4] {
+fn colour_components(c: oxide_hour_data::color::Color) -> [u8; 4] {
     [(c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8]
 }
 
@@ -307,7 +307,7 @@ fn draw_string(frame: &mut HudFrame, text: &str, line: &Shown, x: i32, fg: [f32;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_data::credits::CreditsLine;
+    use oxide_hour_data::credits::CreditsLine;
 
     fn roll(lines: &[(i32, &str)]) -> CreditsRoll {
         let mut credits = Credits {

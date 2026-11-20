@@ -12,7 +12,7 @@ use crate::object::{find_weapon_template_set, NewObjectContext, ObjectList};
 use crate::player::{change_battle_plan, BattlePlanBonuses};
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{BattlePlanUpdateModuleData, ModuleData};
+use oxide_hour_data::module::{BattlePlanUpdateModuleData, ModuleData};
 use std::io;
 
 /// A `BattlePlanUpdate`'s state: `m_status`, `m_currentPlan` (the plan the

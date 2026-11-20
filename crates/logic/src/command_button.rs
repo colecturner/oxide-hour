@@ -22,10 +22,10 @@ use crate::production::{
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{affected_by_upgrade, controlling_player, module_data, template_mask};
 use crate::weapon::{set_weapon_lock, WeaponLock};
-use iron_dunes_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
-use iron_dunes_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
-use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
-use iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT;
+use oxide_hour_data::command::{CommandButton, COMMAND_OPTION_NAMES, GUI_COMMAND_NAMES};
+use oxide_hour_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
+use oxide_hour_data::special_power::SPECIAL_POWER_NAMES;
+use oxide_hour_data::upgrade::UPGRADE_TYPE_OBJECT;
 use std::io;
 
 /// The bit of a button's option.
@@ -116,7 +116,7 @@ fn can_use_special_power(
     let Some(template) = ctx.special_powers.find(power) else {
         return false;
     };
-    if template.required_science == iron_dunes_data::science::SCIENCE_INVALID {
+    if template.required_science == oxide_hour_data::science::SCIENCE_INVALID {
         return true;
     }
     let player = controlling_player(list, ctx, object);
@@ -1213,7 +1213,7 @@ fn special_ability_for_type<'a>(
     kind: &str,
 ) -> Option<(
     &'a crate::special_ability::SpecialAbility,
-    &'a iron_dunes_data::module::SpecialAbilityUpdateModuleData,
+    &'a oxide_hour_data::module::SpecialAbilityUpdateModuleData,
 )> {
     (0..list.objects[object].modules.len()).find_map(|m| {
         let Some(ModuleData::SpecialAbilityUpdate(d)) = module_data(list, ctx, object, m) else {

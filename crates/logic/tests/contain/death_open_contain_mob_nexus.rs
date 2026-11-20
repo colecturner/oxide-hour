@@ -3,23 +3,23 @@
 // `CreateCrateDie` ownership rule (`reference/ea-OpenContain.cpp:857-874`,
 // `reference/ea-MobNexusContain.cpp:230-315`,
 // `reference/ea-CreateCrateDie.cpp:70-126`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::properties::{set_disabled, DISABLED_HELD};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::properties::{set_disabled, DISABLED_HELD};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -381,7 +381,7 @@ fn an_owned_crate_joins_its_makers_default_team() {
         let plain_crate = list
             .objects
             .iter()
-            .position(|o| o.template == goods && o.id != iron_dunes_logic::object::INVALID_ID)
+            .position(|o| o.template == goods && o.id != oxide_hour_logic::object::INVALID_ID)
             .expect("the plain crate");
         assert_eq!(list.objects[plain_crate].team, neutral);
 
@@ -392,7 +392,7 @@ fn an_owned_crate_joins_its_makers_default_team() {
             .iter()
             .position(|o| {
                 o.template == goods
-                    && o.id != iron_dunes_logic::object::INVALID_ID
+                    && o.id != oxide_hour_logic::object::INVALID_ID
                     && o.team == team
             })
             .expect("the owned crate");

@@ -4,31 +4,31 @@
 // and relationship filters, then orders `doCommandButtonAtObject` from the
 // AI. A weapon hunt keeps its temporary lock; any other button sleeps
 // forever. `CommandButtonHuntUpdate.cpp` and `PartitionManager.cpp`.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::hunt::ai_hunt;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::hunt_update;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::hunt::ai_hunt;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::hunt_update;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, CommandSource, ModuleState, MoveToState, TemporaryState,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::script_engine::{AttackPriorityInfo, ScriptEngine};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::WeaponLock;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::script_engine::{AttackPriorityInfo, ScriptEngine};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::WeaponLock;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::collections::HashMap;
 
 const SCAN_RATE: u32 = 30;
@@ -468,7 +468,7 @@ fn make_power_ready(list: &mut ObjectList, object: usize, power: &[u8]) {
     }
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = list.objects[object]
         .modules
         .iter()
@@ -635,7 +635,7 @@ fn a_hijack_hunt_does_not_select_a_target_beyond_scan_range() {
 fn ability_state(
     list: &ObjectList,
     object: usize,
-) -> &iron_dunes_logic::special_ability::SpecialAbility {
+) -> &oxide_hour_logic::special_ability::SpecialAbility {
     let module = list.objects[object]
         .modules
         .iter()
@@ -669,7 +669,7 @@ fn an_ocl_only_special_power_hunt_sleeps_forever() {
         set_hunt(list, hunter, button(ctx, b"Command_Power"));
         assert_eq!(
             hunt_once(list, ctx, hunter),
-            iron_dunes_logic::update::UPDATE_SLEEP_FOREVER
+            oxide_hour_logic::update::UPDATE_SLEEP_FOREVER
         );
         assert_eq!(list.objects.len(), before);
         assert!(created_hunt_markers(list, ctx).is_empty());
@@ -876,7 +876,7 @@ fn a_team_hunt_button_on_an_unready_power_only_idles_once() {
         // so neither `initiateIntent` nor `startFacing` calls `aiIdle` again.
         let mut once = Random::from_state(ctx.random.state());
         once.inclusive_i32(0, 60);
-        iron_dunes_logic::command_button::team_hunt_with_command_button(
+        oxide_hour_logic::command_button::team_hunt_with_command_button(
             list,
             ctx,
             human_team,
@@ -1106,7 +1106,7 @@ fn a_priority_hunt_finds_no_riders_in_an_object_that_cannot_contain() {
                 break;
             }
             ctx.frame += 1;
-            iron_dunes_logic::frame::update_sleepy_modules(list, ctx).unwrap();
+            oxide_hour_logic::frame::update_sleepy_modules(list, ctx).unwrap();
         }
         assert_eq!(hunt_goal(list), list.objects[priority].id);
         assert_ne!(hunt_goal(list), list.objects[nearest].id);
@@ -1123,7 +1123,7 @@ fn weapon_and_stop_hunts_keep_their_existing_results() {
         set_hunt(list, hunter, button(ctx, b"Command_Fire"));
         assert_eq!(
             hunt_once(list, ctx, hunter),
-            iron_dunes_logic::update::UPDATE_SLEEP_NONE
+            oxide_hour_logic::update::UPDATE_SLEEP_NONE
         );
         assert_eq!(
             list.objects[hunter].weapon_set.lock,
@@ -1133,7 +1133,7 @@ fn weapon_and_stop_hunts_keep_their_existing_results() {
         set_hunt(list, hunter, button(ctx, b"Command_Switch"));
         assert_eq!(
             hunt_once(list, ctx, hunter),
-            iron_dunes_logic::update::UPDATE_SLEEP_NONE
+            oxide_hour_logic::update::UPDATE_SLEEP_NONE
         );
         assert_eq!(
             list.objects[hunter].weapon_set.lock,
@@ -1143,7 +1143,7 @@ fn weapon_and_stop_hunts_keep_their_existing_results() {
         set_hunt(list, hunter, button(ctx, b"Command_Stop"));
         assert_eq!(
             hunt_once(list, ctx, hunter),
-            iron_dunes_logic::update::UPDATE_SLEEP_FOREVER
+            oxide_hour_logic::update::UPDATE_SLEEP_FOREVER
         );
     });
 }
@@ -1397,18 +1397,18 @@ fn a_sleeping_computer_unit_ignores_a_guard_and_a_position_attack() {
         // sleeping unit.
         let orders: [Order; 2] = [
             |list, ctx, object, module| {
-                iron_dunes_logic::ai::guard::ai_guard(
+                oxide_hour_logic::ai::guard::ai_guard(
                     list,
                     ctx,
                     object,
                     module,
-                    iron_dunes_logic::module::GuardTarget::Position([350.0, 600.0, 0.0]),
-                    iron_dunes_logic::module::GuardMode::Normal,
+                    oxide_hour_logic::module::GuardTarget::Position([350.0, 600.0, 0.0]),
+                    oxide_hour_logic::module::GuardMode::Normal,
                     CommandSource::Script,
                 )
             },
             |list, ctx, object, module| {
-                iron_dunes_logic::ai::chase::ai_attack_position(
+                oxide_hour_logic::ai::chase::ai_attack_position(
                     list,
                     ctx,
                     object,
@@ -1471,11 +1471,11 @@ fn a_sleeping_computer_unit_ignores_an_object_attack_and_a_tunnel_guard() {
         let orders: [Order; 4] = [
             |list, ctx, object, module| {
                 let victim = list.objects.len() - 1;
-                iron_dunes_logic::ai::attack::ai_attack_object(list, ctx, object, module, victim)
+                oxide_hour_logic::ai::attack::ai_attack_object(list, ctx, object, module, victim)
             },
             |list, ctx, object, module| {
                 let victim = list.objects.len() - 1;
-                iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots(
+                oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots(
                     list,
                     ctx,
                     object,
@@ -1487,7 +1487,7 @@ fn a_sleeping_computer_unit_ignores_an_object_attack_and_a_tunnel_guard() {
             },
             |list, ctx, object, module| {
                 let victim = list.objects.len() - 1;
-                iron_dunes_logic::ai::attack::ai_force_attack_object_with_max_shots(
+                oxide_hour_logic::ai::attack::ai_force_attack_object_with_max_shots(
                     list,
                     ctx,
                     object,
@@ -1498,12 +1498,12 @@ fn a_sleeping_computer_unit_ignores_an_object_attack_and_a_tunnel_guard() {
                 )
             },
             |list, ctx, object, module| {
-                iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+                oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
                     list,
                     ctx,
                     object,
                     module,
-                    iron_dunes_logic::module::GuardMode::Normal,
+                    oxide_hour_logic::module::GuardMode::Normal,
                     CommandSource::Script,
                 )
             },

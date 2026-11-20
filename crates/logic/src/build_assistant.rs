@@ -24,8 +24,8 @@ use crate::pathfind::{
 use crate::player::{AiKind, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_map::sides::BuildListInfo;
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_map::sides::BuildListInfo;
 use std::f32::consts::{PI, TAU};
 use std::io;
 
@@ -167,11 +167,11 @@ fn is_location_clear_of_objects(
         let offset = own.major_radius + my_exit_width / 2.0;
         // The cosine stays on the x87 stack; the sine is stored first
         // (`0x5ffeaf`-`0x5fff01`).
-        my_exit[0] += iron_dunes_core::fast_math::x87_mul_ext(
+        my_exit[0] += oxide_hour_core::fast_math::x87_mul_ext(
             offset,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(angle).1,
         );
-        my_exit[1] += iron_dunes_core::fast_math::x87_sin(angle) * offset;
+        my_exit[1] += oxide_hour_core::fast_math::x87_sin(angle) * offset;
     }
     let collide = |a: ([f32; 3], GeometryInfo, f32), b: ([f32; 3], GeometryInfo, f32)| {
         geom_collides_with_geom(
@@ -211,11 +211,11 @@ fn is_location_clear_of_objects(
         let mut his_exit = o.position;
         if check_his_exit {
             let offset = o.geometry.major_radius + his_exit_width / 2.0;
-            his_exit[0] += iron_dunes_core::fast_math::x87_mul_ext(
+            his_exit[0] += oxide_hour_core::fast_math::x87_mul_ext(
                 offset,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(o.orientation).1,
+                oxide_hour_core::fast_math::x87_sin_cos_ext(o.orientation).1,
             );
-            his_exit[1] += iron_dunes_core::fast_math::x87_sin(o.orientation) * offset;
+            his_exit[1] += oxide_hour_core::fast_math::x87_sin(o.orientation) * offset;
         }
         let him = (o.position, his_bounds, o.orientation);
         if collide(him, (pos, my_bounds, angle)) {
@@ -256,8 +256,8 @@ fn iterate_footprint(
         (geometry.minor_radius, geometry.major_radius)
     };
     let (c, s) = (
-        iron_dunes_core::fast_math::x87_cos(angle),
-        iron_dunes_core::fast_math::x87_sin(angle),
+        oxide_hour_core::fast_math::x87_cos(angle),
+        oxide_hour_core::fast_math::x87_sin(angle),
     );
     let mut y = -half_height;
     while y < half_height + resolution {
@@ -467,8 +467,8 @@ pub fn adopt_skirmish_build_list(
         .is_some_and(|plan| kind_of!(&ctx.things.templates[plan], "COMMANDCENTER"));
     if first_is_command_center {
         let build_pos = build_pos.expect("the first entry is a command center");
-        let s = iron_dunes_core::fast_math::x87_sin(angle);
-        let c = iron_dunes_core::fast_math::x87_cos(angle);
+        let s = oxide_hour_core::fast_math::x87_sin(angle);
+        let c = oxide_hour_core::fast_math::x87_cos(angle);
         for info in &mut build_list {
             let mut cur = info.location;
             cur[0] -= build_pos[0];
@@ -765,7 +765,7 @@ fn try_position(
         relationship_object,
         ..
     } = options;
-    let trig = iron_dunes_core::fast_math::X87SinCosExt::new(angle);
+    let trig = oxide_hour_core::fast_math::X87SinCosExt::new(angle);
     let (x, y) = (
         trig.mul_cos(dist) + center[0],
         trig.mul_sin(dist) + center[1],

@@ -14,11 +14,11 @@
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
-use iron_dunes_formats::game_info::SlotState;
-use iron_dunes_net::profile::{Capabilities, NetProfile};
-use iron_dunes_net::recovery::{RecoveryEvent, RecoveryFailure, RecoveryRole};
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{
+use oxide_hour_formats::game_info::SlotState;
+use oxide_hour_net::profile::{Capabilities, NetProfile};
+use oxide_hour_net::recovery::{RecoveryEvent, RecoveryFailure, RecoveryRole};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::lan_game::{
     run_selftest, run_two_peer_selftest, soak_options, LanGameSummary, SelfTestOptions, SOAK_LINK,
 };
 

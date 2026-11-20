@@ -6,11 +6,11 @@
 #[path = "../../net/tests/ports/mod.rs"]
 mod ports;
 
-use iron_dunes_net::crc::crc_of;
-use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanPreferences, SystemMessage};
-use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
-use iron_dunes_net::lan::message::ReturnType;
-use iron_dunes_tools::lan_game::{build_identity, sim_identity, SIM_PROTOCOL_VERSION};
+use oxide_hour_net::crc::crc_of;
+use oxide_hour_net::lan::api::{LanApi, LanConfig, LanEvent, LanPreferences, SystemMessage};
+use oxide_hour_net::lan::game_info::{MapCache, MapMetaData};
+use oxide_hour_net::lan::message::ReturnType;
+use oxide_hour_tools::lan_game::{build_identity, sim_identity, SIM_PROTOCOL_VERSION};
 
 const MAP: &[u8] = b"maps\\tournament desert\\tournament desert.map";
 const INI_CRC: u32 = 0x1101_0001;

@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
-use iron_dunes_formats::replay::ReplayArgument;
-use iron_dunes_net::command::GameMessage;
-use iron_dunes_net::connection_manager::NetEvent;
-use iron_dunes_net::frame_metrics::NetworkTiming;
-use iron_dunes_net::network::{Network, MSG_FRAME_TICK};
-use iron_dunes_net::profile::NetProfile;
-use iron_dunes_net::transport::{Transport, TransportMessage};
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_formats::replay::ReplayArgument;
+use oxide_hour_net::command::GameMessage;
+use oxide_hour_net::connection_manager::NetEvent;
+use oxide_hour_net::frame_metrics::NetworkTiming;
+use oxide_hour_net::network::{Network, MSG_FRAME_TICK};
+use oxide_hour_net::profile::NetProfile;
+use oxide_hour_net::transport::{Transport, TransportMessage};
 
 const LOCALHOST: u32 = 0x7f00_0001;
 const MSG_TEST_COMMAND: i32 = 1001;
@@ -312,7 +312,7 @@ fn the_disconnect_screen_comes_up_on_time() {
             let expected = match profile {
                 NetProfile::Retail => 5000 * scale,
                 NetProfile::Enhanced => {
-                    5000 * scale * iron_dunes_net::profile::ENHANCED_DISCONNECT_TIME_PERCENT as u64
+                    5000 * scale * oxide_hour_net::profile::ENHANCED_DISCONNECT_TIME_PERCENT as u64
                         / 100
                 }
             };

@@ -14,21 +14,21 @@
 //! the Humvee 812 below the ridge in front of it, which the port's turret
 //! took and fired at on 4925 (first divergence 4926).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -288,7 +288,7 @@ fn acquire(shooter: &[u8], ridge: bool) -> (Option<ObjectId>, ObjectId, ObjectId
         let unit = spawn(list, ctx, shooter, team(ctx, computer), [100.0, 200.0, 0.0]);
         // As if built: the Tiger Shark's `LockWeaponCreate` makes the
         // SECONDARY slot current for good.
-        iron_dunes_logic::upgrade::on_build_complete(list, unit, ctx).unwrap();
+        oxide_hour_logic::upgrade::on_build_complete(list, unit, ctx).unwrap();
         let slot = usize::from(shooter == b"SecondaryTank");
         assert_eq!(list.objects[unit].weapon_set.current, slot);
         let near = spawn(list, ctx, b"Target", team(ctx, human), [180.0, 200.0, 0.0]);
@@ -297,7 +297,7 @@ fn acquire(shooter: &[u8], ridge: bool) -> (Option<ObjectId>, ObjectId, ObjectId
             assert_eq!(list.objects[object].position[2], 0.0, "on flat ground");
         }
         ctx.frame = 1;
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let state = ai_mut(list, unit);
         state.next_mood_check_time = 0;
         state.randomly_offset_mood_check = false;

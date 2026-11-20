@@ -3,8 +3,8 @@
 //! `reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/Common/System/
 //! SaveGame/GameState.cpp`, `GameStateMap.cpp` and
 //! `Source/GameNetwork/GameInfo.cpp`; the Money block follows `Money.cpp`.
-use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferSave};
-use iron_dunes_formats::save_game::*;
+use oxide_hour_core::xfer::{Snapshot, Xfer, XferLoad, XferSave};
+use oxide_hour_formats::save_game::*;
 use std::cell::Cell;
 use std::io::{self, Cursor};
 use std::rc::Rc;

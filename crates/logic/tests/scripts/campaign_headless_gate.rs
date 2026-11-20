@@ -27,37 +27,37 @@
 // and error. Without `IRON_DUNES_INSTALL` it prints `skipped` and passes. The
 // first stop is a porting target, not something this gate works around; a stop
 // is never accepted as a passing run.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::campaign::GameDifficulty;
-use iron_dunes_data::challenge::{ChallengeGenerals, GeneralPersona};
-use iron_dunes_data::multiplayer::MultiplayerColor;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
-use iron_dunes_formats::vfs::{find_archives, FileSystem};
-use iron_dunes_logic::ai_player::new_map as ai_new_map;
-use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::dict::{ascii, boolean, int};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::game_logic::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::campaign::GameDifficulty;
+use oxide_hour_data::challenge::{ChallengeGenerals, GeneralPersona};
+use oxide_hour_data::multiplayer::MultiplayerColor;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::ini::{engine_ini_crc, LoadType};
+use oxide_hour_formats::vfs::{find_archives, FileSystem};
+use oxide_hour_logic::ai_player::new_map as ai_new_map;
+use oxide_hour_logic::art::{time_and_weather, ArtLibrary};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::dict::{ascii, boolean, int};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::game_logic::{
     place_map_objects, start_campaign_game, start_challenge_game, PlacementOptions,
 };
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::network_start::{place_challenge_network_buildings, NetworkStartSlot};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::{Script, ScriptTemplateKeys};
-use iron_dunes_map::script_templates::action;
-use iron_dunes_map::terrain_logic::TerrainLogic;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::network_start::{place_challenge_network_buildings, NetworkStartSlot};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::{Script, ScriptTemplateKeys};
+use oxide_hour_map::script_templates::action;
+use oxide_hour_map::terrain_logic::TerrainLogic;
 use std::io;
 use std::path::Path;
 
@@ -337,7 +337,7 @@ fn random_challenge_start_position(data: &GameData, map_name: &str, random: &mut
 
 /// `ThingTemplate::isKindOf`: a template's bit for a `KindOf` name.
 fn template_is_kind_of(ctx: &NewObjectContext<'_>, template: usize, name: &str) -> bool {
-    iron_dunes_data::thing::KIND_OF_NAMES
+    oxide_hour_data::thing::KIND_OF_NAMES
         .iter()
         .position(|&kind| kind == name)
         .is_some_and(|bit| ctx.things.templates[template].kind_of & (1 << bit) != 0)

@@ -58,9 +58,9 @@ use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::locomotor::APPEARANCE_NAMES;
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::thing::GEOMETRY_BOX;
+use oxide_hour_data::locomotor::APPEARANCE_NAMES;
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::thing::GEOMETRY_BOX;
 use std::io;
 
 mod attack_move;

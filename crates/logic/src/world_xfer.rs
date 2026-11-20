@@ -44,9 +44,9 @@ use crate::player::Relationship;
 use crate::sx::{sx_enum, sx_struct, Blank, Sx};
 use crate::team::Team;
 use crate::update::{SleepyUpdates, UpdateRef};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_core::xfer::{Xfer, XferMode};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_core::xfer::{Xfer, XferMode};
 use std::io;
 
 pub(crate) const SLAB_BLOCK: &[u8] = b"CHUNK_IronDunesSlab";
@@ -85,7 +85,7 @@ impl Slab {
 /// the snapshot is loaded: the keys the game that saved had given every
 /// name.
 pub(crate) fn peek_name_table(bytes: &[u8]) -> io::Result<NameKeyGenerator> {
-    use iron_dunes_core::xfer::XferLoad;
+    use oxide_hour_core::xfer::XferLoad;
     let mut xfer = XferLoad::new(std::io::Cursor::new(bytes));
     let mut name = Vec::new();
     xfer.xfer_ascii_string(&mut name)?;
@@ -467,7 +467,7 @@ impl Blank for crate::pathfind::Failover {
 fn xfer_failover(
     xfer: &mut dyn Xfer,
     pf: &mut Pathfinder,
-    world_version: iron_dunes_core::xfer::XferVersion,
+    world_version: oxide_hour_core::xfer::XferVersion,
 ) -> io::Result<()> {
     if world_version < 3 {
         pf.failover = crate::pathfind::Failover::default();

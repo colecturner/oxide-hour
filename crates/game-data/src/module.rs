@@ -20,8 +20,8 @@ use crate::science::ScienceStore;
 use crate::special_power::SpecialPowerStore;
 use crate::thing::KIND_OF_NAMES;
 use crate::weapon::{WeaponStore, OBJECT_STATUS_NAMES};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{scan_index_list, Ini, IniErrorKind, IniResult, SEPS};
 
 /// Declares a module data class that extends `$base_ty`: its struct,
 /// constructor values (the base's default, or the value in brackets) and

@@ -5,10 +5,10 @@
 //! never picked that state, so it drew none.
 
 use crate::animate::jet_conditions;
-use iron_dunes_logic::art::condition_bit;
-use iron_dunes_logic::module::{AiStateId, ModuleState};
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_logic::art::condition_bit;
+use oxide_hour_logic::module::{AiStateId, ModuleState};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
 
 /// The 2v2 corpus replay with China MiGs in the air by frame 8000.
 const REPLAY: &str = "Replays/00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep";

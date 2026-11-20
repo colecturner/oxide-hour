@@ -6,7 +6,7 @@
 use crate::color::{make_color, parse_color_int, Color};
 use crate::fields::parse_lookup_list;
 use crate::game_text::GameText;
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult};
 
 /// `CREDIT_STYLE_TITLE`.
 pub const CREDIT_STYLE_TITLE: i32 = 0;

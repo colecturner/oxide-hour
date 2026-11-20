@@ -198,7 +198,7 @@ fn has_power_science(
     let Some(template) = ctx.special_powers.find(power) else {
         return false;
     };
-    if template.required_science == iron_dunes_data::science::SCIENCE_INVALID {
+    if template.required_science == oxide_hour_data::science::SCIENCE_INVALID {
         return true;
     }
     let player = controlling_player(list, ctx, object);

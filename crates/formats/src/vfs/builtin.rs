@@ -1,7 +1,7 @@
 //! Not in retail: the port's own art, carried in the program and found by
 //! every [`super::FileSystem`] before the game's files. Today that is the
 //! secret unit's model, animations and textures (original work, made with
-//! `iron-dunes-tools glb-to-w3d` and committed under
+//! `oxide-hour-tools glb-to-w3d` and committed under
 //! `crates/logic/assets/kaiju/`; `crates/port-tools/build.rs` hashes them
 //! into the build identity). Every name starts `IDTect`, which no game
 //! file uses, so the overlay shadows nothing, and nothing enumerates it:

@@ -3,19 +3,19 @@
 //! (`CommandXlat.cpp`) decides it, and the target modes of command buttons
 //! that need a target (`GUICommandTranslator`). A click is evaluated on
 //! the logic thread against the state the next frame starts from, through
-//! the read-only `iron_dunes_logic::client_action` checks, and becomes the
+//! the read-only `oxide_hour_logic::client_action` checks, and becomes the
 //! same `GameMessage`s a replay records. A hover over the world is
 //! evaluated the same way without a message, for the cursor's hint.
 
 use crate::responses::Voice;
-use iron_dunes_data::command::{CommandButton, GUI_COMMAND_NAMES};
-use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
-use iron_dunes_logic::client;
-use iron_dunes_logic::client_action::{self as act, need_object_target, option_bit, Action, Rule};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP_NO_SOUND;
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
-use iron_dunes_logic::player::Relationship;
+use oxide_hour_data::command::{CommandButton, GUI_COMMAND_NAMES};
+use oxide_hour_data::special_power::SPECIAL_POWER_NAMES;
+use oxide_hour_logic::client;
+use oxide_hour_logic::client_action::{self as act, need_object_target, option_bit, Action, Rule};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP_NO_SOUND;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use oxide_hour_logic::player::Relationship;
 use std::io;
 
 // `GameMessage::Type` values, as the port's dispatcher numbers them.
@@ -455,7 +455,7 @@ impl Eval<'_, '_, '_> {
 }
 
 fn kind_bit(name: &str) -> u128 {
-    1 << iron_dunes_data::thing::KIND_OF_NAMES
+    1 << oxide_hour_data::thing::KIND_OF_NAMES
         .iter()
         .position(|k| *k == name)
         .expect("a KindOf name")
@@ -535,7 +535,7 @@ pub fn evaluate(
             None => {
                 let mut any = false;
                 for &s in &e.selection {
-                    any |= iron_dunes_logic::ai::mood::is_able_to_attack(list, ctx, s)?;
+                    any |= oxide_hour_logic::ai::mood::is_able_to_attack(list, ctx, s)?;
                 }
                 if any {
                     let pos = click.pos;
@@ -1030,9 +1030,9 @@ mod tests {
     /// fires the scanner there (its trail projectile appears).
     #[test]
     fn a_sentry_drones_scanner_fires_at_the_ground_clicked() -> io::Result<()> {
-        use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-        use iron_dunes_logic::object::{new_object, set_position};
-        use iron_dunes_tools::headless::{
+        use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+        use oxide_hour_logic::object::{new_object, set_position};
+        use oxide_hour_tools::headless::{
             profile_from_env, run_skirmish, InstallPaths, ScenarioOptions, SkirmishOptions,
         };
         let (Some(game), true) = (

@@ -14,8 +14,8 @@
 //! (`reference/community-Player.cpp:4010-4037`).
 use crate::logic_crc::{format_real_g, CrcDebug};
 use crate::player::{BattlePlanBonuses, Player, PlayerList};
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_formats::ini::XferCrc;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_formats::ini::XferCrc;
 
 /// Add `PlayerList::crc` (`reference/ea-PlayerList.cpp:443-449`) to `crc`:
 /// `m_playerCount` as an `Int`, then `m_players[0..m_playerCount]` in

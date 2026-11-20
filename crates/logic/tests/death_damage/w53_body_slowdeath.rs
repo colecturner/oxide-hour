@@ -4,23 +4,23 @@
 // :310-426), and a die rolls among every applicable `SlowDeathBehavior` by
 // its probability modifier (reference/ea-SlowDeathBehavior.cpp:480-526).
 // Client FX, sounds and particles are omitted.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo, BODY_REALLYDAMAGED};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::slow_death::SlowDeathState;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo, BODY_REALLYDAMAGED};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::slow_death::SlowDeathState;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `SLOW_DEATH_ACTIVATED` in reference/ea-SlowDeathBehavior.h.
 const SLOW_DEATH_ACTIVATED_FLAG: u32 = 1 << 0;
@@ -194,7 +194,7 @@ where
         boundaries: vec![(40, 40)],
         ..WorldHeightMap::default()
     };
-    let terrain = iron_dunes_logic::terrain::Terrain::new(&height_map, &[], false);
+    let terrain = oxide_hour_logic::terrain::Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     list.partition.init(&data.global_data, Some(&terrain));
     let mut random = Random::new(7);
@@ -283,7 +283,7 @@ fn transition_damage_fx_ocl_targets_the_state_changes_own_source() {
         // A second hit in the same frame from a non-faction structure does
         // not replace it, so the body's retained source stays the tank.
         attempt_damage(list, ctx, building, &damage(tower, 31.0)).unwrap();
-        assert_eq!(iron_dunes_logic::body::health(&list.objects[building]), 9.0);
+        assert_eq!(oxide_hour_logic::body::health(&list.objects[building]), 9.0);
         let module = list.objects[building].body.expect("a body");
         let ModuleState::ActiveBody(body) = &list.objects[building].modules[module].state else {
             panic!("an active body");

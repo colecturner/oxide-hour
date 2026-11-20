@@ -12,7 +12,7 @@
 
 use super::{Screen, Setup};
 use crate::menus::Prefs;
-use iron_dunes_formats::game_info::{
+use oxide_hour_formats::game_info::{
     parse_ascii_string_to_game_info_with_labels, GameInfo, GameInfoLimits, GameInfoPaths,
     SlotLabels, SlotState,
 };
@@ -124,7 +124,7 @@ impl Setup {
         }
         // `getPreferredMap`: a map the cache has, else the default.
         if let Some(map) = get("Map") {
-            let map = iron_dunes_data::map_cache::quoted_printable_to_ascii(map.as_bytes());
+            let map = oxide_hour_data::map_cache::quoted_printable_to_ascii(map.as_bytes());
             let map = String::from_utf8_lossy(&map).trim().to_owned();
             // Retail keeps a user map by its real path
             // (`<user data>\maps\<dir>\<leaf>.map`), the port by its
@@ -186,7 +186,7 @@ impl Setup {
         );
         if let Some(choice) = self.choice() {
             let game: &GameInfo = &choice.game.game_info;
-            let list = iron_dunes_net::lan::game_info::game_info_to_ascii_string(game);
+            let list = oxide_hour_net::lan::game_info::game_info_to_ascii_string(game);
             set("SlotList", String::from_utf8_lossy(&list).into_owned());
         }
         set("FPS", self.game_speed.to_string());

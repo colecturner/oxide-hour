@@ -3,23 +3,23 @@
 //! Code/GameEngine/Source/GameLogic/System/GameLogicDispatch.cpp:362-402,
 //! 1533-1596, 1854-1926, 2008-2014`, `.../GameLogic.cpp:2619-2710`,
 //! `.../Common/RTS/Player.cpp:3661-3823`, `.../GameLogic/AI/Squad.cpp:58-195`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::dispatch::{dispatch, selection};
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{GameMode, NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::dispatch::{dispatch, selection};
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{GameMode, NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 // Two sides plus the neutral player, a locomotive and the templates the
 // selection rules distinguish: a selectable AI unit, a selectable structure
@@ -745,8 +745,8 @@ fn a_new_game_or_reset_starts_with_empty_selection_and_squads() {
 /// `Object.cpp:1358-1378`, `ObjectSMCHelper.cpp:44-52`).
 #[test]
 fn cheer_sets_the_special_condition_until_the_helper_clears_it() {
-    use iron_dunes_logic::art::condition_bit;
-    use iron_dunes_logic::frame::update_frame;
+    use oxide_hour_logic::art::condition_bit;
+    use oxide_hour_logic::frame::update_frame;
     with_game(|list, ctx, team, _| {
         let first = spawn(list, ctx, b"Rifleman", team, [0.0; 3]);
         let second = spawn(list, ctx, b"Rifleman", team, [10.0, 0.0, 0.0]);
@@ -805,7 +805,7 @@ fn a_retaliation_message_spends_a_group_id_on_an_empty_selection() {
     with_game(|list, ctx, _, _| {
         assert!(!ctx.players.players[0].is_retaliation_mode_enabled());
         let mut msg = GameMessage::new(
-            iron_dunes_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
+            oxide_hour_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
             0,
         );
         msg.append_integer_argument(0).append_boolean_argument(true);

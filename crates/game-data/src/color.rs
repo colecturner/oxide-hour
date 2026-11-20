@@ -4,7 +4,7 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Colors as INI fields describe them.
-use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS_COLON};
+use oxide_hour_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS_COLON};
 
 /// `Color`: packed `0xAARRGGBB`.
 pub type Color = u32;

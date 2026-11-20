@@ -28,13 +28,13 @@ use crate::replay_slots::{
 };
 use crate::script_engine::ScriptEngine;
 use crate::team::TeamFactory;
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::game_info::{GameInfo, SlotState, MAX_SLOTS};
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::sides::SidesList;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::game_info::{GameInfo, SlotState, MAX_SLOTS};
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::sides::SidesList;
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::io;
 
 /// The replay-specific inputs `startNewGame` reads from `TheRecorder`'s
@@ -72,7 +72,7 @@ fn text(value: &[u8]) -> DictValue {
 }
 
 fn set(
-    name_keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    name_keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     dict: &mut Dict,
     name: &[u8],
     value: DictValue,
@@ -415,7 +415,7 @@ pub fn start_game_from_info(
         let mut last_team = i32::MIN;
         for slot in &info.game_info.slots {
             if slot.is_occupied()
-                && slot.player_template != iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER
+                && slot.player_template != oxide_hour_formats::game_info::PLAYERTEMPLATE_OBSERVER
                 && (slot.team_number == -1 || slot.team_number != last_team)
             {
                 count += 1;
@@ -430,7 +430,7 @@ pub fn start_game_from_info(
             .iter()
             .map(|dict| ascii(dict, data.name_keys.name_to_key(b"playerName")).unwrap_or_default())
             .collect();
-        let parsed = iron_dunes_map::skirmish_scripts::parse_skirmish_scripts(
+        let parsed = oxide_hour_map::skirmish_scripts::parse_skirmish_scripts(
             bytes,
             &names,
             &mut data.name_keys,
@@ -482,7 +482,7 @@ pub fn start_spot_layout(
 
 /// The `Player_<n>_Start` waypoints of a `MapMetaData`.
 pub fn map_cache_start_spots(
-    waypoints: &std::collections::BTreeMap<Vec<u8>, iron_dunes_data::fields::Coord3D>,
+    waypoints: &std::collections::BTreeMap<Vec<u8>, oxide_hour_data::fields::Coord3D>,
 ) -> std::collections::BTreeMap<Vec<u8>, [f32; 2]> {
     waypoints
         .iter()

@@ -21,9 +21,9 @@ if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
 fi
 export CARGO_TARGET_DIR=$PWD/target/allrng TMPDIR=$PWD/target/tmp CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 mkdir -p target/tmp
-cargo build -q --release -p iron-dunes-tools 2>&1 | tail -3
+cargo build -q --release -p oxide-hour-tools 2>&1 | tail -3
 RP=$IRON_DUNES_REPLAY_CORPUS/Replays
 ls "$RP" | while read -r f; do
-  out=$(timeout 1800 "$CARGO_TARGET_DIR/release/iron-dunes-tools" replay "$RP/$f" 2>&1)
+  out=$(timeout 1800 "$CARGO_TARGET_DIR/release/oxide-hour-tools" replay "$RP/$f" 2>&1)
   echo "$f | $(echo "$out" | grep -E 'crc checks' | tail -1 | tr '\t' ' ') | $(echo "$out" | grep -E 'MISMATCH|Unsupported|Error|unsupported' | head -1 | tr '\t' ' ' | cut -c1-160)"
 done

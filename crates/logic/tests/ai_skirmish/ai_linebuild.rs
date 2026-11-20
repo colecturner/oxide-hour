@@ -2,26 +2,26 @@
 // `AIPlayer::buildStructureWithDozer`: a LINEBUILD template is made as one
 // object at once (not a line of objects), while an ordinary structure still
 // takes the dozer's construct task.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind::{self, CellType};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{BuildListInfo, SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind::{self, CellType};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{BuildListInfo, SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -330,7 +330,7 @@ fn an_ordinary_structure_still_goes_through_the_construct_task() {
             assert_ne!(o.status & OBJECT_STATUS_UNDER_CONSTRUCTION, 0);
             assert_eq!((o.producer, o.builder), (dozer_id, dozer_id));
             assert_eq!(o.construction_percent, 0.0);
-            assert_eq!(iron_dunes_logic::body::health(o), 1.0);
+            assert_eq!(oxide_hour_logic::body::health(o), 1.0);
             let ground = ctx.terrain.unwrap().ground_height(100.0, 100.0);
             assert_eq!(o.position, [100.0, 100.0, ground]);
             let module = pathfind::ai_module(list, dozer).unwrap();

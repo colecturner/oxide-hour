@@ -8,15 +8,15 @@ use super::draw_checks::loaders;
 use super::{owner, snapshot};
 use crate::fog::kind_bit;
 
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::object::{
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_logic::special_power::do_special_power_at_location;
+use oxide_hour_logic::special_power::do_special_power_at_location;
 /// `NameKey`.
 type NameKey = u32;
-use iron_dunes_tools::headless::{
+use oxide_hour_tools::headless::{
     run_skirmish, InstallPaths, ScenarioOptions, Seat, SkirmishOptions,
 };
 
@@ -305,8 +305,8 @@ fn world_step_kills_play_the_aircraft_crash_lists() {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
 fn every_uplink_cannons_beams_stay_on_its_dish() {
-    use iron_dunes_logic::module::ModuleState;
-    use iron_dunes_logic::special_power::UplinkStatus;
+    use oxide_hour_logic::module::ModuleState;
+    use oxide_hour_logic::special_power::UplinkStatus;
     /// Long enough for a fresh cannon's first charge (its power's reload)
     /// and one firing.
     const LAST: u32 = 12_000;

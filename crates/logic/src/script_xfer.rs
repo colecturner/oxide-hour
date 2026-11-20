@@ -33,8 +33,8 @@ use crate::script_engine::{
     AttackPriorityInfo, ConditionCache, Counter, NamedReveal, RunningScript, ScriptEngine,
     SequentialScript, MAX_COUNTERS, MAX_FLAGS,
 };
-use iron_dunes_core::xfer::{Coord3D, Xfer, XferMode};
-use iron_dunes_map::script::Script;
+use oxide_hour_core::xfer::{Coord3D, Xfer, XferMode};
+use oxide_hour_map::script::Script;
 use std::collections::HashMap;
 use std::io;
 use std::rc::Rc;
@@ -332,7 +332,7 @@ fn xfer_players_names_ids(
 /// version 1 (`Xfer.cpp:615`), each science by its internal name.
 fn xfer_acquired_sciences(
     xfer: &mut dyn Xfer,
-    all: &mut Vec<(usize, iron_dunes_data::science::ScienceType)>,
+    all: &mut Vec<(usize, oxide_hour_data::science::ScienceType)>,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     let count = xfer_count_u16(xfer, MAX_PLAYER_COUNT)?;
@@ -365,7 +365,7 @@ fn xfer_acquired_sciences(
 /// `ScienceStore::getInternalNameForScience`.
 fn science_name(
     ctx: &NewObjectContext<'_>,
-    science: iron_dunes_data::science::ScienceType,
+    science: oxide_hour_data::science::ScienceType,
 ) -> Vec<u8> {
     ctx.name_keys
         .key_to_name(science)
@@ -377,7 +377,7 @@ fn science_name(
 fn science_named(
     ctx: &mut NewObjectContext<'_>,
     name: &[u8],
-) -> io::Result<iron_dunes_data::science::ScienceType> {
+) -> io::Result<oxide_hour_data::science::ScienceType> {
     let key = ctx.name_keys.name_to_key(name);
     if ctx.sciences.find(key).is_none() {
         return Err(invalid(format!(
@@ -1219,8 +1219,8 @@ fn xfer_engine_extras(
 mod tests {
     use super::*;
     use crate::script_engine::{RunningGroup, SideScripts};
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
-    use iron_dunes_map::script::{Condition, Parameter, ScriptAction};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_map::script::{Condition, Parameter, ScriptAction};
     use std::io::Cursor;
 
     fn parameter(s: &[u8]) -> Parameter {
@@ -1342,12 +1342,12 @@ mod tests {
     fn with_ctx<T>(f: impl FnOnce(&mut NewObjectContext<'_>) -> T) -> T {
         use crate::body::BodyGlobals;
         use crate::minefield::MinefieldGlobals;
-        let mut data = iron_dunes_data::GameData::default();
+        let mut data = oxide_hour_data::GameData::default();
         data.init_upgrade_center();
         let mut name_keys = std::mem::take(&mut data.name_keys);
         let mut players = crate::player::PlayerList::new(&mut name_keys);
         let mut teams = crate::team::TeamFactory::default();
-        let mut random = iron_dunes_core::random::Random::new(1);
+        let mut random = oxide_hour_core::random::Random::new(1);
         let mut ctx = NewObjectContext {
             things: &data.things,
             locomotors: &data.locomotors,

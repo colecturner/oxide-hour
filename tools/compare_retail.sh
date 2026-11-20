@@ -2,7 +2,7 @@
 # compare_retail.sh [--play] <replay.rep> <out dir> FRAME...
 #
 # Render each FRAME of a replay in the port as a retail replay shows it
-# (`iron-dunes-viewer watch3d --retail-view`, the window at retail's
+# (`oxide-hour-viewer watch3d --retail-view`, the window at retail's
 # screenshot size), then compare it with retail's screenshot of the same
 # frame, <out dir>/retail-<frame>.png from tools/retail_screenshots.sh,
 # using tools/compare_retail.py. Writes <out dir>/port-<frame>.png,
@@ -10,7 +10,7 @@
 # mean SSIM per frame in <out dir>/summary.txt.
 #
 # --play renders the frame as the recording's local player sees a live
-# game instead (`iron-dunes-viewer play --replay`, with the control bar
+# game instead (`oxide-hour-viewer play --replay`, with the control bar
 # and the rest of the HUD), for retail shots taken with PLAYER_VIEW=1,
 # and scores the HUD too (compare_retail.py --hud).
 # With SELECT_CLIENT=1 (as for the retail shots) the recorded selections
@@ -18,7 +18,7 @@
 #
 # Environment: IRON_DUNES_INSTALL (and the corpus variables) as for the
 # viewer; VIEWER names the viewer binary (default
-# $CARGO_TARGET_DIR/release/iron-dunes-viewer, else target/release's).
+# $CARGO_TARGET_DIR/release/oxide-hour-viewer, else target/release's).
 # AT="X,Y" has the watch3d camera look at that point, as a radar click
 # on the retail side (retail_screenshots.sh's LOOK) had retail's look;
 # tools/radar_click.py gives both. A retail-<frame>.look beside the shot
@@ -47,7 +47,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REP=$(realpath "$1")
 OUT=$(realpath -m "$2")
 shift 2
-VIEWER=${VIEWER:-${CARGO_TARGET_DIR:-$ROOT/target}/release/iron-dunes-viewer}
+VIEWER=${VIEWER:-${CARGO_TARGET_DIR:-$ROOT/target}/release/oxide-hour-viewer}
 mkdir -p "$OUT"
 : > "$OUT/summary.txt"
 for f in "$@"; do

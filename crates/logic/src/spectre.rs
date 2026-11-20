@@ -29,11 +29,11 @@ use crate::player::{PlayerType, Relationship};
 use crate::properties::{clear_disabled, set_disabled};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     ModuleData, SpectreGunshipDeploymentUpdateModuleData, SpectreGunshipUpdateModuleData,
 };
-use iron_dunes_data::science::{ScienceType, SCIENCE_INVALID};
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use oxide_hour_data::science::{ScienceType, SCIENCE_INVALID};
+use oxide_hour_map::map_object::MAP_XY_FACTOR;
 use std::io;
 
 /// `OBJECT_STATUS_SOLD`.
@@ -344,7 +344,7 @@ pub(crate) fn deployment_initiate_intent(
         creation[2] = preferred_height(list, gunship)?;
         set_position(list, ctx, gunship, creation)?;
 
-        let orientation = iron_dunes_core::fast_math::x87_atan2(
+        let orientation = oxide_hour_core::fast_math::x87_atan2(
             initial[1] - creation[1],
             initial[0] - creation[0],
         );

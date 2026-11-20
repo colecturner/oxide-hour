@@ -55,8 +55,8 @@ use crate::fields::{
 use crate::ocl::WEAPON_SLOT_NAMES;
 use crate::radius_decal::{self, RadiusDecalTemplate};
 use crate::weapon::{WEAPON_AFFECTS_MASK_NAMES, WEAPON_BONUS_NAMES};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS, SEPS_COLON};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{scan_int, Ini, IniErrorKind, IniResult, SEPS, SEPS_COLON};
 
 /// `DisabledMaskType::s_bitNameList`, in `DisabledType` order.
 pub const DISABLED_NAMES: [&str; 13] = [

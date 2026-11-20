@@ -26,7 +26,7 @@ use crate::object::{
 use crate::partition::{boundary_distance_2d, center_distance_sqr_2d};
 use crate::player::{PlayerType, Relationship};
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::ModuleData;
+use oxide_hour_data::module::ModuleData;
 use std::io;
 
 /// `OBJECT_STATUS_SOLD`.

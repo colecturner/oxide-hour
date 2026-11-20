@@ -6,24 +6,24 @@
 //! cash `5/6/8/10`, `XpPerCashUpdate=1`,
 //! `PackUnpackVariationFactor=0.5`) and
 //! `FactionBuilding.ini:33993-34003` (`InternetHackContain`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::command_button::do_command_button;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiCommand, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DAMAGE_TYPE_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::moving;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::command_button::do_command_button;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiCommand, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionChina
@@ -136,7 +136,7 @@ fn no_factor_objects() -> String {
     )
 }
 
-fn side(keys: &mut iron_dunes_core::name_key::NameKeyGenerator, name: &str) -> SidesInfo {
+fn side(keys: &mut oxide_hour_core::name_key::NameKeyGenerator, name: &str) -> SidesInfo {
     let mut dict = Dict::default();
     let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
     set(b"playerName", DictValue::AsciiString(name.into()));
@@ -370,7 +370,7 @@ fn unpack_then_cash_normal_delay() {
 /// per-unit `UnitUnpack` and `UnitCashPing`, following it.
 #[test]
 fn unpacking_and_each_cash_cycle_sound_their_per_unit_sounds() {
-    use iron_dunes_logic::fx_events::FxEvent;
+    use oxide_hour_logic::fx_events::FxEvent;
     with_game(&no_factor_objects(), |list, ctx, team, button| {
         let hacker = spawn(list, ctx, b"ChinaInfantryHacker", team, [100.0, 100.0, 0.0]);
         run(list, ctx, 1);
@@ -633,11 +633,11 @@ fn hacked_freezes_the_cash_cycle() {
         do_command_button(list, ctx, hacker, button, CommandSource::Player).unwrap();
         run(list, ctx, 220);
         assert_eq!(frames(list, hacker), Some(60));
-        iron_dunes_logic::properties::set_disabled(list, hacker, 1, ctx);
+        oxide_hour_logic::properties::set_disabled(list, hacker, 1, ctx);
         run(list, ctx, 100);
         assert_eq!(frames(list, hacker), Some(60));
         assert_eq!(ctx.players.players[player].money, 0);
-        iron_dunes_logic::properties::clear_disabled(list, hacker, 1, ctx);
+        oxide_hour_logic::properties::clear_disabled(list, hacker, 1, ctx);
         run(list, ctx, 60);
         assert_eq!(ctx.players.players[player].money, 0);
         run(list, ctx, 1);
@@ -774,7 +774,7 @@ fn un_subdual_orders_contained_hackers_to_hack_again() {
         assert!(used < 900);
         run(list, ctx, 220);
         assert_eq!(frames(list, hacker), Some(54));
-        iron_dunes_logic::contain::order_all_passengers_to_hack_internet(list, ctx, center)
+        oxide_hour_logic::contain::order_all_passengers_to_hack_internet(list, ctx, center)
             .unwrap();
         assert!(matches!(
             state(list, hacker),
@@ -862,7 +862,7 @@ fn a_pending_exit_keeps_its_source_and_target() {
         run(list, ctx, 220);
         assert_eq!(frames(list, hacker), Some(54));
         let other_id = list.objects[other].id;
-        iron_dunes_logic::ai::deliver::ai_exit_from(
+        oxide_hour_logic::ai::deliver::ai_exit_from(
             list,
             ctx,
             hacker,

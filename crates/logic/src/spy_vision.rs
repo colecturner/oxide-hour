@@ -19,7 +19,7 @@ use crate::partition::relationship_to_default_team;
 use crate::player::{Player, Relationship};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::SpyVisionUpdateModuleData;
+use oxide_hour_data::module::SpyVisionUpdateModuleData;
 
 /// `SpyVisionUpdate`'s own state: `m_deactivateFrame`,
 /// `m_disabledUntilFrame`, `m_currentlyActive` and

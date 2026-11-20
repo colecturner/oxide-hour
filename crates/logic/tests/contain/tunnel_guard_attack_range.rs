@@ -9,21 +9,21 @@
 // through its crate state, whose `checkForCrateToPickup` clears the crate
 // before looking it up, back to returning to the tunnel
 // (`AITNGuard.cpp:700-704,750-764`, `AIUpdate.cpp:900-918`).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::contain::add_to_transport;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::contain::add_to_transport;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -232,7 +232,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -303,10 +303,10 @@ fn spawn(
 
 #[test]
 fn a_tunnel_guard_may_go_after_an_attacker_out_of_its_range() {
-    use iron_dunes_logic::ai::mood::{
+    use oxide_hour_logic::ai::mood::{
         is_able_to_attack_specific_object, is_able_to_attack_specific_object_as_tunnel_guard,
     };
-    use iron_dunes_logic::module::CommandSource;
+    use oxide_hour_logic::module::CommandSource;
     with_game(|list, ctx, human, computer| {
         ctx.players.players[computer]
             .relations
@@ -335,9 +335,9 @@ fn a_tunnel_guard_may_go_after_an_attacker_out_of_its_range() {
     });
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = pathfind::ai_module(list, object).expect("an AI module");
-    let iron_dunes_logic::module::ModuleState::Ai(ai) = &list.objects[object].modules[module].state
+    let oxide_hour_logic::module::ModuleState::Ai(ai) = &list.objects[object].modules[module].state
     else {
         unreachable!("an AI module");
     };
@@ -349,10 +349,10 @@ fn crate_created(list: &ObjectList, object: usize) -> u32 {
 }
 
 fn kill(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, victim: usize, killer: usize) {
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
     let info = DamageInfo {
         damage_type: 0,
-        death_type: iron_dunes_data::armor::DEATH_NAMES
+        death_type: oxide_hour_data::armor::DEATH_NAMES
             .iter()
             .position(|n| *n == "NORMAL")
             .expect("a death type"),
@@ -391,21 +391,21 @@ fn a_kill_tells_a_computer_killer_of_its_crate() {
         kill(list, ctx, maker, humans);
         assert_eq!(
             crate_created(list, humans),
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
     });
 }
 
 #[test]
 fn a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
     with_game(|list, ctx, _human, computer| {
         let theirs = ctx.players.players[computer].default_team.unwrap();
         let tunnel = spawn(list, ctx, b"Tunnel", theirs, [200.0, 200.0, 0.0]);
         let guard = spawn(list, ctx, b"Guard", theirs, [205.0, 200.0, 0.0]);
         let module = pathfind::ai_module(list, guard).unwrap();
-        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+        oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
             list,
             ctx,
             guard,
@@ -432,9 +432,9 @@ fn a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state() {
         assert_eq!(stage, GuardStage::Idle);
 
         let cleared =
-            |list: &ObjectList| crate_created(list, guard) == iron_dunes_logic::object::INVALID_ID;
+            |list: &ObjectList| crate_created(list, guard) == oxide_hour_logic::object::INVALID_ID;
         let module = pathfind::ai_module(list, guard).unwrap();
-        let iron_dunes_logic::module::ModuleState::Ai(ai) =
+        let oxide_hour_logic::module::ModuleState::Ai(ai) =
             &mut list.objects[guard].modules[module].state
         else {
             unreachable!("an AI module");
@@ -470,9 +470,9 @@ fn a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state() {
 /// tunnel after its kill made a crate, set out for the tunnel at 19552.
 #[test]
 fn an_idle_guard_sent_back_by_its_crate_does_not_sleep() {
-    use iron_dunes_logic::ai::guard::ai_guard;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{
+    use oxide_hour_logic::ai::guard::ai_guard;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{
         AiStateId, CommandSource, GuardMode, GuardStage, GuardTarget, ModuleState,
     };
     with_game(|list, ctx, _human, computer| {
@@ -481,7 +481,7 @@ fn an_idle_guard_sent_back_by_its_crate_does_not_sleep() {
         let tunnel_guard = spawn(list, ctx, b"Walker", theirs, [200.0, 200.0, 0.0]);
         let guard = spawn(list, ctx, b"Walker", theirs, [100.0, 300.0, 0.0]);
         let module = pathfind::ai_module(list, tunnel_guard).unwrap();
-        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+        oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
             list,
             ctx,
             tunnel_guard,
@@ -550,8 +550,8 @@ fn an_idle_guard_sent_back_by_its_crate_does_not_sleep() {
 /// the spot, and a second order while it guards it takes the new one.
 #[test]
 fn a_guard_order_to_a_tunnel_guard_guards_nothing() {
-    use iron_dunes_logic::ai::guard::ai_guard;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardTarget};
+    use oxide_hour_logic::ai::guard::ai_guard;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardTarget};
     with_game(|list, ctx, _human, computer| {
         let theirs = ctx.players.players[computer].default_team.unwrap();
         spawn(list, ctx, b"Tunnel", theirs, [200.0, 200.0, 0.0]);
@@ -588,7 +588,7 @@ fn a_guard_order_to_a_tunnel_guard_guards_nothing() {
 
         let guard = spawn(list, ctx, b"Guard", theirs, [205.0, 200.0, 0.0]);
         let module = pathfind::ai_module(list, guard).unwrap();
-        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+        oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
             list,
             ctx,
             guard,
@@ -615,9 +615,9 @@ fn a_guard_order_to_a_tunnel_guard_guards_nothing() {
 /// had lapsed and it walked home.
 #[test]
 fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
     // Long enough to chase its aggressor well past the nemesis's four seconds.
     with_game_chasing(1000, |list, ctx, human, computer| {
         ctx.players.players[computer]
@@ -630,7 +630,7 @@ fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
         // An aggressor in the rifle's range, alive for the whole test.
         let aggressor = spawn(list, ctx, b"Bunker", ours, [260.0, 200.0, 0.0]);
         let module = pathfind::ai_module(list, guard).unwrap();
-        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+        oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
             list,
             ctx,
             guard,
@@ -642,7 +642,7 @@ fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
         update_objects(list, ctx).unwrap();
         let info = DamageInfo {
             damage_type: 0,
-            death_type: iron_dunes_data::armor::DEATH_NAMES
+            death_type: oxide_hour_data::armor::DEATH_NAMES
                 .iter()
                 .position(|n| *n == "NORMAL")
                 .expect("a death type"),
@@ -676,7 +676,7 @@ fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
         let id = list.objects[aggressor].id;
         let stamped = stamp(ctx);
         assert_eq!(stamped.0, id);
-        let health = |list: &ObjectList| iron_dunes_logic::body::health(&list.objects[aggressor]);
+        let health = |list: &ObjectList| oxide_hour_logic::body::health(&list.objects[aggressor]);
         let before = health(list);
         for _ in 0..150 {
             update_objects(list, ctx).unwrap();
@@ -699,9 +699,9 @@ fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
 /// on touch at 11130 and drew its idle scans; retail's kept fighting.
 #[test]
 fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
     with_game_chasing(1000, |list, ctx, human, computer| {
         ctx.players.players[computer]
             .relations
@@ -712,7 +712,7 @@ fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
         let guard = spawn(list, ctx, b"Walker", theirs, [200.0, 200.0, 0.0]);
         let aggressor = spawn(list, ctx, b"Bunker", ours, [260.0, 200.0, 0.0]);
         let module = pathfind::ai_module(list, guard).unwrap();
-        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+        oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
             list,
             ctx,
             guard,
@@ -742,7 +742,7 @@ fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
         tunnels.nemesis_timestamp = ctx.frame;
         let info = DamageInfo {
             damage_type: 0,
-            death_type: iron_dunes_data::armor::DEATH_NAMES
+            death_type: oxide_hour_data::armor::DEATH_NAMES
                 .iter()
                 .position(|n| *n == "NORMAL")
                 .expect("a death type"),
@@ -757,7 +757,7 @@ fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
         assert_eq!(stage, GuardStage::AttackAggressor);
         assert_eq!(
             goal,
-            iron_dunes_logic::object::INVALID_ID,
+            oxide_hour_logic::object::INVALID_ID,
             "the tunnel is still the goal"
         );
     });
@@ -774,8 +774,8 @@ fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
 /// object left from the return.
 #[test]
 fn a_tunnel_guards_given_up_attack_forgets_the_tunnel() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
     with_game_chasing(5, |list, ctx, human, computer| {
         ctx.players.players[computer]
             .relations
@@ -785,7 +785,7 @@ fn a_tunnel_guards_given_up_attack_forgets_the_tunnel() {
         let tunnel = spawn(list, ctx, b"Tunnel", theirs, [400.0, 400.0, 0.0]);
         let guard = spawn(list, ctx, b"Sentry", theirs, [200.0, 200.0, 0.0]);
         let module = pathfind::ai_module(list, guard).unwrap();
-        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+        oxide_hour_logic::ai::tunnel_guard::ai_guard_tunnel_network(
             list,
             ctx,
             guard,
@@ -829,7 +829,7 @@ fn a_tunnel_guards_given_up_attack_forgets_the_tunnel() {
         assert_eq!(stage(list), GuardStage::Outer, "the chase was not given up");
         assert_eq!(
             goal(list),
-            iron_dunes_logic::object::INVALID_ID,
+            oxide_hour_logic::object::INVALID_ID,
             "the given-up attack kept the tunnel as the machine's goal"
         );
     });

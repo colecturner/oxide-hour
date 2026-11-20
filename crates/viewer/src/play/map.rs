@@ -33,14 +33,14 @@ pub(super) struct PlayMap {
 /// `Water.ini`'s `WaterTransparency` `RadarWaterColor` (0 to 1), or the
 /// constructor's unscaled (140, 140, 255) without one.
 pub(super) fn radar_water_colour(fs: &mut FileSystem) -> [f32; 3] {
-    let mut data = iron_dunes_data::GameData::default();
+    let mut data = oxide_hour_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\Water.ini"[..],
         b"Data\\INI\\Water.ini",
     ] {
         let mut bytes = Vec::new();
         if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
-            let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+            let _ = data.load_ini(&bytes, oxide_hour_formats::ini::LoadType::Overwrite, None);
         }
     }
     let t = data
@@ -53,7 +53,7 @@ pub(super) fn radar_water_colour(fs: &mut FileSystem) -> [f32; 3] {
 }
 
 /// The playable area's size in world units (`m_mapExtent`).
-pub(super) fn play_extent(map: &iron_dunes_map::height_map::WorldHeightMap) -> [f32; 2] {
+pub(super) fn play_extent(map: &oxide_hour_map::height_map::WorldHeightMap) -> [f32; 2] {
     let (cells_x, cells_y) = map.boundaries.first().copied().unwrap_or((
         map.width - 2 * map.border_size,
         map.height - 2 * map.border_size,
@@ -127,7 +127,7 @@ pub(super) fn build_map(
         let o = &list.objects[list.find(b.object?)?];
         let rubble = match o.body.map(|m| &o.modules[m].state) {
             Some(ModuleState::ActiveBody(body)) => {
-                body.damage_state == iron_dunes_logic::body::BODY_RUBBLE
+                body.damage_state == oxide_hour_logic::body::BODY_RUBBLE
             }
             _ => false,
         };
@@ -199,13 +199,13 @@ pub(super) fn build_map(
 
 /// `MultiplayerSettings`' colours (`Multiplayer.ini`), in their order.
 pub(super) fn multiplayer_colours(fs: &mut FileSystem) -> Vec<u32> {
-    let mut data = iron_dunes_data::GameData::default();
+    let mut data = oxide_hour_data::GameData::default();
     let mut bytes = Vec::new();
     if matches!(
         fs.copy(b"Data\\INI\\Multiplayer.ini", &mut bytes),
         Ok(Some(_))
     ) {
-        let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+        let _ = data.load_ini(&bytes, oxide_hour_formats::ini::LoadType::Overwrite, None);
     }
     data.multiplayer.colors.iter().map(|c| c.color).collect()
 }

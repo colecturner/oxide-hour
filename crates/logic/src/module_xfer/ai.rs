@@ -42,12 +42,12 @@ use crate::object_xfer::{invalid, version};
 use crate::pathfind::path::Path;
 use crate::script_engine::AttackPriorityInfo;
 use crate::team::TeamFactory;
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::xfer::{Coord2D, Coord3D, ICoord2D, Matrix3D, Xfer, XferMode};
-use iron_dunes_data::module::ModuleData;
-use iron_dunes_data::module::LOCOMOTOR_SET_NAMES;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::xfer::{Coord2D, Coord3D, ICoord2D, Matrix3D, Xfer, XferMode};
+use oxide_hour_data::module::ModuleData;
+use oxide_hour_data::module::LOCOMOTOR_SET_NAMES;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::terrain_logic::Waypoint;
 use port::{Blank, Sx};
 use std::io;
 
@@ -308,10 +308,10 @@ fn coord(x: &mut dyn Xfer, v: &mut [f32; 3]) -> io::Result<()> {
     Ok(())
 }
 
-fn data_coord(x: &mut dyn Xfer, v: &mut iron_dunes_data::fields::Coord3D) -> io::Result<()> {
+fn data_coord(x: &mut dyn Xfer, v: &mut oxide_hour_data::fields::Coord3D) -> io::Result<()> {
     let mut c = [v.x, v.y, v.z];
     coord(x, &mut c)?;
-    *v = iron_dunes_data::fields::Coord3D {
+    *v = oxide_hour_data::fields::Coord3D {
         x: c[0],
         y: c[1],
         z: c[2],

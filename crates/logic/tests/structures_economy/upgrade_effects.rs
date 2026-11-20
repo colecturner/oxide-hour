@@ -6,24 +6,24 @@
 // in. Status bits are set before they are cleared, and the new shroud
 // range is followed by partition cell maintenance. The object lifecycle,
 // team sweep and INI parsing are the real ones.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleKind;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleKind;
+use oxide_hour_logic::object::{
     new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use iron_dunes_logic::partition::{self, CellShroudStatus, DirtyStatus};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::upgrade::on_build_complete;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition::{self, CellShroudStatus, DirtyStatus};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::upgrade::on_build_complete;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -368,7 +368,7 @@ fn status_bits_upgrade_applies_set_status_side_effects() {
 
 #[test]
 fn lock_weapon_create_locks_its_slot_permanently_once_built() {
-    use iron_dunes_logic::weapon::WeaponLock;
+    use oxide_hour_logic::weapon::WeaponLock;
     with_game(|list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
         let ranger = spawn(list, ctx, b"LockedRanger", team);

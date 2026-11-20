@@ -130,7 +130,7 @@ pub enum Shown {
 impl ModelLibrary {
     pub(super) fn draw_modules(
         &mut self,
-        ctx_things: &iron_dunes_data::thing::ThingFactory,
+        ctx_things: &oxide_hour_data::thing::ThingFactory,
         template: usize,
     ) -> &[DrawModule] {
         let sciences = &mut self.sciences;
@@ -171,7 +171,7 @@ impl ModelLibrary {
                         texture: None,
                     }),
                     other => {
-                        if let Some(d) = iron_dunes_logic::art::model_draw_data(other) {
+                        if let Some(d) = oxide_hour_logic::art::model_draw_data(other) {
                             let tread = match other {
                                 ModuleData::W3DTankDraw(t) => Some(Box::new(t.tread.clone())),
                                 ModuleData::W3DTankTruckDraw(t) => Some(Box::new(t.tread.clone())),
@@ -197,7 +197,7 @@ impl ModelLibrary {
         &self,
         template: usize,
         module: usize,
-    ) -> Option<iron_dunes_data::science::ScienceType> {
+    ) -> Option<oxide_hour_data::science::ScienceType> {
         self.sciences.get(&(template, module)).copied()
     }
 
@@ -220,7 +220,7 @@ impl ModelLibrary {
     /// How many draw modules a template shows.
     pub fn module_count(
         &mut self,
-        things: &iron_dunes_data::thing::ThingFactory,
+        things: &oxide_hour_data::thing::ThingFactory,
         template: usize,
     ) -> usize {
         self.draw_modules(things, template).len()
@@ -307,7 +307,7 @@ impl ModelLibrary {
     pub fn state_model(
         &mut self,
         fs: &mut FileSystem,
-        things: &iron_dunes_data::thing::ThingFactory,
+        things: &oxide_hour_data::thing::ThingFactory,
         template: usize,
         module: usize,
         state: StateRef,
@@ -326,7 +326,7 @@ impl ModelLibrary {
     pub fn state_model_with(
         &mut self,
         fs: &mut FileSystem,
-        things: &iron_dunes_data::thing::ThingFactory,
+        things: &oxide_hour_data::thing::ThingFactory,
         template: usize,
         module: usize,
         state: StateRef,

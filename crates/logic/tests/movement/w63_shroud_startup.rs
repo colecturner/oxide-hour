@@ -13,11 +13,11 @@
 //! over each run of `m_cellCountX` consecutive cells, exactly the bytes
 //! `PartitionCell::crc` transfers.
 
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_logic::logic_crc::CrcDebug;
-use iron_dunes_logic::partition::{PartitionManager, ShroudLevel};
-use iron_dunes_logic::player::MAX_PLAYER_COUNT;
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_logic::logic_crc::CrcDebug;
+use oxide_hour_logic::partition::{PartitionManager, ShroudLevel};
+use oxide_hour_logic::player::MAX_PLAYER_COUNT;
 
 const SHROUDED: ShroudLevel = ShroudLevel {
     current: 1,

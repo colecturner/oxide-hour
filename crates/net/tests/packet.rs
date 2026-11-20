@@ -2,12 +2,12 @@
 //! every expected byte string is derived by hand from `NetPacket.cpp`
 //! (`add*Command`, `getCommandList`, `read*Message`) and noted inline.
 
-use iron_dunes_net::command::{
+use oxide_hour_net::command::{
     AckData, CommandIdGenerator, GameMessage, NetCommandBody, NetCommandMsg, NetCommandType,
     ReplayArgument, WrapperData,
 };
-use iron_dunes_net::command_list::{NetCommandList, NetCommandRef, NetCommandWrapperList};
-use iron_dunes_net::packet::{
+use oxide_hour_net::command_list::{NetCommandList, NetCommandRef, NetCommandWrapperList};
+use oxide_hour_net::packet::{
     buffer_size_needed_for_command, construct_net_command_msg_from_raw_data,
     fill_buffer_with_command, NetPacket, MAX_PACKET_SIZE,
 };

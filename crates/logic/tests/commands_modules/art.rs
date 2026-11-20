@@ -1,6 +1,6 @@
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_formats::w3d::{Hierarchy, Pivot};
-use iron_dunes_logic::art::{base_pose, ArtLibrary, Matrix3D};
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_formats::w3d::{Hierarchy, Pivot};
+use oxide_hour_logic::art::{base_pose, ArtLibrary, Matrix3D};
 use std::path::Path;
 
 fn pivot(name: &str, parent: Option<usize>, t: [f32; 3], q: [f32; 4]) -> Pivot {

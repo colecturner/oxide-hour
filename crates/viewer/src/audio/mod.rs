@@ -25,15 +25,15 @@ pub mod render;
 
 use bank::Bank;
 use events::{FrameSounds, Tracker};
-use iron_dunes_data::thing::ThingFactory;
-use iron_dunes_formats::audio::Pcm;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
 use mixer::{Listener, Mixer, Voice, FRAMES_PER_LOGIC_FRAME};
 #[cfg(not(windows))]
 use output::Device;
 #[cfg(windows)]
 use output_windows::Device;
+use oxide_hour_data::thing::ThingFactory;
+use oxide_hour_formats::audio::Pcm;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -140,7 +140,7 @@ pub fn microphone(
 pub fn camera_listener(
     pivot: [f32; 3],
     eye: [f32; 3],
-    s: &iron_dunes_data::audio::AudioSettings,
+    s: &oxide_hour_data::audio::AudioSettings,
 ) -> Listener {
     let mut l = microphone(
         pivot,
@@ -201,10 +201,10 @@ pub struct AudioEngine {
     /// `W3DTruckDraw::m_powerslideSound`'s handle per truck draw.
     truck_loops: HashMap<(ObjectId, usize), u64>,
     /// The logic modules' held sound handles.
-    held: HashMap<(ObjectId, iron_dunes_logic::fx_events::HeldSound), u64>,
+    held: HashMap<(ObjectId, oxide_hour_logic::fx_events::HeldSound), u64>,
     ambients: HashMap<ObjectId, Ambient>,
     /// `TheDamageFXStore`, read on the first frame.
-    damage_fxs: Option<iron_dunes_data::damage_fx::DamageFxStore>,
+    damage_fxs: Option<oxide_hour_data::damage_fx::DamageFxStore>,
     music: Option<Music>,
     /// `m_fadingAudio`: the music fading out, its gain and the frames
     /// it has faded.
@@ -482,7 +482,7 @@ impl AudioEngine {
         let Some((bits, sound_type)) = self.bank.type_bits(event) else {
             return true;
         };
-        let music = sound_type == iron_dunes_data::audio::AudioType::Music;
+        let music = sound_type == oxide_hour_data::audio::AudioType::Music;
         view.should_play_locally(bits, music, view.player_of(owner, player))
     }
 
@@ -1194,7 +1194,7 @@ impl AudioEngine {
 /// `watch3d`'s hook: an engine when `--audio` or `--audio-wav` asked for
 /// one, reporting (not failing on) a missing sound server.
 pub fn start_for_watch(
-    paths: &iron_dunes_tools::headless::InstallPaths,
+    paths: &oxide_hour_tools::headless::InstallPaths,
     live: bool,
     wav: Option<PathBuf>,
 ) -> Option<AudioEngine> {
@@ -1227,7 +1227,7 @@ pub fn start_for_watch(
 
 /// The playing client's engine under `--no-audio`: [`AudioEngine::silent`],
 /// for the scripts' music alone.
-pub fn start_silent(paths: &iron_dunes_tools::headless::InstallPaths) -> Option<AudioEngine> {
+pub fn start_silent(paths: &oxide_hour_tools::headless::InstallPaths) -> Option<AudioEngine> {
     let fs = paths.open_file_system().ok()?;
     let mut engine = AudioEngine::new(fs);
     engine.silent();
@@ -1263,7 +1263,7 @@ mod tests {
 
     #[test]
     fn voice_fields() {
-        use iron_dunes_data::thing::AUDIO_FIELD_NAMES;
+        use oxide_hour_data::thing::AUDIO_FIELD_NAMES;
         assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Select.field()], "VoiceSelect");
         assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Move.field()], "VoiceMove");
         assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Attack.field()], "VoiceAttack");
@@ -1273,7 +1273,7 @@ mod tests {
     /// so `MUSIC_TRACK_HAS_COMPLETED` can come true.
     #[test]
     fn silent_music_completes() {
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             return;
         };
         let Some(mut engine) = start_silent(&paths) else {
@@ -1308,7 +1308,7 @@ mod tests {
     #[test]
     fn truck_powerslide_sound() {
         use crate::effects::TruckSound;
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             return;
         };
         let Some(mut engine) = start_silent(&paths) else {

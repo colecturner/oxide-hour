@@ -14,8 +14,8 @@
 //! `model_sweep/`; `IRON_DUNES_SWEEP_BLESS=1` rewrites them.
 
 use crate::models::{ModelLibrary, Shown, StateRef};
-use iron_dunes_data::thing::ThingFactory;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::thing::ThingFactory;
+use oxide_hour_formats::vfs::FileSystem;
 use std::fmt::Write;
 
 /// What a sweep found.
@@ -73,7 +73,7 @@ pub fn sweep(fs: &mut FileSystem, things: &ThingFactory) -> Sweep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+    use oxide_hour_tools::headless::{load_game_data, InstallPaths};
     use std::path::Path;
 
     /// ShockWave's launch renames to `.big`, in `_stricmp` order.

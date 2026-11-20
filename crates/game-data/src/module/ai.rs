@@ -18,8 +18,8 @@ use crate::fields::{
 };
 use crate::ocl::WEAPON_SLOT_NAMES;
 use crate::radius_decal::{self, RadiusDecalTemplate};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{scan_index_list, Ini, IniResult, LoadType, SEPS};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{scan_index_list, Ini, IniResult, LoadType, SEPS};
 
 /// `TheLocomotorSetNames`.
 pub const LOCOMOTOR_SET_NAMES: [&str; 8] = [

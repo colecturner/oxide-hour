@@ -6,7 +6,7 @@
 //! `PolygonTrigger`: the named areas, water areas and rivers of the
 //! `PolygonTriggers` chunk.
 use crate::map_object::MAP_XY_FACTOR;
-use iron_dunes_formats::chunk::ChunkInput;
+use oxide_hour_formats::chunk::ChunkInput;
 use std::io;
 
 /// `K_TRIGGERS_VERSION_1`: no water areas yet; a default one is added.

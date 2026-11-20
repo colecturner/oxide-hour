@@ -1,8 +1,8 @@
 // PartitionManager.cpp's PartitionCell::crc and PartitionManager::crc.
-use iron_dunes_data::global_data::GlobalData;
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_logic::partition::{PartitionCell, PartitionManager, ShroudLevel};
-use iron_dunes_logic::player::MAX_PLAYER_COUNT;
+use oxide_hour_data::global_data::GlobalData;
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_logic::partition::{PartitionCell, PartitionManager, ShroudLevel};
+use oxide_hour_logic::player::MAX_PLAYER_COUNT;
 
 const DEFAULT_CRC: u32 = 0xFF03_00FC;
 const SHROUDED: ShroudLevel = ShroudLevel {

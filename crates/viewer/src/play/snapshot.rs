@@ -289,7 +289,7 @@ pub(super) struct Loaders {
     /// The radar's objects as last drawn, and the refresh that drew them.
     pub(super) radar_overlay: Option<(u32, crate::hud::HudTexture)>,
     /// `TheGameInfo`'s slots, for the player list; empty in a mission.
-    pub(super) slots: Vec<iron_dunes_formats::game_info::GameSlot>,
+    pub(super) slots: Vec<oxide_hour_formats::game_info::GameSlot>,
     /// The structures under construction last frame.
     pub(super) building: HashSet<ObjectId>,
     /// Last frame's state for the logic's `markUIDirty` calls.
@@ -400,13 +400,13 @@ pub(super) fn selection_flash(
     let (factor, house) = loaders.selection_flash;
     let saturate = |c: [f32; 3]| c.map(|c| c * factor - factor * 0.5);
     for event in &list.fx_events.0 {
-        let iron_dunes_logic::fx_events::FxEvent::Flash { object, colour } = *event else {
+        let oxide_hour_logic::fx_events::FxEvent::Flash { object, colour } = *event else {
             continue;
         };
         let Some(index) = list.find(object) else {
             continue;
         };
-        use iron_dunes_logic::fx_events::FlashColour;
+        use oxide_hour_logic::fx_events::FlashColour;
         let peak = match colour {
             FlashColour::White => [1.0; 3],
             FlashColour::Selection if house => {
@@ -501,8 +501,8 @@ pub(super) fn snapshot(
     }
     let selectable = kind_bit("SELECTABLE");
     let always_selectable = kind_bit("ALWAYS_SELECTABLE");
-    let unselectable_status = iron_dunes_logic::death::status_bit("UNSELECTABLE")
-        | iron_dunes_logic::death::status_bit("MASKED");
+    let unselectable_status = oxide_hour_logic::death::status_bit("UNSELECTABLE")
+        | oxide_hour_logic::death::status_bit("MASKED");
     let structure = kind_bit("STRUCTURE");
     let dozer = kind_bit("DOZER");
     let command_center = kind_bit("COMMANDCENTER");
@@ -579,7 +579,7 @@ pub(super) fn snapshot(
             Some(Relationship::Enemies) => Relation::Enemy,
             _ => Relation::Neutral,
         };
-        let is_selectable = iron_dunes_logic::dispatch::selection::is_selectable(list, ctx, index);
+        let is_selectable = oxide_hour_logic::dispatch::selection::is_selectable(list, ctx, index);
         let can_select = select_rules::can_select(
             &select_rules::Selectability {
                 effectively_dead: o.effectively_dead,
@@ -601,10 +601,10 @@ pub(super) fn snapshot(
         } else {
             g.height
         };
-        let max = iron_dunes_logic::body::max_health(o);
-        let hp = iron_dunes_logic::body::health(o);
+        let max = oxide_hour_logic::body::max_health(o);
+        let hp = oxide_hour_logic::body::health(o);
         let p = o.position;
-        let top = iron_dunes_logic::collide::max_height_above_position(g);
+        let top = oxide_hour_logic::collide::max_height_above_position(g);
         let bounding = icons::bounding_sphere_radius(
             GEOMETRY_NAMES.get(g.geometry_type).copied().unwrap_or(""),
             g.major_radius,
@@ -629,7 +629,7 @@ pub(super) fn snapshot(
         // object undetected and undisguised, and twinkles the stealthed.
         let mut priority = thing.radar_priority;
         if priority == radar::RADAR_PRIORITY_INVALID
-            && (iron_dunes_logic::partition::is_garrisonable(list, ctx, index)
+            && (oxide_hour_logic::partition::is_garrisonable(list, ctx, index)
                 || kind & capturable != 0)
         {
             priority = radar::RADAR_PRIORITY_STRUCTURE;
@@ -695,7 +695,7 @@ pub(super) fn snapshot(
             construction: (o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0)
                 .then_some(o.construction_percent.clamp(0.0, 100.0)),
             health: if max > 0.0 {
-                (iron_dunes_logic::body::health(o) / max).clamp(0.0, 1.0)
+                (oxide_hour_logic::body::health(o) / max).clamp(0.0, 1.0)
             } else {
                 1.0
             },
@@ -738,7 +738,7 @@ pub(super) fn snapshot(
             ],
             ammo_offset: place.screen_y * bounding,
             contained: own
-                .then(|| iron_dunes_logic::client::container_pips(list, ctx, index))
+                .then(|| oxide_hour_logic::client::container_pips(list, ctx, index))
                 .flatten(),
             contained_at: [
                 p[0] + place.container_world[0],
@@ -875,7 +875,7 @@ pub(super) fn snapshot(
         // onContaining` deselects its riders too).
         client.retain(|&id| {
             list.find(id)
-                .is_some_and(|i| !iron_dunes_logic::contain::is_enclosed_rider(list, ctx, i))
+                .is_some_and(|i| !oxide_hour_logic::contain::is_enclosed_rider(list, ctx, i))
         });
         selected = client.clone();
     }
@@ -1037,7 +1037,7 @@ pub(super) fn snapshot(
         .then(|| rallies.first().and_then(|l| l.points.last().copied()))
         .flatten();
     let marker_colour = ctx.players.players.get(frame.human).map_or([1.0; 3], |p| {
-        iron_dunes_viewer::player_rgb(p.color).map(|c| f32::from(c) / 255.0)
+        oxide_hour_viewer::player_rgb(p.color).map(|c| f32::from(c) / 255.0)
     });
     let path_models = path_models(
         &mut loaders.library,
@@ -1054,7 +1054,7 @@ pub(super) fn snapshot(
             .ids()
             .iter()
             .filter_map(|&id| list.find(id))
-            .rfind(|&i| iron_dunes_logic::dispatch::selection::is_selectable(list, ctx, i))
+            .rfind(|&i| oxide_hour_logic::dispatch::selection::is_selectable(list, ctx, i))
             .map(|i| list.objects[i].position)
     });
     // `DozerActionDoActionState::update`: a structure finished by a
@@ -1283,8 +1283,8 @@ pub(crate) fn icon_conditions(
         _ => 0,
     };
     let healing = anim2d::healing_shown(
-        iron_dunes_logic::body::health(o),
-        iron_dunes_logic::body::max_health(o),
+        oxide_hour_logic::body::health(o),
+        oxide_hour_logic::body::max_health(o),
         ctx.frame,
         last_healing,
     );
@@ -1339,7 +1339,7 @@ pub(super) fn command_center_view(
                 continue;
             }
             let (template, position) = (o.template, o.position);
-            let cost = iron_dunes_logic::client::cost_to_build(ctx, human, template);
+            let cost = oxide_hour_logic::client::cost_to_build(ctx, human, template);
             if cost > best {
                 best = cost;
                 at = [position[0], position[1]];

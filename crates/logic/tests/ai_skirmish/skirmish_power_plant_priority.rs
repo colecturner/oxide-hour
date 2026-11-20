@@ -1,10 +1,10 @@
 // `AISkirmishPlayer::processBaseBuilding`'s build-list selection: the
 // automatic entry withdrawn, and a structural power plant forced before it
 // when the player is short of power.
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::dozer::choose_skirmish_build_entry;
-use iron_dunes_map::sides::BuildListInfo;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::dozer::choose_skirmish_build_entry;
+use oxide_hour_map::sides::BuildListInfo;
 
 const OBJECTS: &str = "\
 Object PowerPlant

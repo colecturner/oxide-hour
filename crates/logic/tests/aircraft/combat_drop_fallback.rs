@@ -1,23 +1,23 @@
 // `AIRappelState`'s landing fallback: a rappeller that cannot enter a full
 // (or non-enterable) building is set on the ground beside it and follows a
 // path clear, as EA's `AIStates.cpp` does.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::combat_drop::{ai_rappel_into, Rope};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::combat_drop::{ai_rappel_into, Rope};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::f32::consts::PI;
 
 const OBJECTS: &str = "\
@@ -201,13 +201,13 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
-    iron_dunes_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx);
 }
 
 fn rappelling() -> u128 {
-    let index = iron_dunes_data::module::MODEL_CONDITION_NAMES
+    let index = oxide_hour_data::module::MODEL_CONDITION_NAMES
         .iter()
         .position(|name| *name == "RAPPELLING")
         .expect("a model condition");
@@ -235,7 +235,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn ai(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
         unreachable!("an AI module");
@@ -253,7 +253,7 @@ fn drop_onto(
 ) -> (usize, [u32; 6]) {
     let team = ctx.players.players[1].default_team;
     let rappeller = spawn(list, ctx, b"Rappeller", team, rapport);
-    iron_dunes_logic::partition::update(list, ctx).unwrap();
+    oxide_hour_logic::partition::update(list, ctx).unwrap();
     let module = ai_module(list, rappeller);
     ai_rappel_into(
         list,
@@ -337,7 +337,7 @@ fn a_grounded_rappeller_clears_its_rope_and_releases_the_chinook() {
         let machine = chinook_ai.machine.as_mut().unwrap();
         machine.sleep_till = 0;
         machine.state = AiStateId::ChinookCombatDrop(vec![Rope {
-            drop_start: iron_dunes_logic::art::Matrix3D::IDENTITY,
+            drop_start: oxide_hour_logic::art::Matrix3D::IDENTITY,
             rope_speed: 0.0,
             rope_len: 10.0,
             rope_len_max: 10.0,

@@ -3,7 +3,7 @@
 // See LICENSE.md.
 //! Retail user-map path resolution (`SaveGame/GameState.cpp:867-930`) over
 //! the read-only replay corpus. Skips when the corpus is not present.
-use iron_dunes_formats::vfs::{
+use oxide_hour_formats::vfs::{
     portable_map_path_to_real_map_path, replay_value_to_portable_map_path, FileSystem, Source,
     USER_MAP_DIR,
 };

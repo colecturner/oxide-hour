@@ -3,20 +3,20 @@
 //! original does, and killing a player empties containers before killing its
 //! surviving team members, leaving tech buildings with the neutral player.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, Player, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, Player, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -488,6 +488,6 @@ fn the_victory_conditions_default_to_zero_and_can_be_set() {
     let mut keys = NameKeyGenerator::new();
     let mut players = PlayerList::new(&mut keys);
     assert_eq!(players.victory_conditions, 0);
-    players.set_victory_conditions(iron_dunes_logic::player::VICTORY_NOBUILDINGS);
+    players.set_victory_conditions(oxide_hour_logic::player::VICTORY_NOBUILDINGS);
     assert_eq!(players.victory_conditions, 1);
 }

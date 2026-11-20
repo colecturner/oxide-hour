@@ -5,7 +5,7 @@
 # save_roundtrip.sh BIN REPLAY OUTDIR F1 [F2 ...]
 #
 # Checks that saving and loading the logic changes nothing. BIN is
-# iron-dunes-tools; the environment is the replay command's
+# oxide-hour-tools; the environment is the replay command's
 # (IRON_DUNES_INSTALL, IRON_DUNES_REPLAY_CORPUS, IRON_DUNES_MOD_DIR, ...).
 #
 # 1. A reference run prints the logic CRC of every frame and, on the way,

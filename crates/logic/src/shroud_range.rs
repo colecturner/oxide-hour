@@ -12,8 +12,8 @@ use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::handle_partition_cell_maintenance;
 use crate::update::UPDATE_SLEEP_NONE;
-use iron_dunes_data::module::DynamicShroudClearingRangeUpdateModuleData;
-use iron_dunes_data::thing::GeometryInfo;
+use oxide_hour_data::module::DynamicShroudClearingRangeUpdateModuleData;
+use oxide_hour_data::thing::GeometryInfo;
 
 /// `DSCRU_STATE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,26 +3,26 @@
 // `DiesOnBadLand` of an object on a bridge's layer. The original is
 // `reference/ea-ObjectCreationList.cpp` (`DeliverPayloadNugget::create`
 // lines 464-497, `doStuffToObj` lines 1246-1269 and 1295-1325).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::armor::DEATH_NAMES;
-use iron_dunes_data::roads::{TerrainRoadType, TerrainRoads};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::armor::DEATH_NAMES;
+use oxide_hour_data::roads::{TerrainRoadType, TerrainRoads};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::polygon_trigger::PolygonTrigger;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::polygon_trigger::PolygonTrigger;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -255,7 +255,7 @@ End
 /// bridges already in `bridges` are put in place before its pathfinder map
 /// is made, as a map load does.
 fn with_game<F>(
-    scripts: Option<iron_dunes_map::script::ScriptList>,
+    scripts: Option<oxide_hour_map::script::ScriptList>,
     terrain: Option<&Terrain<'_>>,
     bridges: Vec<Bridge>,
     f: F,
@@ -542,7 +542,7 @@ fn dies_on_bad_land_reads_the_objects_layer_cell() {
     bridge_game(|list, ctx| {
         let team = ctx.players.players[1].default_team.unwrap();
         let layer = list.bridges[0].layer;
-        assert_ne!(layer, iron_dunes_logic::object::LAYER_GROUND);
+        assert_ne!(layer, oxide_hour_logic::object::LAYER_GROUND);
         // On the deck, the bridge's clear cell keeps it alive even though
         // the ground under it is water. The bridge layer used to be an
         // explicit unsupported stop.

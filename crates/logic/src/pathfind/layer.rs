@@ -12,7 +12,7 @@ use crate::body::BODY_RUBBLE;
 use crate::object::{NewObjectContext, Object, ObjectList, LAYER_GROUND, LAYER_WALL};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::terrain::{ground_height, Bridge, Terrain};
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::io;
 
 /// `MAX_WALL_PIECES`.
@@ -78,8 +78,8 @@ impl WallPiece {
             return [[x - major, y - major], [x + major, y + major]];
         }
         let (c, s) = (
-            iron_dunes_core::fast_math::x87_cos(self.orientation),
-            iron_dunes_core::fast_math::x87_sin(self.orientation),
+            oxide_hour_core::fast_math::x87_cos(self.orientation),
+            oxide_hour_core::fast_math::x87_sin(self.orientation),
         );
         let (exc, eyc, exs, eys) = (major * c, minor * c, major * s, minor * s);
         let corners = [
@@ -131,8 +131,8 @@ impl WallTest {
             position: [piece.position[0], piece.position[1]],
             major,
             minor,
-            c: iron_dunes_core::fast_math::x87_cos(-piece.orientation),
-            s: iron_dunes_core::fast_math::x87_sin(-piece.orientation),
+            c: oxide_hour_core::fast_math::x87_cos(-piece.orientation),
+            s: oxide_hour_core::fast_math::x87_sin(-piece.orientation),
             reach: major.abs() + minor.abs() + 1.0,
         }
     }
@@ -612,8 +612,8 @@ mod wall_test_tests {
             piece.geometry.minor_radius
         };
         let (c, s) = (
-            iron_dunes_core::fast_math::x87_cos(-piece.orientation),
-            iron_dunes_core::fast_math::x87_sin(-piece.orientation),
+            oxide_hour_core::fast_math::x87_cos(-piece.orientation),
+            oxide_hour_core::fast_math::x87_sin(-piece.orientation),
         );
         let (ptx, pty) = (x - piece.position[0], y - piece.position[1]);
         (ptx * c - pty * s).abs() <= major && (ptx * s + pty * c).abs() <= minor

@@ -291,7 +291,7 @@ pub fn decode_png(data: &[u8]) -> io::Result<Picture> {
         return Err(invalid("only 8-bit non-interlaced PNGs are supported"));
     }
     let stride = width * channels;
-    let raw = iron_dunes_formats::inflate::zlib_decode(&idat, (stride + 1) * height)?;
+    let raw = oxide_hour_formats::inflate::zlib_decode(&idat, (stride + 1) * height)?;
     if raw.len() < (stride + 1) * height {
         return Err(invalid("a short PNG image"));
     }

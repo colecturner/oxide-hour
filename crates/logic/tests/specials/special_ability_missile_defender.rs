@@ -4,24 +4,24 @@
 // to attack the target without a shot limit, and `endPreparation` removes the
 // laser and applies the original's cleanup quirk of locking the PRIMARY weapon
 // again.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::special_ability::SpecialAbility;
-use iron_dunes_logic::special_power::do_special_power_at_object;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::weapon::WeaponLock;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::special_ability::SpecialAbility;
+use oxide_hour_logic::special_power::do_special_power_at_object;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::weapon::WeaponLock;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// The synthetic Missile Defender shape: `PreparationTime = 0`,
 /// `PackTime = 0`, `StartAbilityRange` 300, a PRIMARY rifle and the SECONDARY
@@ -234,7 +234,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -320,7 +320,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn ai_current_victim(list: &ObjectList, object: usize) -> iron_dunes_logic::object::ObjectId {
+fn ai_current_victim(list: &ObjectList, object: usize) -> oxide_hour_logic::object::ObjectId {
     let module = ai_module(list, object);
     let ModuleState::Ai(state) = &list.objects[object].modules[module].state else {
         unreachable!("an AI module")
@@ -388,7 +388,7 @@ fn missile_defender_locks_the_secondary_then_restores_the_primary() {
         );
         assert_eq!(
             ai_current_victim(list, defender),
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
         assert_eq!(body_health(list, target), 100.0);
     });
@@ -424,7 +424,7 @@ fn missile_defender_orders_the_ai_to_attack_the_target() {
             .expect("the missile defender ability is admitted");
         assert_eq!(
             ai_current_victim(list, defender),
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
 
         assert!(run_until(list, ctx, 20, |list| {
@@ -560,7 +560,7 @@ fn structure_and_hidden_targets_abort_before_the_trigger() {
             assert_eq!(list.objects[defender].weapon_set.current, 0, "{name:?}");
             assert_eq!(
                 ai_current_victim(list, defender),
-                iron_dunes_logic::object::INVALID_ID,
+                oxide_hour_logic::object::INVALID_ID,
                 "{name:?}"
             );
             assert!(ability(list, defender).special_object_ids.is_empty());

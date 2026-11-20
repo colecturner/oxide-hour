@@ -2,7 +2,7 @@
 //! panel near the top right corner toggled with F11 ([`TOGGLE_KEY`]; retail's
 //! `CommandMap.ini` binds F1-F9 and F12, not F10 or F11).
 //!
-//! It shows [`NetStats`] (`iron_dunes_net::stats`): the profile, the logic
+//! It shows [`NetStats`] (`oxide_hour_net::stats`): the profile, the logic
 //! frame, the run-ahead and frame rate the packet router set
 //! (`RunAheadMetrics`), our display rate and the frame-info round trip
 //! (`FrameMetrics`), the stalls so far and the current wait, the traffic,
@@ -26,10 +26,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use iron_dunes_tools::lan_recovery::{RecoveryPhase, RecoveryStatus};
+use oxide_hour_tools::lan_recovery::{RecoveryPhase, RecoveryStatus};
 
-use iron_dunes_net::network::Network;
-use iron_dunes_net::stats::{NetStats, StallMeter};
+use oxide_hour_net::network::Network;
+use oxide_hour_net::stats::{NetStats, StallMeter};
 use winit::keyboard::KeyCode;
 
 /// The key that shows and hides the panel.
@@ -315,9 +315,9 @@ pub fn draw(frame: &mut crate::hud::HudFrame, w: f32, h: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_net::command::NetLocalStatus;
-    use iron_dunes_net::profile::NetProfile;
-    use iron_dunes_net::stats::PeerStats;
+    use oxide_hour_net::command::NetLocalStatus;
+    use oxide_hour_net::profile::NetProfile;
+    use oxide_hour_net::stats::PeerStats;
 
     fn stats() -> NetStats {
         let peer = |slot: u32, name: &str, local: bool| PeerStats {
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn the_resync_banner_shows_progress_then_the_outcome_for_a_while() {
-        use iron_dunes_net::recovery::{RecoveryFailure, RecoveryRole};
+        use oxide_hour_net::recovery::{RecoveryFailure, RecoveryRole};
         let mut status = RecoveryStatus {
             frame: 509,
             role: RecoveryRole::Client,

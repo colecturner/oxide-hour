@@ -6,13 +6,13 @@ use super::*;
 
 #[test]
 fn a_computer_players_alert_move_turns_into_an_attack_move() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::player::PlayerType;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::player::PlayerType;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -119,13 +119,13 @@ fn a_computer_players_alert_move_turns_into_an_attack_move() {
 
 #[test]
 fn an_attack_move_stops_to_attack_what_it_finds() {
-    use iron_dunes_logic::ai::moving::ai_attack_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_attack_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -187,7 +187,7 @@ fn an_attack_move_stops_to_attack_what_it_finds() {
     let spotter = data.things.find_index(b"Spotter").unwrap();
     let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -224,15 +224,15 @@ fn an_attack_move_stops_to_attack_what_it_finds() {
 
 #[test]
 fn a_guard_follows_the_aggressor_it_answers_instead_of_stopping_in_range() {
-    use iron_dunes_logic::ai::guard::ai_guard;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::module::{GuardMode, GuardStage, GuardTarget};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::guard::ai_guard;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::module::{GuardMode, GuardStage, GuardTarget};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -299,7 +299,7 @@ fn a_guard_follows_the_aggressor_it_answers_instead_of_stopping_in_range() {
     let spotter = data.things.find_index(b"Chaser").unwrap();
     let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -376,13 +376,13 @@ fn a_guard_follows_the_aggressor_it_answers_instead_of_stopping_in_range() {
             [0, 1, 2].map(|i| list.objects[far].position[i] - list.objects[shooter].position[i]);
         let in_range = (dx * dx + dy * dy).sqrt() < 100.0;
         approached_in_range |=
-            in_range && attack.stage == iron_dunes_logic::module::AttackStage::Approach;
+            in_range && attack.stage == oxide_hour_logic::module::AttackStage::Approach;
         // The machine's default aim state runs once before the chase starts
         // from the guard spot; past that, only an ending approach could aim.
         aimed |= matches!(
             attack.stage,
-            iron_dunes_logic::module::AttackStage::Aim
-                | iron_dunes_logic::module::AttackStage::Fire
+            oxide_hour_logic::module::AttackStage::Aim
+                | oxide_hour_logic::module::AttackStage::Fire
         ) && list.objects[shooter].position[0] > 110.0;
     }
     assert!(approached_in_range, "it went on approaching in range");
@@ -394,15 +394,15 @@ fn a_guard_follows_the_aggressor_it_answers_instead_of_stopping_in_range() {
 
 #[test]
 fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
-    use iron_dunes_logic::ai::guard::ai_guard;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::module::{GuardMode, GuardStage, GuardTarget};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::guard::ai_guard;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::module::{GuardMode, GuardStage, GuardTarget};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -469,7 +469,7 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
     let spotter = data.things.find_index(b"Chaser").unwrap();
     let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -546,7 +546,7 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
     assert!(answered);
 
     // A new order ends the guard.
-    iron_dunes_logic::ai::hunt::ai_hunt(&mut list, &mut ctx, shooter, module, source).unwrap();
+    oxide_hour_logic::ai::hunt::ai_hunt(&mut list, &mut ctx, shooter, module, source).unwrap();
     assert!(matches!(
         last_ai(&list.objects[shooter])
             .machine
@@ -559,14 +559,14 @@ fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
 
 #[test]
 fn a_team_hunts_with_a_weapon_button_until_someone_else_gives_an_order() {
-    use iron_dunes_logic::ai::hunt::ai_hunt;
-    use iron_dunes_logic::command_button::team_hunt_with_command_button;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::weapon::WeaponLock;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::hunt::ai_hunt;
+    use oxide_hour_logic::command_button::team_hunt_with_command_button;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::weapon::WeaponLock;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -618,7 +618,7 @@ fn a_team_hunts_with_a_weapon_button_until_someone_else_gives_an_order() {
     pathfind::new_map(&mut list, &ctx);
     let hunter = data.things.find_index(b"Hunter").unwrap();
     let unit = new_object(&mut list, &mut ctx, hunter, team, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     let hunt_module = list.objects[unit]
         .modules
@@ -669,12 +669,12 @@ fn a_team_hunts_with_a_weapon_button_until_someone_else_gives_an_order() {
 
 #[test]
 fn a_unit_that_can_be_repulsed_flees_a_threat_then_wanders_until_the_next() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::AiStateId;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::AiStateId;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -731,7 +731,7 @@ fn a_unit_that_can_be_repulsed_flees_a_threat_then_wanders_until_the_next() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let bystander = data.things.find_index(b"Bystander").unwrap();
     let spotter = data.things.find_index(b"Spotter").unwrap();
     let unit = new_object(&mut list, &mut ctx, bystander, mine, 0).unwrap();
@@ -780,13 +780,13 @@ fn a_unit_that_can_be_repulsed_flees_a_threat_then_wanders_until_the_next() {
 
 #[test]
 fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
-    use iron_dunes_logic::ai::hunt::ai_attack_team;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::hunt::ai_attack_team;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -848,7 +848,7 @@ fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
     let spotter = data.things.find_index(b"Spotter").unwrap();
     let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -873,11 +873,11 @@ fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
     };
     // The closest first, then the other once that is gone, then idle.
     assert_eq!(goal(&list), Some(list.objects[other].id));
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, other).unwrap();
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, other).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     assert_eq!(goal(&list), Some(list.objects[enemy].id));
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     assert!(matches!(
@@ -897,15 +897,15 @@ fn a_team_attack_takes_the_closest_member_of_the_victim_team_in_turn() {
 /// member, normal takes the closest and hard the squad's first.
 #[test]
 fn a_team_attacks_victim_follows_the_difficulty() {
-    use iron_dunes_logic::ai::hunt::ai_attack_team;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::{
+    use oxide_hour_logic::ai::hunt::ai_attack_team;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::{
         PlayerType, Relationship, DIFFICULTY_EASY, DIFFICULTY_HARD, DIFFICULTY_NORMAL,
     };
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     // (difficulty, source) -> (victim, the far first member, the near second
     // member, the draw a random pick would make).
     let run = |difficulty: i32, source: CommandSource| {
@@ -971,7 +971,7 @@ fn a_team_attacks_victim_follows_the_difficulty() {
         let spotter = data.things.find_index(b"Spotter").unwrap();
         let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
         let near = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-        let set_position = iron_dunes_logic::object::set_position;
+        let set_position = oxide_hour_logic::object::set_position;
         set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
         set_position(&mut list, &ctx, near, [90.0, 100.0, 0.0]).unwrap();
         partition::update(&mut list, &mut ctx).unwrap();
@@ -1020,13 +1020,13 @@ fn a_team_attacks_victim_follows_the_difficulty() {
 /// idle offset; retail's took the next living one.
 #[test]
 fn a_team_attack_passes_over_a_closer_member_that_is_effectively_dead() {
-    use iron_dunes_logic::ai::hunt::ai_attack_team;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::hunt::ai_attack_team;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1088,7 +1088,7 @@ fn a_team_attack_passes_over_a_closer_member_that_is_effectively_dead() {
     let spotter = data.things.find_index(b"Spotter").unwrap();
     let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -1116,13 +1116,13 @@ fn a_team_attack_passes_over_a_closer_member_that_is_effectively_dead() {
 
 #[test]
 fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
-    use iron_dunes_logic::ai::hunt::ai_hunt;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::hunt::ai_hunt;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1184,7 +1184,7 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
     let spotter = data.things.find_index(b"Spotter").unwrap();
     let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -1213,7 +1213,7 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
     }
     assert!(attacked);
     // With the victim gone, it finds nothing at its next scan and goes idle.
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
     for _ in 0..60 {
         update_objects(&mut list, &mut ctx).unwrap();
     }
@@ -1234,14 +1234,14 @@ fn a_hunt_scan_that_finds_no_one_ends_the_attack_of_a_dying_hunter() {
     // a dead unit cannot attack, and retail drew that idle offset before the
     // AI's death check. The port took the cleared goal for a position attack
     // and kept attacking without the draw.
-    use iron_dunes_logic::ai::hunt::ai_hunt;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::hunt::ai_hunt;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     use std::cell::RefCell;
     use std::rc::Rc;
     struct Sink(Rc<RefCell<Vec<u8>>>);
@@ -1313,7 +1313,7 @@ fn a_hunt_scan_that_finds_no_one_ends_the_attack_of_a_dying_hunter() {
     let spotter = data.things.find_index(b"Spotter").unwrap();
     let hunter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, hunter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [340.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -1354,9 +1354,9 @@ fn a_hunt_scan_that_finds_no_one_ends_the_attack_of_a_dying_hunter() {
     attempt_damage(&mut list, &mut ctx, hunter, &info).unwrap();
     assert!(list.objects[hunter].effectively_dead);
     let log = Rc::new(RefCell::new(Vec::new()));
-    iron_dunes_core::random::install_logic_rng_log(Sink(log.clone()));
+    oxide_hour_core::random::install_logic_rng_log(Sink(log.clone()));
     update_objects(&mut list, &mut ctx).unwrap();
-    iron_dunes_core::random::take_logic_rng_log();
+    oxide_hour_core::random::take_logic_rng_log();
     let log = String::from_utf8(log.borrow().clone()).unwrap();
     let idle_draws = log
         .lines()
@@ -1367,13 +1367,13 @@ fn a_hunt_scan_that_finds_no_one_ends_the_attack_of_a_dying_hunter() {
 
 #[test]
 fn a_cleaner_told_to_an_area_goes_cleans_it_and_gives_up_for_other_orders() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::special_power::do_special_power_at_location;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::special_power::do_special_power_at_location;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1423,7 +1423,7 @@ fn a_cleaner_told_to_an_area_goes_cleans_it_and_gives_up_for_other_orders() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let cleaner = data.things.find_index(b"Cleaner").unwrap();
     let spill = data.things.find_index(b"Spill").unwrap();
     let unit = new_object(&mut list, &mut ctx, cleaner, mine, 0).unwrap();
@@ -1452,7 +1452,7 @@ fn a_cleaner_told_to_an_area_goes_cleans_it_and_gives_up_for_other_orders() {
     };
     step(&mut list, &mut ctx);
     // Too far for its own scan, it ignores the spill until told.
-    assert_eq!(iron_dunes_logic::body::health(&list.objects[spill]), 10.0);
+    assert_eq!(oxide_hour_logic::body::health(&list.objects[spill]), 10.0);
     do_special_power_at_location(
         &mut list,
         &mut ctx,
@@ -1497,14 +1497,14 @@ fn a_cleaner_told_to_an_area_goes_cleans_it_and_gives_up_for_other_orders() {
 
 #[test]
 fn a_deploy_style_unit_unpacks_to_attack_and_packs_to_move() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{CommandSource, DeployStage, ModuleState};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{CommandSource, DeployStage, ModuleState};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1562,7 +1562,7 @@ fn a_deploy_style_unit_unpacks_to_attack_and_packs_to_move() {
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let rocketeer = data.things.find_index(b"Rocketeer").unwrap();
     let rookie = data.things.find_index(b"Rookie").unwrap();
     let theirs = ctx.players.players[0].default_team;
@@ -1585,7 +1585,7 @@ fn a_deploy_style_unit_unpacks_to_attack_and_packs_to_move() {
         partition::update(list, ctx).unwrap();
         update_objects(list, ctx).unwrap();
     };
-    let health = |list: &ObjectList| iron_dunes_logic::body::health(&list.objects[victim]);
+    let health = |list: &ObjectList| oxide_hour_logic::body::health(&list.objects[victim]);
     let full = health(&list);
     // In range, it unpacks for a second before it can fire.
     ai_attack_object_with_max_shots(
@@ -1647,17 +1647,17 @@ fn a_deploy_style_unit_unpacks_to_attack_and_packs_to_move() {
 
 #[test]
 fn units_wander_panic_and_follow_exact_paths_and_teams_keep_together() {
-    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path_as_team;
-    use iron_dunes_logic::ai::wander::{
+    use oxide_hour_logic::ai::moving::ai_follow_waypoint_path_as_team;
+    use oxide_hour_logic::ai::wander::{
         ai_follow_waypoint_path_exact, ai_wander, ai_wander_in_place,
     };
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -1793,15 +1793,15 @@ fn units_wander_panic_and_follow_exact_paths_and_teams_keep_together() {
 /// object's group recompute its speed (`ea-AIUpdate.cpp:857-891`).
 #[test]
 fn clearing_a_wander_draws_no_idle_offset_and_a_new_locomotor_set_dirties_the_group() {
-    use iron_dunes_logic::ai::moving::ai_move_to_position;
-    use iron_dunes_logic::ai::wander::{ai_follow_waypoint_path_exact, ai_wander_in_place};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::ai::moving::ai_move_to_position;
+    use oxide_hour_logic::ai::wander::{ai_follow_waypoint_path_exact, ai_wander_in_place};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -1929,15 +1929,15 @@ fn clearing_a_wander_draws_no_idle_offset_and_a_new_locomotor_set_dirties_the_gr
 /// (MD_CHI05's deleted CINE_Invaders01 at 1234).
 #[test]
 fn an_exact_path_follower_repaths_to_its_states_zero_goal() {
-    use iron_dunes_logic::ai::wander::ai_follow_waypoint_path_exact;
-    use iron_dunes_logic::destroy::destroy_object;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::ai::wander::ai_follow_waypoint_path_exact;
+    use oxide_hour_logic::destroy::destroy_object;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -2018,7 +2018,7 @@ fn an_exact_path_follower_repaths_to_its_states_zero_goal() {
     // end takes it out of the world.
     ctx.frame += 1;
     destroy_object(&mut list, &mut ctx, exact).unwrap();
-    iron_dunes_logic::frame::update_sleepy_modules(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::frame::update_sleepy_modules(&mut list, &mut ctx).unwrap();
     let ai = last_ai(&list.objects[exact]);
     assert!(ai.waiting_for_path);
     assert_eq!(ai.requested_destination, [0.0; 3]);
@@ -2027,23 +2027,23 @@ fn an_exact_path_follower_repaths_to_its_states_zero_goal() {
 
 #[test]
 fn a_computer_players_alert_unit_attacks_along_its_waypoint_path() {
-    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::ai::moving::ai_follow_waypoint_path;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
         mut teams,
     } = new_game(false);
-    players.players[1].player_type = iron_dunes_logic::player::PlayerType::Computer;
+    players.players[1].player_type = oxide_hour_logic::player::PlayerType::Computer;
     players.players[1]
         .relations
-        .insert(0, iron_dunes_logic::player::Relationship::Enemies);
+        .insert(0, oxide_hour_logic::player::Relationship::Enemies);
     data.ai_data.guard_outer_modifier_ai = 2.0;
     data.ai_data.alert_range_modifier = 1.0;
     let height_map = WorldHeightMap {
@@ -2109,7 +2109,7 @@ fn a_computer_players_alert_unit_attacks_along_its_waypoint_path() {
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
     set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [150.0, 180.0, 0.0]).unwrap();
-    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::partition::update(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, unit).unwrap();
     let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
@@ -2138,7 +2138,7 @@ fn a_computer_players_alert_unit_attacks_along_its_waypoint_path() {
     }
     assert!(attacked);
     // With the enemy gone it goes on to the end of its path, then idles.
-    iron_dunes_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
+    oxide_hour_logic::destroy::destroy_object(&mut list, &mut ctx, enemy).unwrap();
     for _ in 0..3000 {
         pathfind::process_pathfind_queue(&mut list, &mut ctx, 0).unwrap();
         update_objects(&mut list, &mut ctx).unwrap();
@@ -2153,14 +2153,14 @@ fn a_computer_players_alert_unit_attacks_along_its_waypoint_path() {
 
 #[test]
 fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
-    use iron_dunes_logic::ai::moving::ai_follow_waypoint_path;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::object::set_position;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
-    use iron_dunes_map::terrain_logic::Waypoint;
+    use oxide_hour_logic::ai::moving::ai_follow_waypoint_path;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::object::set_position;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
+    use oxide_hour_map::terrain_logic::Waypoint;
     let Game {
         mut data,
         mut players,
@@ -2248,10 +2248,10 @@ fn a_unit_walks_its_waypoint_path_to_the_end_and_goes_idle() {
 
 #[test]
 fn an_idle_unit_finds_a_repulsor_within_its_vision() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::pathfind;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::pathfind;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let run = |repulsor_at: [f32; 3]| {
         let Game {
             mut data,
@@ -2313,7 +2313,7 @@ fn an_idle_unit_finds_a_repulsor_within_its_vision() {
         update_objects(&mut list, &mut ctx)?;
         Ok::<bool, std::io::Error>(matches!(
             last_ai(&list.objects[made]).machine.as_ref().unwrap().state,
-            iron_dunes_logic::module::AiStateId::MoveAwayFromRepulsors(_)
+            oxide_hour_logic::module::AiStateId::MoveAwayFromRepulsors(_)
         ))
     };
     // Measured between the bounding circles (radii 5 and 1), but only in
@@ -2344,12 +2344,12 @@ fn a_mob_member_too_far_from_its_nexus_runs_back() {
 
 #[test]
 fn a_unit_told_to_face_a_place_turns_to_it_and_goes_idle() {
-    use iron_dunes_logic::ai::face::ai_face_command;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::face::ai_face_command;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2401,7 +2401,7 @@ fn a_unit_told_to_face_a_place_turns_to_it_and_goes_idle() {
     pathfind::new_map(&mut list, &ctx);
     let grenadier = data.things.find_index(b"Grenadier").unwrap();
     let unit = new_object(&mut list, &mut ctx, grenadier, mine, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, unit, [100.0, 100.0, 0.0]).unwrap();
     let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
         partition::update(list, ctx).unwrap();
         update_objects(list, ctx).unwrap();
@@ -2447,12 +2447,12 @@ fn a_unit_told_to_face_a_place_turns_to_it_and_goes_idle() {
 
 #[test]
 fn a_group_told_to_attack_a_unit_attacks_it_but_the_held_do_not() {
-    use iron_dunes_logic::ai::group::group_attack_object;
-    use iron_dunes_logic::module::{AiStateId, CommandSource};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::group::group_attack_object;
+    use oxide_hour_logic::module::{AiStateId, CommandSource};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2514,7 +2514,7 @@ fn a_group_told_to_attack_a_unit_attacks_it_but_the_held_do_not() {
     let far = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let held = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, near, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, far, [60.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, held, [80.0, 100.0, 0.0]).unwrap();
@@ -2548,12 +2548,12 @@ fn a_group_told_to_attack_a_unit_attacks_it_but_the_held_do_not() {
 
 #[test]
 fn a_wanderer_standing_still_sets_off_somewhere_near() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::AiStateId;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::AiStateId;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -2612,7 +2612,7 @@ fn a_wanderer_standing_still_sets_off_somewhere_near() {
     let _ = theirs;
     let wanderer = data.things.find_index(b"Wanderer").unwrap();
     let made = new_object(&mut list, &mut ctx, wanderer, mine, 0).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, made, [105.0, 105.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, made, [105.0, 105.0, 0.0]).unwrap();
     let state = |list: &ObjectList| {
         last_ai(&list.objects[made])
             .machine

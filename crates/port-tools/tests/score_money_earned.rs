@@ -6,8 +6,8 @@
 //! `doGiveMoney` paid the Hard AI 25200 through `Money::deposit`, which
 //! never calls `ScoreKeeper::addMoneyEarned` (Money.cpp:77-100); the port
 //! counted it as supplies collected and showed 36600 for retail's 11400.
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
 use std::path::PathBuf;
 
 /// Opt-in: `IRON_DUNES_INSTALL` and `IRON_DUNES_REPLAY_CORPUS`.

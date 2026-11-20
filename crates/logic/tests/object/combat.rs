@@ -6,12 +6,12 @@ use super::*;
 
 #[test]
 fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::sticky_bomb::{check_and_detonate, set_boobytrapped};
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::sticky_bomb::{check_and_detonate, set_boobytrapped};
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -65,9 +65,9 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
     pathfind::new_map(&mut list, &ctx);
     let trooper = data.things.find_index(b"Trooper").unwrap();
     let truck_template = data.things.find_index(b"TroopTruck").unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let enemy = ctx.players.players[0].default_team;
-    let trapped_bit = iron_dunes_data::weapon::OBJECT_STATUS_NAMES
+    let trapped_bit = oxide_hour_data::weapon::OBJECT_STATUS_NAMES
         .iter()
         .position(|&name| name == "BOOBY_TRAPPED")
         .unwrap();
@@ -101,7 +101,7 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
             .modules
             .iter()
             .find_map(|m| match &m.state {
-                iron_dunes_logic::module::ModuleState::ActiveBody(b) => Some(b.current_health),
+                oxide_hour_logic::module::ModuleState::ActiveBody(b) => Some(b.current_health),
                 _ => None,
             })
             .unwrap()
@@ -142,7 +142,7 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
     update_objects(&mut list, &mut ctx).unwrap();
     update_objects(&mut list, &mut ctx).unwrap();
     assert_ne!(
-        list.objects[stuck].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+        list.objects[stuck].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED,
         0
     );
 }
@@ -152,7 +152,7 @@ fn a_booby_trap_rides_on_its_victim_and_goes_off_for_enemies_and_at_death() {
 /// the frames went.
 fn look_for_a_mood_target(
     unit: &[u8],
-    player_type: iron_dunes_logic::player::PlayerType,
+    player_type: oxide_hour_logic::player::PlayerType,
     other: &[u8],
     distance: f32,
 ) -> (u32, bool, std::io::Result<()>) {
@@ -164,7 +164,7 @@ fn look_for_a_mood_target(
 /// saying so), and gives the enemy's health and whether it died too.
 fn run_a_mood_search(
     unit: &[u8],
-    player_type: iron_dunes_logic::player::PlayerType,
+    player_type: oxide_hour_logic::player::PlayerType,
     other: &[u8],
     distance: f32,
     stop_at_attack: bool,
@@ -177,7 +177,7 @@ fn run_a_mood_search_for(
     frames: u32,
     attitude: Option<i32>,
     unit: &[u8],
-    player_type: iron_dunes_logic::player::PlayerType,
+    player_type: oxide_hour_logic::player::PlayerType,
     other: &[u8],
     distance: f32,
     stop_at_attack: bool,
@@ -202,7 +202,7 @@ fn run_a_scored_mood_search(
     frames: u32,
     attitude: Option<i32>,
     unit: &[u8],
-    player_type: iron_dunes_logic::player::PlayerType,
+    player_type: oxide_hour_logic::player::PlayerType,
     other: &[u8],
     distance: f32,
     stop_at_attack: bool,
@@ -211,12 +211,12 @@ fn run_a_scored_mood_search(
     (u32, bool, std::io::Result<()>, (f32, bool)),
     (i32, usize, i32),
 ) {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::{AiStateId, ModuleState};
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::{AiStateId, ModuleState};
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -283,13 +283,13 @@ fn run_a_scored_mood_search(
     if other == b"FlaredTarget" {
         let boost = ctx.upgrades.find(b"Upgrade_Boost", ctx.name_keys).unwrap();
         ctx.players.players[0].upgrades_completed |=
-            iron_dunes_logic::upgrade::template_mask(boost);
+            oxide_hour_logic::upgrade::template_mask(boost);
     }
     let template = data.things.find_index(other).unwrap();
     let enemy = new_object(&mut list, &mut ctx, template, theirs, 0).unwrap();
     let at = [100.0 + distance, 100.0, 0.0];
-    iron_dunes_logic::object::set_position(&mut list, &ctx, picket, [100.0, 100.0, 0.0]).unwrap();
-    iron_dunes_logic::object::set_position(&mut list, &ctx, enemy, at).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, picket, [100.0, 100.0, 0.0]).unwrap();
+    oxide_hour_logic::object::set_position(&mut list, &ctx, enemy, at).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
     let module = pathfind::ai_module(&list, picket).unwrap();
     if let Some(attitude) = attitude {
@@ -323,7 +323,7 @@ fn run_a_scored_mood_search(
             state.randomly_offset_mood_check,
             result,
             (
-                iron_dunes_logic::body::health(enemy),
+                oxide_hour_logic::body::health(enemy),
                 enemy.effectively_dead,
             ),
         ),
@@ -337,12 +337,12 @@ fn run_a_scored_mood_search(
 
 #[test]
 fn a_networked_shot_asks_its_kind_for_a_locked_burst() {
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::weapon::WeaponLock;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::weapon::WeaponLock;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -406,7 +406,7 @@ fn a_networked_shot_asks_its_kind_for_a_locked_burst() {
     // Too far to see the enemy itself, but within the request's range.
     let helper = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
     let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, helper, [100.0, 200.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
@@ -431,7 +431,7 @@ fn a_kill_of_a_playable_enemy_brings_experience_and_skill_points() {
         50,
         None,
         b"Rookie",
-        iron_dunes_logic::player::PlayerType::Human,
+        oxide_hour_logic::player::PlayerType::Human,
         b"Rookie",
         40.0,
         false,
@@ -446,7 +446,7 @@ fn a_kill_of_a_playable_enemy_brings_experience_and_skill_points() {
 
 #[test]
 fn a_unit_shoots_the_mood_target_it_finds_until_it_dies() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     // Ten shots of 10 kill it within the 50 frames; the unit is left idle.
     let (.., result, (health, dead)) =
         run_a_mood_search(b"Picket", PlayerType::Human, b"Picket", 40.0, false);
@@ -464,7 +464,7 @@ fn a_unit_shoots_the_mood_target_it_finds_until_it_dies() {
 
 #[test]
 fn a_turret_turns_to_its_victim_before_it_fires() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     // Turning at once, it fires as the unit without one does.
     let (.., result, (health, dead)) =
         run_a_mood_search(b"QuickGunTower", PlayerType::Human, b"Picket", 40.0, false);
@@ -481,7 +481,7 @@ fn a_turret_turns_to_its_victim_before_it_fires() {
 
 #[test]
 fn a_unit_turns_to_its_victim_before_it_fires() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     for turner in [&b"InPlaceTurner"[..], &b"WideTurner"[..]] {
         // Behind it, the shots wait for the half turn.
         let (.., result, (health, dead)) =
@@ -506,7 +506,7 @@ fn a_unit_turns_to_its_victim_before_it_fires() {
 
 #[test]
 fn a_shell_flies_to_its_victim_and_hurts_it_on_arrival() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     // At 5 a frame, 40 away takes the shell some 8 frames; it has not
     // arrived by frame 5, and has by frame 20.
     let (.., result, (health, _)) = run_a_mood_search_for(
@@ -536,7 +536,7 @@ fn a_shell_flies_to_its_victim_and_hurts_it_on_arrival() {
 
 #[test]
 fn a_missile_flies_to_its_victim_and_hurts_it_on_arrival() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     for unit in [&b"MissileTank"[..], &b"PlaceMissileTank"[..]] {
         let run = |frames| {
             run_a_mood_search_for(
@@ -561,7 +561,7 @@ fn a_missile_flies_to_its_victim_and_hurts_it_on_arrival() {
 
 #[test]
 fn a_missile_diverts_to_a_flare_when_its_victim_has_countermeasures() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let (.., result, (health, dead)) = run_a_mood_search_for(
         60,
         None,
@@ -578,7 +578,7 @@ fn a_missile_diverts_to_a_flare_when_its_victim_has_countermeasures() {
 
 #[test]
 fn a_stream_weapon_fires_again_on_its_stream() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let (.., result, (health, _)) = run_a_mood_search_for(
         40,
         None,
@@ -594,7 +594,7 @@ fn a_stream_weapon_fires_again_on_its_stream() {
 
 #[test]
 fn a_slow_shot_hurts_its_victim_once_it_has_had_time_to_arrive() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let (.., result, (health, _)) = run_a_mood_search_for(
         5,
         None,
@@ -621,7 +621,7 @@ fn a_slow_shot_hurts_its_victim_once_it_has_had_time_to_arrive() {
 
 #[test]
 fn a_stealthed_unit_is_shot_only_once_detected() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let (.., result, (health, dead)) =
         run_a_mood_search(b"BlindPicket", PlayerType::Human, b"Sneak", 40.0, false);
     assert!(result.is_ok(), "{result:?}");
@@ -636,7 +636,7 @@ fn a_stealthed_unit_is_shot_only_once_detected() {
 
 #[test]
 fn a_computers_unit_goes_after_a_victim_out_of_its_range() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     // A computer's unit sees it and walks into range to kill it.
     let (.., result, (health, dead)) = run_a_mood_search_for(
         400,
@@ -667,7 +667,7 @@ fn a_computers_unit_goes_after_a_victim_out_of_its_range() {
 
 #[test]
 fn a_mood_check_comes_at_the_check_rate_and_finds_no_one_out_of_range() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let (next, offset, result) =
         look_for_a_mood_target(b"Picket", PlayerType::Computer, b"Picket", 150.0);
     assert!(result.is_ok(), "{result:?}");
@@ -679,7 +679,7 @@ fn a_mood_check_comes_at_the_check_rate_and_finds_no_one_out_of_range() {
 
 #[test]
 fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
-    use iron_dunes_logic::player::PlayerType;
+    use oxide_hour_logic::player::PlayerType;
     let judged = "attacking a mood target";
     #[track_caller]
     fn err(result: std::io::Result<()>) -> String {
@@ -709,8 +709,8 @@ fn a_mood_search_goes_as_far_as_the_units_abilities_and_the_enemys_kind() {
 
 #[test]
 fn a_hill_blocks_the_line_of_sight_over_the_terrain() {
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_map::height_map::WorldHeightMap;
     let mut data = vec![0; 41 * 41];
     for row in data.chunks_mut(41) {
         row[20] = 100;
@@ -785,13 +785,13 @@ fn an_innate_stealth_stealths_after_its_delay_unless_without_a_black_market() {
 
 #[test]
 fn a_disarming_shot_destroys_a_mine_and_spends_a_round() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -853,7 +853,7 @@ fn a_disarming_shot_destroys_a_mine_and_spends_a_round() {
     let field_mine = data.things.find_index(b"ClearableMine").unwrap();
     let shooter = new_object(&mut list, &mut ctx, sweeper, mine, 0).unwrap();
     let target = new_object(&mut list, &mut ctx, field_mine, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, target, [140.0, 100.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -874,7 +874,7 @@ fn a_disarming_shot_destroys_a_mine_and_spends_a_round() {
     )
     .unwrap();
     let gone = |list: &ObjectList| {
-        list.objects[target].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED != 0
+        list.objects[target].status & oxide_hour_logic::object::OBJECT_STATUS_DESTROYED != 0
     };
     for _ in 0..100 {
         update_objects(&mut list, &mut ctx).unwrap();
@@ -892,12 +892,12 @@ fn a_disarming_shot_destroys_a_mine_and_spends_a_round() {
 
 #[test]
 fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detected() {
-    use iron_dunes_logic::command_button::do_command_button_at_object;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::command_button::do_command_button_at_object;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -947,7 +947,7 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     let truck = data.things.find_index(b"BombTruck").unwrap();
     let tank = data.things.find_index(b"DisguisedTankModel").unwrap();
     let unit = new_object(&mut list, &mut ctx, truck, mine, 0).unwrap();
@@ -959,7 +959,7 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
         partition::update(list, ctx).unwrap();
         update_objects(list, ctx).unwrap();
     };
-    let disguised_bit = iron_dunes_logic::death::status_bit("DISGUISED");
+    let disguised_bit = oxide_hour_logic::death::status_bit("DISGUISED");
     let look = |list: &ObjectList| {
         list.objects[unit]
             .modules
@@ -1033,7 +1033,7 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
         })
         .unwrap();
     assert!(cooled > 0);
-    iron_dunes_logic::stealth::mark_as_detected_by_ability(&mut list, &mut ctx, unit).unwrap();
+    oxide_hour_logic::stealth::mark_as_detected_by_ability(&mut list, &mut ctx, unit).unwrap();
     // The template to look like goes at once (`isDisguised` is false from
     // here), the tank's drawable stays until halfway.
     assert_eq!(look(&list), (None, true, true));
@@ -1069,13 +1069,13 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
 
 #[test]
 fn a_weapon_that_kills_its_firer_kills_it() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1132,8 +1132,8 @@ fn a_weapon_that_kills_its_firer_kills_it() {
     };
     pathfind::new_map(&mut list, &ctx);
     let rookie = data.things.find_index(b"Rookie").unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
-    let health = iron_dunes_logic::body::health;
+    let set_position = oxide_hour_logic::object::set_position;
+    let health = oxide_hour_logic::body::health;
     let mut pairs = Vec::new();
     for (name, y) in [(&b"Bomber"[..], 105.0), (&b"Shooter"[..], 305.0)] {
         let thing = data.things.find_index(name).unwrap();
@@ -1179,9 +1179,9 @@ fn a_weapon_that_kills_its_firer_kills_it() {
 
 #[test]
 fn subdual_damage_disables_a_unit_until_it_heals_away() {
-    use iron_dunes_logic::body::{attempt_damage, health, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::pathfind;
+    use oxide_hour_logic::body::{attempt_damage, health, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::pathfind;
     let Game {
         mut data,
         mut players,
@@ -1224,7 +1224,7 @@ fn subdual_damage_disables_a_unit_until_it_heals_away() {
     pathfind::new_map(&mut list, &ctx);
     let thing = data.things.find_index(b"Subduable").unwrap();
     let made = new_object(&mut list, &mut ctx, thing, player, 0).unwrap();
-    let subdual = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    let subdual = oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|&n| n == "SUBDUAL_MISSILE")
         .unwrap();
@@ -1280,14 +1280,14 @@ fn subdual_damage_disables_a_unit_until_it_heals_away() {
 
 #[test]
 fn a_subdued_missile_is_jammed_and_loses_its_victim() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::body::{attempt_damage, DamageInfo};
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1348,7 +1348,7 @@ fn a_subdued_missile_is_jammed_and_loses_its_victim() {
     let missile = data.things.find_index(b"JammableMissile").unwrap();
     let shooter = new_object(&mut list, &mut ctx, tank, mine, 0).unwrap();
     let victim = new_object(&mut list, &mut ctx, target, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [105.0, 205.0, 0.0]).unwrap();
     set_position(&mut list, &ctx, victim, [185.0, 205.0, 0.0]).unwrap();
     partition::update(&mut list, &mut ctx).unwrap();
@@ -1378,11 +1378,11 @@ fn a_subdued_missile_is_jammed_and_loses_its_victim() {
     }
     let fired = fired.expect("a missile");
     let jammed = 1u128
-        << iron_dunes_data::module::MODEL_CONDITION_NAMES
+        << oxide_hour_data::module::MODEL_CONDITION_NAMES
             .iter()
             .position(|&n| n == "JAMMED")
             .unwrap();
-    let subdual = iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+    let subdual = oxide_hour_data::armor::DAMAGE_TYPE_NAMES
         .iter()
         .position(|&n| n == "SUBDUAL_MISSILE")
         .unwrap();
@@ -1411,14 +1411,14 @@ fn a_subdued_missile_is_jammed_and_loses_its_victim() {
 
 #[test]
 fn enough_blows_close_together_set_off_a_historic_bonus_weapon() {
-    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-    use iron_dunes_logic::body::health;
-    use iron_dunes_logic::frame::update_objects;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::player::Relationship;
-    use iron_dunes_logic::terrain::Terrain;
-    use iron_dunes_logic::{partition, pathfind};
-    use iron_dunes_map::height_map::WorldHeightMap;
+    use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+    use oxide_hour_logic::body::health;
+    use oxide_hour_logic::frame::update_objects;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::player::Relationship;
+    use oxide_hour_logic::terrain::Terrain;
+    use oxide_hour_logic::{partition, pathfind};
+    use oxide_hour_map::height_map::WorldHeightMap;
     let Game {
         mut data,
         mut players,
@@ -1479,7 +1479,7 @@ fn enough_blows_close_together_set_off_a_historic_bonus_weapon() {
     let target = data.things.find_index(b"ShellTarget").unwrap();
     let shooter = new_object(&mut list, &mut ctx, tank, mine, 0).unwrap();
     let victim = new_object(&mut list, &mut ctx, target, theirs, 0).unwrap();
-    let set_position = iron_dunes_logic::object::set_position;
+    let set_position = oxide_hour_logic::object::set_position;
     set_position(&mut list, &ctx, shooter, [105.0, 205.0, 0.0]).unwrap();
     // Straight ahead, as it cannot turn.
     set_position(&mut list, &ctx, victim, [145.0, 205.0, 0.0]).unwrap();

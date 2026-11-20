@@ -16,32 +16,32 @@
 // The transport is the retail-shaped ChinaVehicleTroopCrawler with its
 // eight Redguards; a dummy target stands in for the enemy. The deploying
 // weapon is a zero-damage DEPLOY weapon, as the retail troop crawler's.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::moving::ai_move_to_position;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, AssaultTransport, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::fire_weapon_at_object;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::moving::ai_move_to_position;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, AssaultTransport, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::fire_weapon_at_object;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `NO_MAX_SHOTS_LIMIT`, which attack commands use.
 /// `m_designatedTarget`, if it names an object.
 fn designated(
-    state: &iron_dunes_logic::module::AssaultTransport,
-) -> Option<iron_dunes_logic::object::ObjectId> {
-    (state.designated_target != iron_dunes_logic::object::INVALID_ID)
+    state: &oxide_hour_logic::module::AssaultTransport,
+) -> Option<oxide_hour_logic::object::ObjectId> {
+    (state.designated_target != oxide_hour_logic::object::INVALID_ID)
         .then_some(state.designated_target)
 }
 

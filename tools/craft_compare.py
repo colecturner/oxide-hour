@@ -3,7 +3,7 @@
 
 Compare per-frame full logic CRCs of one replay: the oracle's ("frame CRC"
 lines from tools/craft_oracle.sh) against the port's (the `crc N VALUE`
-lines `iron-dunes-tools replay` prints on stderr with
+lines `oxide-hour-tools replay` prints on stderr with
 IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1 IRON_DUNES_REPLAY_PRINT_CRCS=1, with the
 leading "crc" dropped). Prints the frames both logged, the last frame of
 each, and the first frame whose CRC differs (or "match").

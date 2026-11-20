@@ -1,26 +1,26 @@
 // `AIUpdateInterface::joinTeam` for a computer player's reinforcement: the
 // first other member of the team it can join decides what it does, through
 // `AIPlayer::checkReadyTeams` and a real frame.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::face::ai_face_command;
-use iron_dunes_logic::ai::mood::is_in_attack_state;
-use iron_dunes_logic::ai_player::{new_map, TeamInQueue};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiMachine, AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::face::ai_face_command;
+use oxide_hour_logic::ai::mood::is_in_attack_state;
+use oxide_hour_logic::ai_player::{new_map, TeamInQueue};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiMachine, AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind::{self, ai_module};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::update::{Phase, UpdateRef};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind::{self, ai_module};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::update::{Phase, UpdateRef};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds at 30 logic frames per second.
 const IDLE_COUNTDOWN_DELAY: i32 = 2 * 30;
@@ -152,7 +152,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -368,7 +368,7 @@ fn a_reinforcement_adopts_a_busy_members_goal_position_without_a_goal_object() {
 #[test]
 fn a_reinforcement_adopts_a_busy_members_enter_goal_object() {
     with_game(|list, ctx, _human, computer| {
-        use iron_dunes_logic::ai::moving::ai_enter;
+        use oxide_hour_logic::ai::moving::ai_enter;
 
         let ours = ctx.players.players[computer].default_team.unwrap();
         let pad = spawn(list, ctx, b"HealPad", ours, [900.0, 900.0, 0.0]);
@@ -505,7 +505,7 @@ fn a_sleeping_reinforcement_wakes_when_its_machine_is_cleared() {
         // unit between its idle checks is.
         update_objects(list, ctx).unwrap();
         let module = ai_module(list, reinforcement).expect("an AIUpdateInterface");
-        let at = iron_dunes_logic::update::UpdateRef {
+        let at = oxide_hour_logic::update::UpdateRef {
             object: reinforcement,
             module,
         };

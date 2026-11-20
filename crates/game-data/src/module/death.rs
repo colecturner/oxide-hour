@@ -17,8 +17,8 @@ use crate::fields::{
     parse_acceleration_real, parse_angle_real, parse_angular_velocity_real, parse_audio_event_rts,
     parse_coord3d, parse_duration_real, parse_duration_unsigned_int, parse_velocity_real, Coord3D,
 };
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::ini::{Ini, IniResult, SEPS};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::ini::{Ini, IniResult, SEPS};
 
 /// `FXListDieModuleData`.
 #[derive(Debug, Clone, PartialEq)]

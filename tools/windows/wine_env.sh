@@ -3,7 +3,7 @@
 #
 #   . tools/windows/wine_env.sh
 #   tools/windows/wine_prefix.sh            (once per prefix)
-#   wine "$WIN_RELEASE/iron-dunes-tools.exe" replay some.rep
+#   wine "$WIN_RELEASE/oxide-hour-tools.exe" replay some.rep
 #
 # Environment:
 #   PROTON            Proton install (default: Steam's "Proton 11.0", as

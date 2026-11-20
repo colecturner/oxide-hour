@@ -6,7 +6,7 @@
 //! decisions retail mixes with GUI work. The GUI half becomes
 //! [`LanEvent`]s.
 
-use iron_dunes_formats::game_info::{MAX_SLOTS, PLAYERTEMPLATE_MIN, PLAYERTEMPLATE_OBSERVER};
+use oxide_hour_formats::game_info::{MAX_SLOTS, PLAYERTEMPLATE_MIN, PLAYERTEMPLATE_OBSERVER};
 
 use super::{
     after_separator, c_atoi, split_key, LanApi, LanEvent, LanGameStart, SystemMessage,
@@ -273,7 +273,7 @@ impl LanApi {
                 [b"Host=".as_slice(), &self.host_name].concat(),
                 format!(
                     "NAT={}",
-                    iron_dunes_formats::game_info::FIREWALL_TYPE_SIMPLE
+                    oxide_hour_formats::game_info::FIREWALL_TYPE_SIMPLE
                 )
                 .into_bytes(),
             ];

@@ -2,27 +2,27 @@
 //! queued (`AIUpdateInterface::privateAttackPosition`, `computeAttackPath`
 //! and `AIAttackApproachTargetState`, AIUpdate.cpp/AIStates.cpp).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::chase::ai_attack_position;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::chase::ai_attack_position;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, AttackStage, CommandSource, ModuleState, Turret, TurretState,
 };
-use iron_dunes_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::pathfind::PATHFIND_CELL_SIZE_F;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::object::{new_object, NewObjectContext, ObjectList, INVALID_ID};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::pathfind::PATHFIND_CELL_SIZE_F;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -316,7 +316,7 @@ fn spawn(
 ) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, Some(team), 0).unwrap();
-    iron_dunes_logic::object::set_position(list, ctx, object, pos).unwrap();
+    oxide_hour_logic::object::set_position(list, ctx, object, pos).unwrap();
     object
 }
 
@@ -328,7 +328,7 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMachine {
+fn machine(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiMachine {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai.machine.as_ref().expect("a machine"),
@@ -336,14 +336,14 @@ fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMac
     }
 }
 
-fn attack_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AttackState {
+fn attack_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AttackState {
     match &machine(list, object).state {
         AiStateId::Attack(state) => state,
         other => panic!("not an attack: {other:?}"),
     }
 }
 
-fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = ai_module(list, object);
     match &list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -402,7 +402,7 @@ fn a_contact_weapon_attack_on_a_position_inside_a_building_moves_to_a_pathable_p
         let bomber = spawn(list, ctx, b"Bomber", own, [100.0, 100.0, 0.0]);
         let _hall = spawn(list, ctx, b"Hall", theirs, [300.0, 100.0, 0.0]);
         pathfind::new_map(list, ctx);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let requested = [300.0, 100.0, 0.0];
         let module = ai_module(list, bomber);
         ai_attack_position(
@@ -440,7 +440,7 @@ fn a_victim_lost_after_its_attack_path_was_queued_ends_the_attack() {
         let shooter = spawn(list, ctx, b"Shooter", own, [100.0, 100.0, 0.0]);
         let victim = spawn(list, ctx, b"Victim", theirs, [400.0, 100.0, 0.0]);
         pathfind::new_map(list, ctx);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let module = ai_module(list, shooter);
         ai_attack_object_with_max_shots(
             list,

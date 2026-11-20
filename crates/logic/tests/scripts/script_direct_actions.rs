@@ -2,26 +2,26 @@
 // `EXIT_SPECIFIC_BUILDING` and `UNIT_DESTROY_ALL_CONTAINED`. They dispatch
 // through the real script engine, with objects made by the object factory and
 // containers filled by the ordinary AI enter order.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::{ai_attack_object, ai_attack_object_with_max_shots};
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::destroy::process_destroy_list;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::script_engine;
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
-use iron_dunes_map::script_templates::{action, condition, parameter};
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::{ai_attack_object, ai_attack_object_with_max_shots};
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::destroy::process_destroy_list;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::script_engine;
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use oxide_hour_map::script_templates::{action, condition, parameter};
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `NO_MAX_SHOTS_LIMIT` from `ScriptActions.cpp`.
 const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
@@ -356,7 +356,7 @@ fn script(name: &[u8], actions: Vec<ScriptAction>) -> Script {
 }
 
 fn side(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     name: &str,
     human: bool,
     faction: &str,
@@ -373,7 +373,7 @@ fn side(
 }
 
 fn team(
-    keys: &mut iron_dunes_core::name_key::NameKeyGenerator,
+    keys: &mut oxide_hour_core::name_key::NameKeyGenerator,
     name: &str,
     owner: &str,
     singleton: bool,
@@ -475,7 +475,7 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
     f(&mut list, &mut ctx, &scripts);
 }
 
@@ -544,7 +544,7 @@ fn fill_container(
     building: usize,
     riders: &[usize],
 ) {
-    iron_dunes_logic::partition::update(list, ctx).unwrap();
+    oxide_hour_logic::partition::update(list, ctx).unwrap();
     for &rider in riders {
         let module = ai_module(list, rider);
         ai_enter(list, ctx, rider, module, building, CommandSource::Script).unwrap();
@@ -656,7 +656,7 @@ fn named_attack_team_hunts_the_team_with_no_shot_limit() {
             [140.0, 100.0, 0.0],
         );
         name_object(list, nearer, b"Nearer");
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         // A freshly loaded weapon already has `NO_MAX_SHOTS_LIMIT`, so prove
         // the attack order replaced a real limit rather than leaving the
         // constructor's value alone. This also makes the weapon set, which
@@ -733,7 +733,7 @@ fn attack_order_lifts_the_shot_limit_when_no_weapon_can_hurt_the_victim() {
             [140.0, 100.0, 0.0],
         );
         let impervious = spawn(list, ctx, b"ImperviousTank", enemy, [160.0, 100.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let module = ai_module(list, crusader);
         ai_attack_object_with_max_shots(list, ctx, crusader, module, target, 1, CommandSource::Ai)
             .unwrap();
@@ -781,7 +781,7 @@ fn a_dead_units_attack_order_sets_no_shot_limit() {
             enemy,
             [140.0, 100.0, 0.0],
         );
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         let module = ai_module(list, crusader);
         let limit = |list: &ObjectList| {
             list.objects[crusader].weapon_set.weapons[0]
@@ -840,7 +840,7 @@ fn named_attack_team_with_a_missing_unit_or_team_does_nothing() {
         let own = ctx.players.players[1].default_team.unwrap();
         let crusader = spawn(list, ctx, b"AmericaTankCrusader", own, [100.0, 100.0, 0.0]);
         name_object(list, crusader, b"Crusader");
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
 
         run_scripts(list, ctx, scripts).unwrap();
 

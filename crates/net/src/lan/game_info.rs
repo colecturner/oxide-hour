@@ -8,14 +8,14 @@
 //! `LANGameSlot` and `LANPlayer`.
 //!
 //! The replay-relevant `GameInfo`/`GameSlot` members and the string parser
-//! live in [`iron_dunes_formats::game_info`]. [`LanGameInfo`] wraps that
+//! live in [`oxide_hour_formats::game_info`]. [`LanGameInfo`] wraps that
 //! `GameInfo` and adds the members the formats crate leaves out (`m_inGame`,
 //! `m_inProgress`, `m_gameID`, `m_localIP`) and the LAN-only state.
 //!
 //! Retail reads `TheMapCache`, `TheGlobalData` and `TheGameText` here; this
 //! module takes them as an optional [`MapCache`] and a [`GameInfoConfig`].
 
-use iron_dunes_formats::game_info::{
+use oxide_hour_formats::game_info::{
     parse_ascii_string_to_game_info_with_labels, GameInfo, GameInfoLimits, GameInfoPaths, GameSlot,
     SlotLabels, SlotState, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER, PLAYERTEMPLATE_RANDOM,
 };
@@ -263,7 +263,7 @@ pub fn game_info_to_ascii_string_with(game: &GameInfo, paths: &GameInfoPaths) ->
 }
 
 /// `GameSlot::reset` (`GameInfo.cpp:64-81`). Unlike
-/// `iron_dunes_formats::game_info::GameSlot::reset`, retail's reset leaves
+/// `oxide_hour_formats::game_info::GameSlot::reset`, retail's reset leaves
 /// `m_name` and `m_IP` alone; `enterGame`/`leaveGame` therefore keep stale
 /// names and addresses in closed slots.
 pub fn slot_reset(slot: &mut GameSlot) {
@@ -427,7 +427,7 @@ impl LanGameInfo {
     /// `GameInfo::reset` (`GameInfo.cpp:303-333`). `m_localIP`, the name,
     /// the LAN slot members and the direct-connect flag survive.
     pub fn reset(&mut self, tick_count: u32) {
-        self.info.crc_interval = iron_dunes_formats::game_info::NET_CRC_INTERVAL;
+        self.info.crc_interval = oxide_hour_formats::game_info::NET_CRC_INTERVAL;
         self.in_game = false;
         self.in_progress = false;
         self.game_id = 0;
@@ -739,7 +739,7 @@ impl LanGameInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_formats::game_info::parse_ascii_string_to_game_info;
+    use oxide_hour_formats::game_info::parse_ascii_string_to_game_info;
 
     #[test]
     fn map_directory_drops_the_file_name() {

@@ -26,6 +26,6 @@ pub fn strip(args: Vec<String>) -> Result<(Vec<String>, bool), String> {
         }
     }
     // Fail early on a bad profile rather than in the first file system.
-    iron_dunes_tools::headless::profile_from_env().map_err(|e| e.to_string())?;
+    oxide_hour_tools::headless::profile_from_env().map_err(|e| e.to_string())?;
     Ok((kept, flagged))
 }

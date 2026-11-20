@@ -1,12 +1,12 @@
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::vfs::find_archives;
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::script::{Parameter, Script, ScriptTemplateKeys, THIS_PLAYER};
-use iron_dunes_map::script_templates::{action, condition, parameter};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_data::thing::KIND_OF_NAMES;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::vfs::find_archives;
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::script::{Parameter, Script, ScriptTemplateKeys, THIS_PLAYER};
+use oxide_hour_map::script_templates::{action, condition, parameter};
 use std::io;
 use std::path::Path;
 

@@ -5,7 +5,7 @@
 //! The lobby's `Request*` methods (`LANAPI.cpp`): what the local player
 //! asks of the other lobbies (join, leave, announce, accept, chat, start).
 
-use iron_dunes_formats::game_info::{GameSlot, SlotState, MAX_SLOTS};
+use oxide_hour_formats::game_info::{GameSlot, SlotState, MAX_SLOTS};
 
 use super::{trim_wide, widen, write_capabilities, GameId, LanApi, PendingAction, SystemMessage};
 use crate::lan::game_info::{

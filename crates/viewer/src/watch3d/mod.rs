@@ -34,17 +34,17 @@ use crate::visuals::VisualTextures;
 use crate::world_text::{
     construct_labels, draw_icon_marks, draw_labels, FloatingTexts, IconArt, IconMark, WorldLabel,
 };
-use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::{condition_bit, model_condition};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::player::PlayerType;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
-use iron_dunes_viewer::{player_rgb, Image, MAP_XY_FACTOR};
+use oxide_hour_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::art::{condition_bit, model_condition};
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_logic::partition::CellShroudStatus;
+use oxide_hour_logic::player::PlayerType;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_viewer::{player_rgb, Image, MAP_XY_FACTOR};
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -374,7 +374,7 @@ mod view_region_tests {
 #[cfg(test)]
 mod infantry_light_tests {
     use super::*;
-    use iron_dunes_map::height_map::{GlobalLighting, TerrainLighting};
+    use oxide_hour_map::height_map::{GlobalLighting, TerrainLighting};
 
     /// `updateFixedLightEnvironments` scales infantry's lights by
     /// `m_infantryLightScale[m_timeOfDay]`: the map's time of day picks
@@ -439,7 +439,7 @@ mod water_tests {
     /// the standing water draws through it in both views.
     #[test]
     fn the_standing_waters_sparkle_and_noise_textures_load() {
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
             return;
         };

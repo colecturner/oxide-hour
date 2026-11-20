@@ -2,11 +2,11 @@
 //! tiny skinned glTF file made here: its skeleton, skin, texture and
 //! animation come back through the port's own W3D readers as the client
 //! draws them.
-use iron_dunes_formats::inflate::adler32;
-use iron_dunes_formats::texture;
-use iron_dunes_formats::w3d_anim::read_animations;
-use iron_dunes_formats::w3d_render::read_model_file;
-use iron_dunes_tools::glb_to_w3d::{convert, decode_png, encode_tga, parse_json, Json, Picture};
+use oxide_hour_formats::inflate::adler32;
+use oxide_hour_formats::texture;
+use oxide_hour_formats::w3d_anim::read_animations;
+use oxide_hour_formats::w3d_render::read_model_file;
+use oxide_hour_tools::glb_to_w3d::{convert, decode_png, encode_tga, parse_json, Json, Picture};
 
 /// A PNG of RGB pixels in one stored (uncompressed) deflate block, rows
 /// filtered with `filter` (0 none, 1 sub, 2 up).

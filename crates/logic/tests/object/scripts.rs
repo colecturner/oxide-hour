@@ -6,7 +6,7 @@ use super::*;
 
 #[test]
 fn scripts_run_timers_flags_and_subroutines_in_order() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let is_true = || when(condition::CONDITION_TRUE, Vec::new());
     let start = Script {
         is_one_shot: true,
@@ -141,7 +141,7 @@ fn counters_and_flags_past_the_limit_share_slot_zero() {
     // down from slot 1, so a timer in slot 0 never expires. ShockWave's
     // six-AI defcon6 (sw15craft a3) names 257 counters, and China's
     // "Invasion Alert - Catch0" never fires in retail.
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let mut fill = Vec::new();
     for i in 0..255 {
         let name = format!("C{i}");
@@ -228,7 +228,7 @@ fn counters_and_flags_past_the_limit_share_slot_zero() {
 
 #[test]
 fn script_conditions_ask_of_named_objects_and_players() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let set = |flag: &[u8]| {
         vec![then(
             action::SET_FLAG,
@@ -314,12 +314,12 @@ fn script_conditions_ask_of_named_objects_and_players() {
 
 #[test]
 fn script_actions_set_money_relations_and_lists() {
-    use iron_dunes_map::script_templates::action;
+    use oxide_hour_map::script_templates::action;
     // Scripts run in order, so this asks after the money has changed.
     let credits = script(
         b"Credits",
         vec![when(
-            iron_dunes_map::script_templates::condition::PLAYER_HAS_CREDITS,
+            oxide_hour_map::script_templates::condition::PLAYER_HAS_CREDITS,
             vec![
                 int_parameter(75),
                 int_parameter(2),
@@ -336,7 +336,7 @@ fn script_actions_set_money_relations_and_lists() {
             script(
                 b"Once",
                 vec![when(
-                    iron_dunes_map::script_templates::condition::CONDITION_TRUE,
+                    oxide_hour_map::script_templates::condition::CONDITION_TRUE,
                     Vec::new(),
                 )],
                 vec![
@@ -389,7 +389,7 @@ fn script_actions_set_money_relations_and_lists() {
 
 #[test]
 fn script_actions_set_a_teams_attitude_and_repulsor() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let team = || name_parameter(b"teamPlayer_1");
     let scripts = ScriptList {
         scripts: vec![script(
@@ -416,7 +416,7 @@ fn script_actions_set_a_teams_attitude_and_repulsor() {
                 assert_ne!(o.status & 1 << 9, 0);
                 assert_eq!(
                     last_ai(o).last_command_source,
-                    iron_dunes_logic::module::CommandSource::Script
+                    oxide_hour_logic::module::CommandSource::Script
                 );
             }
         },
@@ -426,7 +426,7 @@ fn script_actions_set_a_teams_attitude_and_repulsor() {
 
 #[test]
 fn script_attack_priority_sets_reach_the_team_and_new_buildability() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let team = || name_parameter(b"teamPlayer_1");
     let set = || name_parameter(b"Set");
     let scripts = ScriptList {
@@ -511,7 +511,7 @@ fn script_attack_priority_sets_reach_the_team_and_new_buildability() {
 
 #[test]
 fn script_actions_freeze_time_and_end_the_game() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let is_true = || vec![when(condition::CONDITION_TRUE, Vec::new())];
     let flag = |name: &[u8]| vec![name_parameter(name), int_parameter(1)];
     // Frozen on the first update, thawed on the next, so a frame takes two.
@@ -579,7 +579,7 @@ fn script_actions_freeze_time_and_end_the_game() {
 
 #[test]
 fn script_actions_give_a_unit_orders_by_name_and_change_its_flags() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let team = || name_parameter(b"teamPlayer_1");
     let scripts = ScriptList {
         scripts: vec![script(
@@ -623,7 +623,7 @@ fn script_actions_give_a_unit_orders_by_name_and_change_its_flags() {
 
 #[test]
 fn a_sequential_script_runs_its_actions_in_turn_and_waits_when_told() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let team = || name_parameter(b"teamPlayer_1");
     let set = |flag: &[u8]| {
         then(
@@ -685,7 +685,7 @@ fn a_sequential_script_runs_its_actions_in_turn_and_waits_when_told() {
 
 #[test]
 fn a_script_buys_a_science_its_player_can_afford() {
-    use iron_dunes_map::script_templates::{action, condition};
+    use oxide_hour_map::script_templates::{action, condition};
     let buy = |science: &[u8]| {
         then(
             action::PLAYER_PURCHASE_SCIENCE,
@@ -745,9 +745,9 @@ fn a_script_buys_a_science_its_player_can_afford() {
 
 #[test]
 fn a_script_launches_the_rocket_and_the_pad_opens() {
-    use iron_dunes_logic::command_button::do_command_button;
-    use iron_dunes_logic::module::CommandSource;
-    use iron_dunes_logic::pathfind;
+    use oxide_hour_logic::command_button::do_command_button;
+    use oxide_hour_logic::module::CommandSource;
+    use oxide_hour_logic::pathfind;
     let Game {
         mut data,
         mut players,
@@ -792,7 +792,7 @@ fn a_script_launches_the_rocket_and_the_pad_opens() {
     let pad = new_object(&mut list, &mut ctx, pad, player, 0).unwrap();
     let button = data.commands.find_button(b"Command_LaunchRocket").unwrap();
     let opening = 1u128
-        << iron_dunes_data::module::MODEL_CONDITION_NAMES
+        << oxide_hour_data::module::MODEL_CONDITION_NAMES
             .iter()
             .position(|&n| n == "DOOR_1_OPENING")
             .unwrap();

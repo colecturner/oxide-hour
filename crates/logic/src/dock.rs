@@ -19,7 +19,7 @@ use crate::partition::boundary_distance_2d;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data, template_mask};
-use iron_dunes_data::module::{DockUpdateModuleData, ModuleData};
+use oxide_hour_data::module::{DockUpdateModuleData, ModuleData};
 use std::io;
 
 /// `DYNAMIC_APPROACH_VECTOR_FLAG`: as many approach positions as dockers.
@@ -257,7 +257,7 @@ pub fn boneless_dock_working_position(
     // Vector3::Normalize.
     let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     let scale = if len2 != 0.0 {
-        iron_dunes_core::fast_math::inv_sqrt(len2)
+        oxide_hour_core::fast_math::inv_sqrt(len2)
     } else {
         1.0
     };
@@ -550,7 +550,7 @@ fn gain_one_box(
 /// `GameLogicRandomValue(-range, range)` with `range` a `Real` passed to
 /// the integer overload, so the offsets are whole `0.4 * PATHFIND_CELL_SIZE_F`
 /// cells in `-4..=4`.
-fn warehouse_twitch(random: &mut iron_dunes_core::random::Random) -> (f32, f32) {
+fn warehouse_twitch(random: &mut oxide_hour_core::random::Random) -> (f32, f32) {
     let range = (0.4 * PATHFIND_CELL_SIZE_F) as i32;
     (
         random.inclusive_i32(-range, range) as f32,
@@ -760,7 +760,7 @@ pub(crate) fn action(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iron_dunes_core::random::Random;
+    use oxide_hour_core::random::Random;
 
     /// `SupplyWarehouseDockUpdate.cpp:102-103`: the two failure-twitch
     /// draws are the integer overload, not `GameLogicRandomValueReal`.

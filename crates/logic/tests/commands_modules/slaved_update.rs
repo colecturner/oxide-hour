@@ -2,21 +2,21 @@
 // The values below come from the planner's original-derived drone data and
 // the stock empty stinger block; the objects go through the real INI and
 // object lifecycle.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::pathfind::{self, ai_module};
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::pathfind::{self, ai_module};
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -190,7 +190,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -310,7 +310,7 @@ fn set_current_victim(list: &mut ObjectList, object: usize, victim: ObjectId) {
     ai.current_victim = victim;
 }
 
-fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMachine {
+fn machine(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiMachine {
     let module = ai_module(list, object).expect("an AI module");
     let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
         unreachable!("an AI module");
@@ -367,7 +367,7 @@ fn set_ai_path(list: &mut ObjectList, object: usize, destination: [f32; 3]) {
     let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state else {
         unreachable!("an AI module");
     };
-    let mut path = iron_dunes_logic::pathfind::path::Path::default();
+    let mut path = oxide_hour_logic::pathfind::path::Path::default();
     path.prepend_node(destination, 0);
     ai.path = Some(path);
 }
@@ -608,7 +608,7 @@ fn a_scout_drone_grants_and_then_loses_drone_spotting() {
 
         // The bonus is cleared at the start of the next update, before the
         // victim is looked at again; with no victim it is not granted back.
-        set_current_victim(list, master, iron_dunes_logic::object::INVALID_ID);
+        set_current_victim(list, master, oxide_hour_logic::object::INVALID_ID);
         // The spotting clear is before the master check, after the
         // seventh-frame gate.
         for _ in 0..8 {
@@ -621,7 +621,7 @@ fn a_scout_drone_grants_and_then_loses_drone_spotting() {
         );
         assert_eq!(
             current_victim(list, master),
-            iron_dunes_logic::object::INVALID_ID
+            oxide_hour_logic::object::INVALID_ID
         );
     });
 }
@@ -680,13 +680,13 @@ fn a_slave_whose_destroyed_master_is_gone_is_disabled_and_idled() {
         );
         enslave(list, drone, master);
         let ai = ai_module(list, drone).unwrap();
-        iron_dunes_logic::ai::moving::ai_move_to_position(
+        oxide_hour_logic::ai::moving::ai_move_to_position(
             list,
             ctx,
             drone,
             ai,
             [200.0, 200.0, 0.0],
-            iron_dunes_logic::module::CommandSource::Ai,
+            oxide_hour_logic::module::CommandSource::Ai,
         )
         .unwrap();
         assert!(!machine(list, drone).state.eq(&AiStateId::Idle));

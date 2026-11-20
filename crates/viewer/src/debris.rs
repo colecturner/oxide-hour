@@ -18,9 +18,9 @@
 
 use crate::animate::{Play, ANIM_MODE_LOOP, ANIM_MODE_MANUAL, ANIM_MODE_ONCE};
 use crate::models::ModelLibrary;
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
 use std::collections::HashMap;
 
 const INITIAL: usize = 0;
@@ -97,7 +97,7 @@ impl DebrisDraws {
             if !in_view || o.contained_by.is_some() {
                 continue;
             }
-            let above = iron_dunes_logic::ai::chase::is_above_terrain(list, ctx, index);
+            let above = oxide_hour_logic::ai::chase::is_above_terrain(list, ctx, index);
             if let Some(f) = d.draw_module(above, library) {
                 fx.push((f, o.position));
             }
@@ -109,7 +109,7 @@ impl DebrisDraws {
 /// `setModelName` and `setAnimNames`: `None` when the model makes no
 /// render object, so `doDrawModule` does nothing.
 fn new_draw(
-    art: &iron_dunes_logic::object::DebrisArt,
+    art: &oxide_hour_logic::object::DebrisArt,
     fs: &mut FileSystem,
     library: &mut ModelLibrary,
 ) -> Option<DebrisDraw> {

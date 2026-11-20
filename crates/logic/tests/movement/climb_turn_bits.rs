@@ -2,7 +2,7 @@
 //! Burton (object 6758), whose climb went one force ulp off retail on
 //! frame 18713 and drifted until its position split on frame 19796.
 
-use iron_dunes_logic::ai::locomotion::{climb_angle_coefficient, climb_turn};
+use oxide_hour_logic::ai::locomotion::{climb_angle_coefficient, climb_turn};
 
 #[test]
 fn the_climb_turn_rounds_the_angle_difference_once() {
@@ -18,7 +18,7 @@ fn the_climb_turn_rounds_the_angle_difference_once() {
     .unwrap();
     assert_eq!(rel.to_bits(), 0xBF20_DCFB);
     let double_rounded =
-        iron_dunes_map::map_object::normalize_angle(desired - f32::from_bits(0xBFDC_33AE)).unwrap();
+        oxide_hour_map::map_object::normalize_angle(desired - f32::from_bits(0xBFDC_33AE)).unwrap();
     assert_eq!(double_rounded.to_bits(), 0xBF20_DCFC);
 }
 

@@ -31,10 +31,10 @@ use crate::object::{
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
 use crate::physics::{is_doing_ground_movement, DISABLED_UNMANNED};
 use crate::terrain::{ground_height, Bridge, Terrain};
-use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_map::map_object::MAP_XY_FACTOR;
+use oxide_hour_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_formats::ini::XferCrc;
+use oxide_hour_map::map_object::MAP_XY_FACTOR;
 use std::io;
 use zone::{ZoneManager, UNINITIALIZED_ZONE};
 
@@ -207,7 +207,7 @@ impl From<Option<usize>> for Link {
 
 /// Saved as the `Option<usize>` it stands for.
 impl crate::sx::Sx for Link {
-    fn sx(&mut self, x: &mut dyn iron_dunes_core::xfer::Xfer) -> std::io::Result<()> {
+    fn sx(&mut self, x: &mut dyn oxide_hour_core::xfer::Xfer) -> std::io::Result<()> {
         let mut at = self.get();
         crate::sx::Sx::sx(&mut at, x)?;
         *self = Self::from(at);
@@ -1144,8 +1144,8 @@ impl Pathfinder {
     ) {
         let half_y = PATHFIND_CELL_SIZE_F / 10.0;
         let (c, s) = (
-            iron_dunes_core::fast_math::x87_cos(obstacle.angle),
-            iron_dunes_core::fast_math::x87_sin(obstacle.angle),
+            oxide_hour_core::fast_math::x87_cos(obstacle.angle),
+            oxide_hour_core::fast_math::x87_sin(obstacle.angle),
         );
         let [x, y, _] = obstacle.position;
         let top_left = [x - x_offset * c - half_y * s, y + half_y * c - x_offset * s];
@@ -1179,15 +1179,15 @@ impl Pathfinder {
         is_fence: bool,
         insert: bool,
     ) -> (Vec<(i32, i32)>, bool) {
-        let c = iron_dunes_core::fast_math::x87_cos(obstacle.angle);
+        let c = oxide_hour_core::fast_math::x87_cos(obstacle.angle);
         let step = PATHFIND_CELL_SIZE_F * 0.5;
         // `classifyFence` (`0x4fa296`-`0x4fa2a7`) and
         // `internal_classifyObjectFootprint` (`0x4fa9fa`-`0x4faa26`) store
         // the cosine but multiply the step by the sine still on the x87
         // stack, which precision control leaves unrounded.
-        let s_step = iron_dunes_core::fast_math::x87_mul_ext(
+        let s_step = oxide_hour_core::fast_math::x87_mul_ext(
             step,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(obstacle.angle).0,
+            oxide_hour_core::fast_math::x87_sin_cos_ext(obstacle.angle).0,
         );
         let (ydx, ydy, xdx, xdy) = (s_step, -c * step, c * step, s_step);
         let steps_x = real_to_int_ceil(2.0 * half_x / step);
@@ -1237,8 +1237,8 @@ impl Pathfinder {
             "BOX" => {
                 let (half_x, half_y) = (obstacle.major_radius, obstacle.minor_radius);
                 let (c, s) = (
-                    iron_dunes_core::fast_math::x87_cos(obstacle.angle),
-                    iron_dunes_core::fast_math::x87_sin(obstacle.angle),
+                    oxide_hour_core::fast_math::x87_cos(obstacle.angle),
+                    oxide_hour_core::fast_math::x87_sin(obstacle.angle),
                 );
                 let top_left = [
                     pos[0] - half_x * c - half_y * s,
@@ -2307,7 +2307,7 @@ fn unsupported(message: &str) -> io::Error {
 mod link_tests {
     use super::Link;
     use crate::sx::Sx;
-    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use oxide_hour_core::xfer::{XferLoad, XferSave};
     use std::io::Cursor;
 
     fn saved<T: Sx>(mut value: T) -> Vec<u8> {

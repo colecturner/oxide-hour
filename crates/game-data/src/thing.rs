@@ -21,8 +21,8 @@ use crate::player_template::VETERANCY_NAMES;
 use crate::radius_decal::SHADOW_NAMES;
 use crate::science::{scan_science, ScienceType};
 use crate::{parse_label, Label};
-use iron_dunes_core::name_key::{NameKey, NAMEKEY_INVALID};
-use iron_dunes_formats::ini::{
+use oxide_hour_core::name_key::{NameKey, NAMEKEY_INVALID};
+use oxide_hour_formats::ini::{
     scan_bool, scan_int, scan_real, FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS,
 };
 use std::collections::BTreeMap;

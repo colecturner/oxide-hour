@@ -10,7 +10,7 @@
 //! the game they run on this thread, so a client drawing that game can
 //! read them back with [`client_trees`].
 
-use iron_dunes_logic::game_logic::Placement;
+use oxide_hour_logic::game_logic::Placement;
 use std::cell::RefCell;
 
 /// An optimized tree as `W3DTreeDraw::reactToTransformChange` hands it to

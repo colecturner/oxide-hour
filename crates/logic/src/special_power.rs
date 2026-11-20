@@ -20,19 +20,19 @@ use crate::player::{AiKind, Player, PlayerType};
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_core::fast_math::{x87_mul_ext, x87_sin_cos_ext};
-use iron_dunes_core::name_key::NameKey;
-use iron_dunes_data::command::COMMAND_OPTION_NAMES;
-use iron_dunes_data::module::{
+use oxide_hour_core::fast_math::{x87_mul_ext, x87_sin_cos_ext};
+use oxide_hour_core::name_key::NameKey;
+use oxide_hour_data::command::COMMAND_OPTION_NAMES;
+use oxide_hour_data::module::{
     CashHackSpecialPowerModuleData, MissileLauncherBuildingUpdateModuleData, ModuleData,
     OclSpecialPowerModuleData, ParticleUplinkCannonUpdateModuleData, SpecialPowerModuleData,
 };
-use iron_dunes_data::ocl::{DeliverPayloadNugget, OclNugget};
-use iron_dunes_data::science::ScienceType;
-use iron_dunes_data::special_power::{
+use oxide_hour_data::ocl::{DeliverPayloadNugget, OclNugget};
+use oxide_hour_data::science::ScienceType;
+use oxide_hour_data::special_power::{
     SpecialPowerStore, SpecialPowerTemplate, SPECIAL_POWER_NAMES,
 };
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use std::f32::consts::TAU;
 use std::io;
 
@@ -285,7 +285,7 @@ pub(crate) fn cash_bounty_on_object_created(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    d: &iron_dunes_data::module::CashBountyPowerModuleData,
+    d: &oxide_hour_data::module::CashBountyPowerModuleData,
 ) -> io::Result<()> {
     let store = ctx.special_powers;
     let science = template(store, &d.power)?.required_science;
@@ -687,10 +687,10 @@ fn create_deliver_payload_at_owner(
         // `dx*(c + 1) - s*dy`, adding 1 to the extended cosine on the x87
         // stack; the sine is stored first (`0x60add7`-`0x60ae59`).
         let side = |radians: f32| {
-            let s = iron_dunes_core::fast_math::x87_sin(radians);
+            let s = oxide_hour_core::fast_math::x87_sin(radians);
             let (_, c) = x87_sin_cos_ext(radians);
-            let c1 = c.add(iron_dunes_core::fast_math::X87Dd::ONE);
-            let c1 = iron_dunes_core::fast_math::x87_round_to_f32(c1.hi, c1.lo);
+            let c1 = c.add(oxide_hour_core::fast_math::X87Dd::ONE);
+            let c1 = oxide_hour_core::fast_math::x87_round_to_f32(c1.hi, c1.lo);
             [dx * c1 - s * dy, dy * c1 + s * dx]
         };
         ccw = side(radians);
@@ -717,7 +717,7 @@ fn create_deliver_payload_at_owner(
             target[1] += x87_mul_ext(radius, s);
         }
         let orient =
-            iron_dunes_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
+            oxide_hour_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
         if nugget.data.dist_to_target > 0.0 {
             let (s, c) = x87_sin_cos_ext(orient);
             start[0] -= x87_mul_ext(nugget.data.dist_to_target, c) * 1.5;
@@ -1199,7 +1199,7 @@ fn create_baikonur_detonation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    data: &iron_dunes_data::module::BaikonurLaunchPowerModuleData,
+    data: &oxide_hour_data::module::BaikonurLaunchPowerModuleData,
     loc: [f32; 3],
 ) -> io::Result<()> {
     let Some(template) = ctx.things.find_index(&data.detonation_object) else {
@@ -2435,7 +2435,7 @@ fn activate_spy_vision_power(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-    d: &iron_dunes_data::module::SpyVisionSpecialPowerModuleData,
+    d: &oxide_hour_data::module::SpyVisionSpecialPowerModuleData,
 ) {
     let mut duration = d.base_duration;
     let contained = crate::ai::group::rider_list(list, ctx, object);
@@ -2652,7 +2652,7 @@ pub(crate) fn ready_for_script(
         return Ok(None);
     };
     let p = &mut ctx.players.players[player];
-    if power.required_science != iron_dunes_data::science::SCIENCE_INVALID
+    if power.required_science != oxide_hour_data::science::SCIENCE_INVALID
         && !p.has_science(power.required_science)
     {
         return Ok(None);

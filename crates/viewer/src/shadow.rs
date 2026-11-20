@@ -24,9 +24,9 @@
 //! only skips work.
 
 use crate::models::{ModelInstance, ModelLibrary, Rows};
-use iron_dunes_formats::w3d_render::RenderMesh;
-use iron_dunes_logic::object::NewObjectContext;
-use iron_dunes_map::height_map::WorldHeightMap;
+use oxide_hour_formats::w3d_render::RenderMesh;
+use oxide_hour_logic::object::NewObjectContext;
+use oxide_hour_map::height_map::WorldHeightMap;
 
 /// `W3D_MESH_FLAG_CAST_SHADOW`.
 const W3D_MESH_FLAG_CAST_SHADOW: u32 = 0x0000_8000;

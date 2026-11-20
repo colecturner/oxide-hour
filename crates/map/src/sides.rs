@@ -5,9 +5,9 @@
 //! `SidesList`: a map's players with their build lists and scripts, and
 //! its teams, read from the `SidesList` chunk and then validated.
 use crate::script::{parse_scripts_chunk, ScriptList, ScriptUserData, MAX_PLAYER_COUNT};
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::chunk::{ChunkInfo, ChunkInput};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::chunk::{ChunkInfo, ChunkInput};
 use std::io;
 
 /// `K_SIDES_DATA_VERSION_2`: adds the teams.

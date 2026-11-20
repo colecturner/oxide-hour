@@ -1,27 +1,27 @@
-use iron_dunes_core::random::Random;
-use iron_dunes_data::coverage::object_coverage;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::ini::engine_ini_crc;
-use iron_dunes_formats::vfs::{FileSystem, Source};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::coverage::object_coverage;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::ini::engine_ini_crc;
+use oxide_hour_formats::vfs::{FileSystem, Source};
 use std::io::{self, Write};
 
 mod pack_cmd;
 
 const USAGE: &str = "\
 Usage:
-  iron-dunes-tools rng <u32 seed> <count up to 1000000>
-  iron-dunes-tools big-list <archive.big>
-  iron-dunes-tools big-read <archive.big> <entry index>
-  iron-dunes-tools vfs-find <game dir> <name> [base game dir]
-  iron-dunes-tools vfs-read <game dir> <name> [base game dir]
-  iron-dunes-tools ini-crc <game dir> [base game dir]
-  iron-dunes-tools object-coverage <game dir> [base game dir]
-  iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
+  oxide-hour-tools rng <u32 seed> <count up to 1000000>
+  oxide-hour-tools big-list <archive.big>
+  oxide-hour-tools big-read <archive.big> <entry index>
+  oxide-hour-tools vfs-find <game dir> <name> [base game dir]
+  oxide-hour-tools vfs-read <game dir> <name> [base game dir]
+  oxide-hour-tools ini-crc <game dir> [base game dir]
+  oxide-hour-tools object-coverage <game dir> [base game dir]
+  oxide-hour-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
       [--save-at <frame>:<file>] [--resume-from <file>]
-  iron-dunes-tools mission-crcs <map path> <frames> [--high-lod] [--difficulty easy|normal|hard] [--general N]
-  iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
-  iron-dunes-tools desync-diff <reportA> <reportB>
-  iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
+  oxide-hour-tools mission-crcs <map path> <frames> [--high-lod] [--difficulty easy|normal|hard] [--general N]
+  oxide-hour-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
+  oxide-hour-tools desync-diff <reportA> <reportB>
+  oxide-hour-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
                            [--profile lan|vpn|bad|lossy|home-wifi] [--net retail|enhanced]
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
                            [--rejoin-replay | --rejoin-bad-snapshot] [--rejoin-hold <s>]
@@ -32,11 +32,11 @@ Usage:
                            [--watchdog <s>] [--mesh | --force-mesh | --no-mesh] [--block <from>><to>[@<s>]]
                            [--leave <p>@<frame>[:quit|exit]]
                            [--report <file>]
-  iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
-  iron-dunes-tools pack <game dir> <out.idpk> [base game dir]
-  iron-dunes-tools pack-check <game dir> <pack.idpk> [base game dir]
-  iron-dunes-tools embed-pack <program> <pack.idpk> <out program>
-  iron-dunes-tools glb-to-w3d <model.glb> <out dir> [name] [scale] [max texture side]
+  oxide-hour-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
+  oxide-hour-tools pack <game dir> <out.idpk> [base game dir]
+  oxide-hour-tools pack-check <game dir> <pack.idpk> [base game dir]
+  oxide-hour-tools embed-pack <program> <pack.idpk> <out program>
+  oxide-hour-tools glb-to-w3d <model.glb> <out dir> [name] [scale] [max texture side]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -116,7 +116,7 @@ committed; nothing converts at build or run time.";
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
     // IRON_DUNES_PROFILE / IRON_DUNES_MOD_DIR lay a mod over the named install.
-    let profile = iron_dunes_tools::headless::profile_from_env()?;
+    let profile = oxide_hour_tools::headless::profile_from_env()?;
     let system = profile.open(std::path::Path::new(&args[1]), base)?;
     for (path, error) in system.skipped() {
         eprintln!("skipped {}: {error}", path.display());
@@ -196,7 +196,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None
             } else {
                 Some(
-                    iron_dunes_formats::vfs::GameProfile::Stock
+                    oxide_hour_formats::vfs::GameProfile::Stock
                         .open(std::path::Path::new(&args[1]), base)?,
                 )
             };
@@ -232,7 +232,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some(s) => s.parse().map_err(|e| format!("max texture: {e}"))?,
                 None => 1024,
             };
-            let report = iron_dunes_tools::glb_to_w3d::run(
+            let report = oxide_hour_tools::glb_to_w3d::run(
                 std::path::Path::new(&args[1]),
                 std::path::Path::new(&args[2]),
                 name,
@@ -264,7 +264,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             writeln!(stdout, "INI CRC\t{:08X}", report.total)?;
         }
         Some("replay") if args.len() >= 2 => {
-            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
             let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
                 .map(std::path::PathBuf::from)
                 .filter(|root| root.join("Maps").is_dir());
@@ -319,14 +319,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 index += 1;
             }
-            let options = iron_dunes_tools::replay::ReplayOptions {
+            let options = oxide_hour_tools::replay::ReplayOptions {
                 frames,
                 user_data_root,
                 crc_dump,
                 rng_log,
                 continue_on_mismatch: false,
             };
-            let summary = iron_dunes_tools::replay::run_replay(
+            let summary = oxide_hour_tools::replay::run_replay(
                 &paths,
                 std::path::Path::new(&args[1]),
                 &options,
@@ -409,14 +409,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     _ => return Err(USAGE.into()),
                 }
             }
-            let options = iron_dunes_tools::headless::SinglePlayerOptions {
+            let options = oxide_hour_tools::headless::SinglePlayerOptions {
                 crc_interval: Some(1),
                 force_fluff_to_prop: !high_lod,
                 map_file_difficulty: difficulty,
                 map_file_general: general,
             };
-            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
-            iron_dunes_logic::dispatch::misc::reset_crc_info(0);
+            let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
+            oxide_hour_logic::dispatch::misc::reset_crc_info(0);
             // IRON_DUNES_MISSION_DUMP=dir:from:until writes the community
             // build's DebugFrame_%06d.txt object CRC lines for those frames,
             // as `replay --crc-dump` does.
@@ -434,33 +434,33 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // IRON_DUNES_MISSION_RNG_LOG=file writes every game-logic random
             // draw, as `replay --rng-log` does, from the start of the game.
             if let Some(path) = std::env::var_os("IRON_DUNES_MISSION_RNG_LOG") {
-                iron_dunes_core::random::install_logic_rng_log(std::fs::File::create(path)?);
-                iron_dunes_core::random::set_logic_rng_frame(0);
+                oxide_hour_core::random::install_logic_rng_log(std::fs::File::create(path)?);
+                oxide_hour_core::random::set_logic_rng_frame(0);
             }
             let mut printed = 0usize;
             let mut out = io::BufWriter::new(&mut stdout);
-            let summary = iron_dunes_tools::headless::run_map_file_game(
+            let summary = oxide_hour_tools::headless::run_map_file_game(
                 &paths,
                 map.as_bytes(),
                 options,
                 |frame| {
-                    use iron_dunes_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
+                    use oxide_hour_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
                     if let Some((dir, from, until)) = &dump {
                         if let Some(debug) = take_crc_debug() {
                             if !debug.lines.is_empty() {
-                                iron_dunes_tools::replay::write_crc_debug_frame(dir, &debug)?;
+                                oxide_hour_tools::replay::write_crc_debug_frame(dir, &debug)?;
                             }
                         }
                         let at = frame.ctx.frame;
                         if at >= *from && at <= *until {
                             let mut debug = CrcDebug::new(at);
                             debug.object_headers =
-                                iron_dunes_tools::replay::crc_object_headers(frame.list, frame.ctx);
+                                oxide_hour_tools::replay::crc_object_headers(frame.list, frame.ctx);
                             debug.partition_cells = true;
                             set_crc_debug(Some(debug));
                         }
                     }
-                    let history = iron_dunes_logic::dispatch::misc::crc_history();
+                    let history = oxide_hour_logic::dispatch::misc::crc_history();
                     for (at, value) in history.iter().skip(printed) {
                         // A solo DEBUG_CRC build logs frames from 1.
                         if *at >= 1 {
@@ -469,12 +469,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     printed = history.len();
                     // Retail tags the next update's draws with the frame before it.
-                    iron_dunes_core::random::set_logic_rng_frame(frame.ctx.frame);
+                    oxide_hour_core::random::set_logic_rng_frame(frame.ctx.frame);
                     Ok(frame.ctx.frame <= frames)
                 },
             )?;
             out.flush()?;
-            iron_dunes_core::random::take_logic_rng_log();
+            oxide_hour_core::random::take_logic_rng_log();
             if let Some((frame, error)) = &summary.stop {
                 eprintln!("stopped\tframe {frame}\t{error}");
             }
@@ -503,7 +503,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some("lan-doctor") => {
-            use iron_dunes_tools::lan_doctor::{run, DoctorOptions, Level};
+            use oxide_hour_tools::lan_doctor::{run, DoctorOptions, Level};
             let mut options = DoctorOptions::default();
             let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
             while let Some(arg) = rest.next() {
@@ -525,7 +525,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some("lan-selftest") => {
-            use iron_dunes_tools::lan_game::{run_two_peer_selftest, SelfTestOptions};
+            use oxide_hour_tools::lan_game::{run_two_peer_selftest, SelfTestOptions};
             let mut test = SelfTestOptions::default();
             let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
             while let Some(arg) = rest.next() {
@@ -543,7 +543,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     test.frames = arg.parse()?;
                 }
             }
-            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
             let started = std::time::Instant::now();
             let [a, b] = run_two_peer_selftest(&paths, &test)?;
             let elapsed = started.elapsed().as_secs_f64();
@@ -577,17 +577,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some("desync-diff") if args.len() == 3 => {
-            use iron_dunes_tools::desync_report::{diff_text, DesyncReport};
+            use oxide_hour_tools::desync_report::{diff_text, DesyncReport};
             let a = DesyncReport::parse(&std::fs::read_to_string(&args[1])?)?;
             let b = DesyncReport::parse(&std::fs::read_to_string(&args[2])?)?;
             write!(stdout, "{}", diff_text(&a, &b))?;
         }
         Some("lan-soak") => {
-            use iron_dunes_net::link_sim::LinkSpec;
-            use iron_dunes_net::profile::NetProfile;
-            use iron_dunes_tools::lan_soak::{report, run_soak, SoakOptions};
+            use oxide_hour_net::link_sim::LinkSpec;
+            use oxide_hour_net::profile::NetProfile;
+            use oxide_hour_tools::lan_soak::{report, run_soak, SoakOptions};
             let link_named = |name: &str| -> Option<LinkSpec> {
-                LinkSpec::preset(name).or_else(|| iron_dunes_tools::lan_game::soak_link(name))
+                LinkSpec::preset(name).or_else(|| oxide_hour_tools::lan_game::soak_link(name))
             };
             let mut soak = SoakOptions::default();
             let mut report_path = None;
@@ -643,7 +643,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--rejoin-stall" => {
                         let value = rest.next().ok_or(USAGE)?;
                         let (secs, bytes) = value.split_once('@').unwrap_or((value, "1000000"));
-                        soak.rejoin_tcp_stall = Some(iron_dunes_net::link_sim::TcpStall {
+                        soak.rejoin_tcp_stall = Some(oxide_hour_net::link_sim::TcpStall {
                             after_bytes: bytes.parse()?,
                             length_ms: (secs.parse::<f64>()? * 1000.0) as u64,
                         });
@@ -680,8 +680,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let (peer, rest_of) = value.split_once('@').ok_or(USAGE)?;
                         let (frame, mode) = rest_of.split_once(':').unwrap_or((rest_of, "quit"));
                         let mode = match mode {
-                            "quit" => iron_dunes_tools::lan_game::LeaveMode::Quit,
-                            "exit" => iron_dunes_tools::lan_game::LeaveMode::Exit,
+                            "quit" => oxide_hour_tools::lan_game::LeaveMode::Quit,
+                            "exit" => oxide_hour_tools::lan_game::LeaveMode::Exit,
                             _ => return Err(USAGE.into()),
                         };
                         soak.leave = Some((peer.parse()?, frame.parse()?, mode));
@@ -711,7 +711,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if !(2..=8).contains(&soak.peers) {
                 return Err("lan-soak: --peers is 2 to 8".into());
             }
-            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
             let result = run_soak(&paths, &soak)?;
             let text = report(&soak, &result);
             write!(stdout, "{text}")?;

@@ -6,11 +6,11 @@
 
 mod ports;
 
-use iron_dunes_formats::game_info::{SlotState, PLAYERTEMPLATE_OBSERVER};
-use iron_dunes_net::lan::api::{
+use oxide_hour_formats::game_info::{SlotState, PLAYERTEMPLATE_OBSERVER};
+use oxide_hour_net::lan::api::{
     LanApi, LanConfig, LanEvent, LanGameStart, LanMenu, LanPreferences,
 };
-use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
+use oxide_hour_net::lan::game_info::{MapCache, MapMetaData};
 
 const DESERT: &[u8] = b"maps\\tournament desert\\tournament desert.map";
 

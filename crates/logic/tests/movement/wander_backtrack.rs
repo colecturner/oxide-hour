@@ -1,21 +1,21 @@
 // `AIWanderState`/`AIPanicState` use EA's compiled `ALLOW_BACKTRACK`: any
 // link, including the one just used, and the machine goal is the waypoint
 // just reached (`reference/ea-AIStates.cpp:3780-3791`, `:3821-3824`).
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::SidesList;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::SidesList;
+use oxide_hour_map::terrain_logic::Waypoint;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -150,7 +150,7 @@ fn wandering_unit(
     set_position(list, ctx, unit, position).unwrap();
     update_objects(list, ctx).unwrap();
     let module = ai_module(list, unit);
-    iron_dunes_logic::ai::wander::ai_wander(
+    oxide_hour_logic::ai::wander::ai_wander(
         list,
         ctx,
         unit,
@@ -266,7 +266,7 @@ fn a_wander_that_moves_on_after_a_temporary_move_keeps_moving() {
         update_objects(list, ctx).unwrap();
         let module = ai_module(list, unit);
         // Not idle, so an AI move to the waypoint is a temporary state.
-        iron_dunes_logic::ai::moving::ai_move_to_position(
+        oxide_hour_logic::ai::moving::ai_move_to_position(
             list,
             ctx,
             unit,

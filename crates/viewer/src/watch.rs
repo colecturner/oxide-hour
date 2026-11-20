@@ -4,9 +4,9 @@
 //! behind its schedule it skips drawing, never logic frames.
 
 use crate::scene::Canvas;
-use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
-use iron_dunes_viewer::{Image, Viewport};
+use oxide_hour_tools::headless::InstallPaths;
+use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
+use oxide_hour_viewer::{Image, Viewport};
 use std::io;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};

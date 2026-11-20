@@ -3,31 +3,31 @@
 //! `GarrisonContain` (`attemptBestFirePointPosition(source, weapon,
 //! targetPos)`), and releases it again when the position is out of range.
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::chase::ai_attack_position;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::art::ArtLibrary;
-use iron_dunes_logic::body::{health, BodyGlobals};
-use iron_dunes_logic::death::status_bit;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::chase::ai_attack_position;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::art::ArtLibrary;
+use oxide_hour_logic::body::{health, BodyGlobals};
+use oxide_hour_logic::death::status_bit;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, AttackStage, AttackState, CommandSource, ModuleState, MoveToState,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::WeaponStatus;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::WeaponStatus;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 use std::cell::RefCell;
 
 const OBJECTS: &str = "\
@@ -321,7 +321,7 @@ where
         art: Some(&art),
     };
     pathfind::new_map(&mut list, &ctx);
-    iron_dunes_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx, own, theirs);
 }
 
@@ -346,21 +346,21 @@ fn ai_module(list: &ObjectList, object: usize) -> usize {
         .expect("an AI module")
 }
 
-fn machine(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiMachine {
+fn machine(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiMachine {
     match &list.objects[object].modules[ai_module(list, object)].state {
         ModuleState::Ai(ai) => ai.machine.as_ref().expect("a machine"),
         _ => unreachable!("an AI module"),
     }
 }
 
-fn attack_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AttackState {
+fn attack_state(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AttackState {
     match &machine(list, object).state {
         AiStateId::Attack(state) => state,
         other => panic!("not an attack: {other:?}"),
     }
 }
 
-fn weapon(list: &ObjectList, object: usize) -> &iron_dunes_logic::weapon::Weapon {
+fn weapon(list: &ObjectList, object: usize) -> &oxide_hour_logic::weapon::Weapon {
     list.objects[object].weapon_set.weapons[0]
         .as_ref()
         .expect("a loaded weapon")
@@ -369,7 +369,7 @@ fn weapon(list: &ObjectList, object: usize) -> &iron_dunes_logic::weapon::Weapon
 fn garrison_points(
     list: &ObjectList,
     building: usize,
-) -> Option<&iron_dunes_logic::contain::GarrisonPoints> {
+) -> Option<&oxide_hour_logic::contain::GarrisonPoints> {
     list.objects[building]
         .modules
         .iter()
@@ -399,7 +399,7 @@ fn close(a: [f32; 3], b: [f32; 3]) -> bool {
 /// Order the GI into the building through the real `AIEnterState` path and
 /// run frames until it is contained.
 fn enter(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, building: usize, rider: usize) {
-    iron_dunes_logic::partition::update(list, ctx).unwrap();
+    oxide_hour_logic::partition::update(list, ctx).unwrap();
     update_objects(list, ctx).unwrap();
     let module = ai_module(list, rider);
     ai_enter(list, ctx, rider, module, building, CommandSource::Script).unwrap();
@@ -672,7 +672,7 @@ fn an_object_victim_still_selects_and_keeps_its_best_fire_point() {
 /// cell.
 #[test]
 fn a_garrisoned_riders_range_is_from_the_closest_free_fire_point() {
-    use iron_dunes_logic::ai::mood::is_able_to_attack_specific_object;
+    use oxide_hour_logic::ai::mood::is_able_to_attack_specific_object;
     with_game(|list, ctx, own, theirs| {
         let bunker = spawn(list, ctx, b"Bunker", own, [100.0, 100.0, 0.0]);
         let gi = spawn(list, ctx, b"GI", own, [110.0, 100.0, 0.0]);
@@ -748,7 +748,7 @@ fn an_attacking_rider_without_a_victim_goes_to_the_point_nearest_its_goal() {
 /// directly.
 #[test]
 fn only_an_enclosing_garrison_masks_its_rider() {
-    use iron_dunes_logic::ai::mood::is_able_to_attack_specific_object;
+    use oxide_hour_logic::ai::mood::is_able_to_attack_specific_object;
     with_game(|list, ctx, own, theirs| {
         let open = spawn(list, ctx, b"OpenBunker", own, [100.0, 100.0, 0.0]);
         let closed = spawn(list, ctx, b"Bunker", own, [400.0, 100.0, 0.0]);

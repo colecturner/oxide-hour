@@ -9,32 +9,32 @@
 // the last two use a real weapon, the constructed `ModuleState`, and
 // `GameLogic`'s frame loop, so `weapon.rs` launch, `frame.rs` update and
 // `projectile.rs` collision dispatch are exercised too.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::module::{ModuleData, NeutronMissileUpdateModuleData};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::missile::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::module::{ModuleData, NeutronMissileUpdateModuleData};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::missile::{
     launch_neutron_missile, neutron_missile_collision, update_neutron_missile, NeutronMissile,
     NeutronMissileState,
 };
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_object;
-use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::frame;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{ModuleKind, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_object;
+use oxide_hour_logic::destroy::{destroy_object, process_destroy_list};
+use oxide_hour_logic::frame;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{ModuleKind, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{Bridge, BridgeInfo, Terrain};
-use iron_dunes_logic::update::UPDATE_SLEEP_NONE;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{Bridge, BridgeInfo, Terrain};
+use oxide_hour_logic::update::UPDATE_SLEEP_NONE;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 // The stock `NeutronMissile` block. Its `HeightDieUpdate`, completion and
 // slow-death modules are not part of this task.
@@ -649,7 +649,7 @@ fn a_missing_launcher_destroys_the_missile_before_launch() {
             "the missile is destroyed"
         );
         assert!(!state.is_armed);
-        assert_eq!(state.launcher, iron_dunes_logic::object::INVALID_ID);
+        assert_eq!(state.launcher, oxide_hour_logic::object::INVALID_ID);
     });
 }
 
@@ -690,7 +690,7 @@ fn a_stock_neutron_weapon_launch_fills_the_module_and_the_frame_loop_flies_it() 
             shooter,
             button(ctx, b"Command_FireNeutronAtObject"),
             target,
-            iron_dunes_logic::module::CommandSource::Script,
+            oxide_hour_logic::module::CommandSource::Script,
         )
         .unwrap();
 
@@ -810,7 +810,7 @@ fn a_physics_neutron_missile_detonates_on_the_ground_through_the_projectile_disp
             shooter,
             button(ctx, b"Command_FireNeutronAtObject"),
             target,
-            iron_dunes_logic::module::CommandSource::Script,
+            oxide_hour_logic::module::CommandSource::Script,
         )
         .unwrap();
 

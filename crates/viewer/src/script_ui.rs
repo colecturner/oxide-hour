@@ -43,11 +43,11 @@
 use crate::hud::{Blend, HudFrame};
 use crate::picking::HeightGrid;
 use crate::view_fx::{FilterDraw, FilterOp, ViewFilters};
-use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
-use iron_dunes_logic::script_engine::ScriptView;
-use iron_dunes_map::script::ScriptAction;
-use iron_dunes_map::script_templates::action;
-use iron_dunes_map::terrain_logic::Waypoint;
+use oxide_hour_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use oxide_hour_logic::script_engine::ScriptView;
+use oxide_hour_map::script::ScriptAction;
+use oxide_hour_map::script_templates::action;
+use oxide_hour_map::terrain_logic::Waypoint;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -405,7 +405,7 @@ pub fn camera_op(
         action::CAMERA_MOD_FREEZE_ANGLE => camera(CameraOp::FreezeAngle),
         // `doRotateCameraTowardObject`: nothing for a unit not there.
         action::CAMERA_LOOK_TOWARD_OBJECT => {
-            let unit = iron_dunes_logic::script_engine::unit_named(list, &string(0))?;
+            let unit = oxide_hour_logic::script_engine::unit_named(list, &string(0))?;
             let o = &list.objects[unit];
             camera(CameraOp::RotateTowardObject {
                 id: o.id,
@@ -425,7 +425,7 @@ pub fn camera_op(
         // `doCameraFollowNamed` and `doCameraTetherNamed`: nothing for a
         // unit not there.
         action::CAMERA_FOLLOW_NAMED | action::CAMERA_TETHER_NAMED => {
-            let unit = iron_dunes_logic::script_engine::unit_named(list, &string(0))?;
+            let unit = oxide_hour_logic::script_engine::unit_named(list, &string(0))?;
             camera(CameraOp::Lock {
                 id: list.objects[unit].id,
                 snap: int(1) != 0,

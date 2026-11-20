@@ -24,10 +24,10 @@ use crate::pathfind::destination::{
 };
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
-use iron_dunes_core::fast_math::{x87_round_to_f32, x87_sin_cos_dd, X87Dd, X87SinCosExt};
-use iron_dunes_data::module::{ModuleData, PhysicsBehaviorModuleData};
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
-use iron_dunes_data::weapon::WeaponTemplate;
+use oxide_hour_core::fast_math::{x87_round_to_f32, x87_sin_cos_dd, X87Dd, X87SinCosExt};
+use oxide_hour_data::module::{ModuleData, PhysicsBehaviorModuleData};
+use oxide_hour_data::thing::{GeometryInfo, GEOMETRY_NAMES};
+use oxide_hour_data::weapon::WeaponTemplate;
 use std::io;
 
 /// `OBJECT_STATUS_PARACHUTING`.
@@ -463,7 +463,7 @@ pub(crate) fn relative_angle_2d(o: &Object, pos: [f32; 3]) -> f32 {
     let inv = 1.0 / dist;
     v = [v[0] * inv, v[1] * inv];
     let c = (dir[0] * v[0] + dir[1] * v[1]).clamp(-1.0, 1.0);
-    let value = iron_dunes_core::fast_math::x87_acos(c);
+    let value = oxide_hour_core::fast_math::x87_acos(c);
     if dir[0] * v[1] - dir[1] * v[0] < 0.0 {
         -value
     } else {
@@ -1046,8 +1046,8 @@ fn check_for_overlap_collision(
                 .expect("a known name")
         };
         let info = crate::body::DamageInfo {
-            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
-            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+            damage_type: name(&oxide_hour_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+            death_type: name(&oxide_hour_data::armor::DEATH_NAMES, "CRUSHED"),
             kill: false,
             source: Some(object),
             amount: 999_999.0,
@@ -1080,8 +1080,8 @@ fn attempt_no_crush_damage(
             .expect("a known name")
     };
     let info = crate::body::DamageInfo {
-        damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
-        death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+        damage_type: name(&oxide_hour_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+        death_type: name(&oxide_hour_data::armor::DEATH_NAMES, "CRUSHED"),
         kill: false,
         source: Some(source),
         amount: 0.0,
@@ -1858,7 +1858,7 @@ pub(crate) fn update(
                     // from pi/2 is the first thing rounded to `Real`, and
                     // the sine of that multiplies the rate before it is
                     // rounded too.
-                    use iron_dunes_core::fast_math::{
+                    use oxide_hour_core::fast_math::{
                         x87_atan2_dd, x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext, X87Dd,
                     };
                     let x = [rotation[0][0], rotation[1][0], rotation[2][0]];
@@ -1900,7 +1900,7 @@ pub(crate) fn update(
                 apply_ypr_damping(p, 0.7);
                 bounce_force = mass * desired_accel_z;
                 if vz < 0.0 {
-                    let yaw = iron_dunes_core::fast_math::x87_atan2(
+                    let yaw = oxide_hour_core::fast_math::x87_atan2(
                         previous_rotation[1][0],
                         previous_rotation[0][0],
                     );
@@ -1935,7 +1935,7 @@ pub(crate) fn update(
         // die modules (a `CreateObjectDie`'s LIKE_EXISTING object) copy
         // that matrix. The update's final write below replaces it either way.
         list.objects[object].rotation = Some(r);
-        let angle = iron_dunes_core::fast_math::x87_atan2(r[1][0], r[0][0]);
+        let angle = oxide_hour_core::fast_math::x87_atan2(r[1][0], r[0][0]);
         set_transform(list, ctx, object, pos, angle)?;
     }
     if bounced
@@ -2033,14 +2033,14 @@ pub(crate) fn update(
         // `handleBounce`'s stunned destruction test, which still saw the
         // upside-down matrix.
         let (c, s) = (bounce_matrix[0][0], bounce_matrix[1][0]);
-        let yaw = iron_dunes_core::fast_math::x87_atan2(s, c);
+        let yaw = oxide_hour_core::fast_math::x87_atan2(s, c);
         rotation = set_angles_yaw_roll(yaw, 0.0);
     }
     if !held {
         // setTransformMatrix with the rotation it had.
         let (c, s) = (rotation[0][0], rotation[1][0]);
         list.objects[object].rotation = Some(rotation);
-        let angle = iron_dunes_core::fast_math::x87_atan2(s, c);
+        let angle = oxide_hour_core::fast_math::x87_atan2(s, c);
         set_transform(list, ctx, object, new_pos, angle)?;
         // `airborneAtEnd` is asked after the transform is set, and caches.
         list.objects[object].altitude_cache.set(Some(end_height));
@@ -2081,11 +2081,11 @@ pub(crate) fn update(
     }
     if let Some(amount) = falling_damage {
         let info = crate::body::DamageInfo {
-            damage_type: iron_dunes_data::armor::DAMAGE_TYPE_NAMES
+            damage_type: oxide_hour_data::armor::DAMAGE_TYPE_NAMES
                 .iter()
                 .position(|&n| n == "FALLING")
                 .expect("the falling damage type"),
-            death_type: iron_dunes_data::armor::DEATH_NAMES
+            death_type: oxide_hour_data::armor::DEATH_NAMES
                 .iter()
                 .position(|&n| n == "SPLATTED")
                 .expect("the splatted death type"),

@@ -6,23 +6,23 @@
 //   a rappeller.
 // - a combat drop with no `RopeName` template is accepted (with no art the
 //   bones are absent, so the drop ends at once and the Chinook flies on).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::deliver::ai_exit;
-use iron_dunes_logic::ai::hunt::{ai_attack_area, ai_attack_team, ai_hunt};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_button::do_command_button_at_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::deliver::ai_exit;
+use oxide_hour_logic::ai::hunt::{ai_attack_area, ai_attack_team, ai_hunt};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_button::do_command_button_at_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiStateId, ChinookFlightStatus, CommandSource, ModuleState};
+use oxide_hour_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 // Deliberately no `Object GenericRope`: the rope template is optional in the
 // original's logic, and its absence must not stop the drop.
@@ -200,8 +200,8 @@ where
         terrain: Some(&terrain),
         art: None,
     };
-    iron_dunes_logic::pathfind::new_map(&mut list, &ctx);
-    iron_dunes_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::pathfind::new_map(&mut list, &ctx);
+    oxide_hour_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx);
 }
 
@@ -408,8 +408,8 @@ fn a_combat_drop_without_a_rope_template_is_accepted_and_ends_idle() {
         let neutral = ctx.players.players[0].default_team;
         let bunker = spawn(list, ctx, b"DropBunker", neutral, [300.0, 200.0, 0.0]);
         let frame = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
-            iron_dunes_logic::pathfind::process_pathfind_queue(list, ctx, 0).unwrap();
-            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            oxide_hour_logic::pathfind::process_pathfind_queue(list, ctx, 0).unwrap();
+            oxide_hour_logic::partition::update(list, ctx).unwrap();
             update_objects(list, ctx).unwrap();
         };
         frame(list, ctx);

@@ -41,8 +41,8 @@ mod media;
 mod w3d_chunks;
 
 use crate::models::{ModelLibrary, Shown, StateRef};
-use iron_dunes_data::thing::ThingFactory;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::thing::ThingFactory;
+use oxide_hour_formats::vfs::FileSystem;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One finding.
@@ -544,7 +544,7 @@ pub fn sweep_ini(fs: &mut FileSystem) -> std::io::Result<IniRefs> {
 /// by kind and class.
 pub fn report(
     fs: &mut FileSystem,
-    data: &mut iron_dunes_data::GameData,
+    data: &mut oxide_hour_data::GameData,
 ) -> std::io::Result<(String, String)> {
     let things = &data.things;
     let mut lines = Vec::new();
@@ -577,12 +577,12 @@ pub fn report(
     Ok((lines.join("\n") + "\n", header + &summary + "\n"))
 }
 
-/// `iron-dunes-viewer asset-sweep [OUT]`: the report to `OUT` (or
+/// `oxide-hour-viewer asset-sweep [OUT]`: the report to `OUT` (or
 /// standard output), the summary to standard error.
 pub fn run(out: Option<&std::path::Path>) -> std::io::Result<()> {
-    let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+    let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
     let mut fs = paths.open_file_system()?;
-    let mut data = iron_dunes_tools::headless::load_game_data(&mut fs)?;
+    let mut data = oxide_hour_tools::headless::load_game_data(&mut fs)?;
     let (lines, summary) = report(&mut fs, &mut data)?;
     match out {
         Some(path) => std::fs::write(path, lines)?,
@@ -642,7 +642,7 @@ mod tests {
     }
 
     fn check(name: &str, fs: &mut FileSystem) {
-        let mut data = iron_dunes_tools::headless::load_game_data(fs).expect("the game data");
+        let mut data = oxide_hour_tools::headless::load_game_data(fs).expect("the game data");
         let (lines, summary) = report(fs, &mut data).expect("the sweep");
         println!("{name}:\n{summary}");
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     #[cfg_attr(debug_assertions, ignore = "the release suite sweeps the assets")]
     fn the_stock_asset_findings_are_the_known_ones() {
-        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+        let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
             eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
@@ -680,13 +680,13 @@ mod tests {
     #[cfg_attr(debug_assertions, ignore = "the release suite sweeps the assets")]
     fn the_shockwave_asset_findings_are_the_known_ones() {
         let (Ok(paths), Some(root)) = (
-            iron_dunes_tools::headless::InstallPaths::from_env(),
+            oxide_hour_tools::headless::InstallPaths::from_env(),
             std::env::var_os("IRON_DUNES_SHOCKWAVE").filter(|v| !v.is_empty()),
         ) else {
             eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_SHOCKWAVE");
             return;
         };
-        let profile = iron_dunes_formats::vfs::GameProfile::detect(root.into());
+        let profile = oxide_hour_formats::vfs::GameProfile::detect(root.into());
         let mut fs = paths
             .with_profile(profile)
             .open_file_system()

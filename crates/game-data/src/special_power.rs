@@ -7,8 +7,8 @@
 //! abilities, read from `SpecialPower` blocks.
 use crate::fields::{parse_audio_event_rts, parse_duration_unsigned_int, LOGICFRAMES_PER_SECOND};
 use crate::science::{scan_science, ScienceStore, ScienceType, SCIENCE_INVALID};
-use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use oxide_hour_core::name_key::NameKeyGenerator;
+use oxide_hour_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
 
 /// `SpecialPowerMaskType::s_bitNameList`, which `Enum` indexes.
 /// `ALLOW_DEMORALIZE` is not defined in either tree.

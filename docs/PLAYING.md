@@ -30,7 +30,7 @@ options instead. `play --list-maps` prints every stock map and marks the
 recommended 1v1 ones.
 
 ```sh
-cargo run --release -p iron-dunes-viewer -- play --map "Tournament Desert" \
+cargo run --release -p oxide-hour-viewer -- play --map "Tournament Desert" \
   --faction FactionChina --difficulty normal
 ```
 
@@ -128,7 +128,7 @@ You need your own installed copy of ShockWave 1.2, which is not included.
 Point the viewer at its directory:
 
 ```sh
-iron-dunes-viewer --mod-dir PATH/TO/ShockWave play
+oxide-hour-viewer --mod-dir PATH/TO/ShockWave play
 ```
 
 A directory holding `Shockwave_Lnchr.dat` is recognised as ShockWave, and
@@ -152,7 +152,7 @@ profile.
 
 ## LAN play
 
-The `iron-dunes-net` crate ports retail's LAN stack: the 0xFADE-obfuscated UDP
+The `oxide-hour-net` crate ports retail's LAN stack: the 0xFADE-obfuscated UDP
 packets, the lobby, lockstep with run-ahead and the logic CRC exchange. The
 viewer's Multiplayer > Network > LAN lobby menus drive it. Each player runs the
 viewer on the same network. The lobby listens on UDP 8086, so allow it through
@@ -199,15 +199,15 @@ Enhanced profile the peers resynchronise: the game pauses behind a
 and loaded, then carries on. It gives up only after three failures in a row.
 
 ```sh
-iron-dunes-viewer play --lan-name Alice            # one machine
-iron-dunes-viewer play --lan-name Bob              # the other
+oxide-hour-viewer play --lan-name Alice            # one machine
+oxide-hour-viewer play --lan-name Bob              # the other
 ```
 
 `--lan-ip ADDR` picks the interface when it is not detected, and
 `--lan-loopback` lets two viewers on one machine find each other, for
 example `--lan-loopback --lan-ip 127.0.0.1 --lan-name A` and
 `--lan-loopback --lan-ip 127.0.0.2 --lan-name B`. Without a display,
-`iron-dunes-tools lan-selftest` runs two bot peers over loopback and checks
+`oxide-hour-tools lan-selftest` runs two bot peers over loopback and checks
 that their CRC histories match; it is also the `lan_two_peer` test.
 
 ## Playing with a friend
@@ -218,11 +218,11 @@ Two players on one home network, each on Linux or Windows, in any mix.
    host refuses a joiner whose simulation source differs. Build it once and
    copy the executables to the other machine, or build the same commit on
    both.
-   - Linux: `cargo build --release -p iron-dunes-viewer -p iron-dunes-tools`
-     gives `target/release/iron-dunes-viewer` and `iron-dunes-tools`.
+   - Linux: `cargo build --release -p oxide-hour-viewer -p oxide-hour-tools`
+     gives `target/release/oxide-hour-viewer` and `oxide-hour-tools`.
    - Windows: cross-build from Linux as in
      [Building for Windows](DEVELOPING.md#building-for-windows) and copy
-     `iron-dunes-viewer.exe` and `iron-dunes-tools.exe` from
+     `oxide-hour-viewer.exe` and `oxide-hour-tools.exe` from
      `target/windows/x86_64-pc-windows-gnu/release/`.
 2. **Use the same game data.** Each player needs their own Zero Hour 1.04
    installation, with the same mod (or none) on both. The viewer reads it
@@ -258,8 +258,8 @@ Two players on one home network, each on Linux or Windows, in any mix.
      `sudo firewall-cmd --add-port=8086/udp --add-port=8088/udp` (add
      `--permanent` to keep it). With ufw:
      `sudo ufw allow 8086/udp && sudo ufw allow 8088/udp`.
-4. **Start the viewer** on both machines with `iron-dunes-viewer play`
-   (`iron-dunes-viewer.exe play` on Windows), then choose Multiplayer and
+4. **Start the viewer** on both machines with `oxide-hour-viewer play`
+   (`oxide-hour-viewer.exe play` on Windows), then choose Multiplayer and
    Network to open the LAN lobby. Type your name in the lobby's name box,
    or pass `--lan-name NAME`. If the lobby shows the wrong address (it
    prints "Your LAN address" when it opens), pass `--lan-ip A.B.C.D`.
@@ -275,7 +275,7 @@ Two players on one home network, each on Linux or Windows, in any mix.
    "Your LAN address" in the host's lobby, or under Local IP on the Direct
    Connect screen) and presses Join.
 7. **Check the network** with `/doctor` typed into the lobby chat. Or, with
-   the viewer closed, run `iron-dunes-tools lan-doctor` (`--listen 10`
+   the viewer closed, run `oxide-hour-tools lan-doctor` (`--listen 10`
    listens longer for the other player's lobby). It lists the machine's
    addresses, checks that UDP 8086 and 8088 are free and that broadcasts
    leave the machine, and prints the firewall command for this system.
@@ -308,7 +308,7 @@ replays (the `LAN_*.rep` copies, or `LastReplay.rep` before you play again),
 and the output of:
 
 ```sh
-iron-dunes-tools desync-diff host_desync_slot0.txt joiner_desync_slot1.txt
+oxide-hour-tools desync-diff host_desync_slot0.txt joiner_desync_slot1.txt
 ```
 
 It names the first object and field whose state differs between the two

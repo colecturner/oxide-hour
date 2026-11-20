@@ -1,10 +1,10 @@
 //! Not in retail: the port's built-in art (the secret unit's model,
 //! animations and textures) resolves through every file system, before
 //! and without the game's files, and parses as the client reads W3D.
-use iron_dunes_formats::texture;
-use iron_dunes_formats::vfs::{FileSystem, Source, BUILTIN};
-use iron_dunes_formats::w3d_anim::read_animations;
-use iron_dunes_formats::w3d_render::read_model_file;
+use oxide_hour_formats::texture;
+use oxide_hour_formats::vfs::{FileSystem, Source, BUILTIN};
+use oxide_hour_formats::w3d_anim::read_animations;
+use oxide_hour_formats::w3d_render::read_model_file;
 use std::path::Path;
 
 fn empty_game() -> FileSystem {

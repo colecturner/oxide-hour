@@ -3,28 +3,28 @@
 //! through the transient `AIGroup` of the current selection
 //! (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp`).
 
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::fields::LOGICFRAMES_PER_SECOND;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::group::group_is_idle;
-use iron_dunes_logic::ai::moving::{ai_follow_path, ai_follow_path_append};
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::orders;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, GuardMode, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::fields::LOGICFRAMES_PER_SECOND;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::group::group_is_idle;
+use oxide_hour_logic::ai::moving::{ai_follow_path, ai_follow_path_append};
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::orders;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{AiState, AiStateId, CommandSource, GuardMode, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_logic::weapon::WeaponLock;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_logic::weapon::WeaponLock;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -251,7 +251,7 @@ where
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
-    iron_dunes_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
+    oxide_hour_logic::ai_player::new_map(&mut list, &mut ctx).unwrap();
     f(&mut list, &mut ctx, human, enemy)
 }
 
@@ -345,8 +345,8 @@ fn stop_orders_idle_and_delays_a_stealth_unit_mood_check_by_one_draw() {
     with_game(|list, ctx, human, _enemy| {
         let stealth = spawn(list, ctx, b"StealthRifleman", human, [40.0, 40.0, 0.0]);
         assert_eq!(
-            list.objects[stealth].status & iron_dunes_logic::death::status_bit("CAN_STEALTH"),
-            iron_dunes_logic::death::status_bit("CAN_STEALTH")
+            list.objects[stealth].status & oxide_hour_logic::death::status_bit("CAN_STEALTH"),
+            oxide_hour_logic::death::status_bit("CAN_STEALTH")
         );
         let id = list.create_team_ai_group(ctx, human);
         // A unit that is not idle stops; `groupIdle` then draws
@@ -386,7 +386,7 @@ fn stop_orders_idle_and_delays_a_stealth_unit_mood_check_by_one_draw() {
 fn a_special_power_stealth_grant_does_not_delay_the_mood_check() {
     with_game(|list, ctx, human, _enemy| {
         let stealth = spawn(list, ctx, b"GpsStealthRifleman", human, [40.0, 40.0, 0.0]);
-        let can_stealth = iron_dunes_logic::death::status_bit("CAN_STEALTH");
+        let can_stealth = oxide_hour_logic::death::status_bit("CAN_STEALTH");
         list.objects[stealth].status |= can_stealth;
         let id = list.create_team_ai_group(ctx, human);
         list.objects[stealth].weapon_set.lock = WeaponLock::NotLocked;
@@ -629,7 +629,7 @@ fn force_attack_keeps_a_same_owner_target() {
 
         // The forced mark persists across updates: `cannot_possibly_attack`
         // checks `ATTACK_CONTINUED_TARGET_FORCED` every frame.
-        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        oxide_hour_logic::frame::update_objects(list, ctx).unwrap();
         assert!(matches!(
             ai_state(list, attacker).machine.as_ref().unwrap().state,
             AiStateId::Attack(_)
@@ -691,7 +691,7 @@ fn evacuate_orders_a_structures_riders_out_from_the_player() {
         // `AIGroup::groupEvacuate` passes `CMD_FROM_PLAYER` to the contain.
         assert_eq!(
             ai_state(list, rider).last_command_source,
-            iron_dunes_logic::module::CommandSource::Player
+            oxide_hour_logic::module::CommandSource::Player
         );
     });
 }

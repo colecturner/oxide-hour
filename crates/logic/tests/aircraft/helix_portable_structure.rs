@@ -2,29 +2,29 @@
 //! its `m_portableStructureID` and the structure rides on top of the
 //! contained list, following the Helix, until it leaves or the Helix dies.
 //! A second portable structure likewise falls back to the transport's list.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
-use iron_dunes_logic::destroy::destroy_object;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{ChinookFlightStatus, CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::ai::moving::ai_enter;
+use oxide_hour_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use oxide_hour_logic::destroy::destroy_object;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{ChinookFlightStatus, CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::properties::{
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::properties::{
     clear_disabled, set_disabled, DISABLED_HELD, DISABLED_SCRIPT_DISABLED, FOREVER,
 };
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -252,7 +252,7 @@ fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
 }
 
 /// The transport-shaped state of the object's Helix contain module.
-fn helix_contain(list: &ObjectList, helix: usize) -> &iron_dunes_logic::contain::TransportContain {
+fn helix_contain(list: &ObjectList, helix: usize) -> &oxide_hour_logic::contain::TransportContain {
     for module in &list.objects[helix].modules {
         if let ModuleState::Transport(contain) = &module.state {
             return contain;
@@ -302,7 +302,7 @@ fn a_helix_designates_a_portable_structure_off_its_contained_list() {
 
 #[test]
 fn a_helix_shows_its_slots_with_extra_slots_and_quiet_helixes_show_none() {
-    use iron_dunes_logic::client::container_pips;
+    use oxide_hour_logic::client::container_pips;
     with_game(|list, ctx, mine| {
         let helix = spawn(list, ctx, b"Helix", mine, [100.0, 100.0, 0.0]);
         assert_eq!(container_pips(list, ctx, helix), Some((5, 0, 0)));

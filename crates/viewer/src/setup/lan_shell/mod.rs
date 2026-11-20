@@ -42,7 +42,7 @@
 //! "Rejoin last game" while a game this viewer died in is still on record.
 //!
 //! Not in retail: typing `/doctor` in the lobby's chat runs the LAN doctor
-//! ([`iron_dunes_tools::lan_doctor`]) into the chat, and a lobby that has
+//! ([`oxide_hour_tools::lan_doctor`]) into the chat, and a lobby that has
 //! heard no game and no player for [`NO_HOST_HINT_AFTER`] names the
 //! firewall ports to open (once per lobby), Wi-Fi isolation, direct
 //! connect and the doctor. `/profile retail` or `/profile enhanced` picks
@@ -73,23 +73,23 @@ pub(crate) mod lan_rejoin;
 use super::{Action, Choice, MapEntry, Screen, Setup, PREVIEW_TEXTURE};
 use crate::hud::ImageRef;
 use crate::wnd::Layout;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::game_info::{
+use oxide_hour_data::GameData;
+use oxide_hour_formats::game_info::{
     SlotLabels, SlotState, MAX_SLOTS, PLAYERTEMPLATE_MIN, PLAYERTEMPLATE_OBSERVER,
 };
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_net::lan::api::{
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
+use oxide_hour_net::lan::api::{
     LanApi, LanConfig, LanEvent, LanGameStart, LanMenu, LanPreferences, SystemMessage,
 };
-use iron_dunes_net::lan::game_info::{
+use oxide_hour_net::lan::game_info::{
     GameInfoConfig, LanGameInfo, LanPlayer, MapCache, MapMetaData,
 };
-use iron_dunes_net::lan::message::{
+use oxide_hour_net::lan::message::{
     ChatType, ReturnType, LAN_MAX_CHAT_LENGTH, LAN_PLAYER_NAME_LENGTH,
 };
-use iron_dunes_net::profile::{Capabilities, CAP_ENHANCED_NET, CAP_REJOIN};
-use iron_dunes_tools::headless::{InstallPaths, LiveFrame, ScenarioSummary, SkirmishGame};
+use oxide_hour_net::profile::{Capabilities, CAP_ENHANCED_NET, CAP_REJOIN};
+use oxide_hour_tools::headless::{InstallPaths, LiveFrame, ScenarioSummary, SkirmishGame};
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};

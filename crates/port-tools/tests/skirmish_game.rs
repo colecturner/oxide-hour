@@ -6,9 +6,9 @@
 //! random factions, colours and start positions, allies each team's
 //! players and makes the other team their enemies.
 
-use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState};
-use iron_dunes_logic::player::Relationship;
-use iron_dunes_tools::headless::{run_skirmish_game, InstallPaths, SkirmishGame};
+use oxide_hour_formats::game_info::{GameInfo, GameSlot, SlotState};
+use oxide_hour_logic::player::Relationship;
+use oxide_hour_tools::headless::{run_skirmish_game, InstallPaths, SkirmishGame};
 use std::path::PathBuf;
 
 fn opt_in_install() -> Option<InstallPaths> {

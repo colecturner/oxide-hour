@@ -7,8 +7,8 @@
 use crate::color::{parse_rgb_color, RgbColor};
 use crate::science::{parse_science_vector, ScienceStore, ScienceType};
 use crate::{parse_label, Label};
-use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{scan_percent_to_real, Ini, IniResult, SEPS};
+use oxide_hour_core::name_key::{NameKey, NameKeyGenerator};
+use oxide_hour_formats::ini::{scan_percent_to_real, Ini, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `TheVeterancyNames`, in `VeterancyLevel` order.

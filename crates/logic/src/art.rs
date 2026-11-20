@@ -20,12 +20,12 @@ use crate::object::{NewObjectContext, ObjectList};
 
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
-use iron_dunes_data::module::{
+use oxide_hour_data::module::{
     ModelConditionInfo, ModuleData, W3DModelDrawModuleData, MODEL_CONDITION_NAMES,
 };
-use iron_dunes_data::thing::WEAPON_SET_NAMES;
-use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Item, MotionChannel, Pivot, W3D_VERSION_3_0};
-use iron_dunes_map::map_object::{MapObject, FLAG_ROAD_POINT1, FLAG_ROAD_POINT2};
+use oxide_hour_data::thing::WEAPON_SET_NAMES;
+use oxide_hour_formats::w3d::{self, HLod, Hierarchy, Item, MotionChannel, Pivot, W3D_VERSION_3_0};
+use oxide_hour_map::map_object::{MapObject, FLAG_ROAD_POINT1, FLAG_ROAD_POINT2};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::rc::Rc;
@@ -44,17 +44,17 @@ pub struct Matrix3D(pub [[f32; 4]; 3]);
 /// `0x6beb67-0x6bebdb`; Y `0x6bebe4 fcos` / `0x6bebe6 fstp dword` /
 /// `0x6bebee fsin`, then `0x6bebf3-0x6bec6f`.  The Z block at
 /// `0x6be9e0-0x6bea3c` stores both trig results to dwords.
-fn sin_x87_cos_f32(angle: f32) -> (iron_dunes_core::fast_math::X87Dd, f32) {
-    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_dd(angle);
+fn sin_x87_cos_f32(angle: f32) -> (oxide_hour_core::fast_math::X87Dd, f32) {
+    let (sin, cos) = oxide_hour_core::fast_math::x87_sin_cos_dd(angle);
     (
         sin.round_to_x87(),
-        iron_dunes_core::fast_math::x87_round_to_f32(cos.hi, cos.lo),
+        oxide_hour_core::fast_math::x87_round_to_f32(cos.hi, cos.lo),
     )
 }
 
-pub(crate) fn mul_x87_f32(value: f32, extended: iron_dunes_core::fast_math::X87Dd) -> f32 {
-    let product = iron_dunes_core::fast_math::X87Dd::from_f64(f64::from(value)).mul(extended);
-    iron_dunes_core::fast_math::x87_round_to_f32(product.hi, product.lo)
+pub(crate) fn mul_x87_f32(value: f32, extended: oxide_hour_core::fast_math::X87Dd) -> f32 {
+    let product = oxide_hour_core::fast_math::X87Dd::from_f64(f64::from(value)).mul(extended);
+    oxide_hour_core::fast_math::x87_round_to_f32(product.hi, product.lo)
 }
 
 impl Matrix3D {
@@ -123,7 +123,7 @@ impl Matrix3D {
     /// pitch and roll drift of a ground vehicle's Z axis does.
     pub fn multiply_retail_x87(a: &Self, b: &Self) -> Self {
         use crate::physics::x87_round_to_reg24;
-        use iron_dunes_core::fast_math::X87Dd;
+        use oxide_hour_core::fast_math::X87Dd;
         let mul = |x: f32, y: f32| x87_round_to_reg24(f64::from(x) * f64::from(y), 0.0);
         let add = |x: f64, y: f64| {
             let sum = X87Dd::from_f64(x).add(X87Dd::from_f64(y));
@@ -331,7 +331,7 @@ impl Matrix3D {
 
     /// `Get_Z_Rotation`: a double `atan2`, rounded to single precision.
     pub fn z_rotation(&self) -> f32 {
-        iron_dunes_core::fast_math::x87_atan2(self.0[1][0], self.0[0][0])
+        oxide_hour_core::fast_math::x87_atan2(self.0[1][0], self.0[0][0])
     }
 }
 
@@ -548,7 +548,7 @@ fn filter_table(index: usize) -> f32 {
         const DEG_TO_RAD: f64 = std::f32::consts::PI as f64 / 180.0;
         let ratio = (index - TABLE.len()) as f32 * (1.0 / 240.0);
         let radians = f64::from(90.0f32 * ratio) * DEG_TO_RAD;
-        1.0 - iron_dunes_core::fast_math::x87_sin(radians as f32)
+        1.0 - oxide_hour_core::fast_math::x87_sin(radians as f32)
     }
 }
 
@@ -798,7 +798,7 @@ fn fast_acos_table() -> &'static [f32; 1024] {
         let mut table = [0.0; 1024];
         for (a, cell) in table.iter_mut().enumerate() {
             let cv = (a as i32 - 512) as f32 * (1.0f32 / 512.0);
-            *cell = iron_dunes_core::fast_math::x87_acos(cv);
+            *cell = oxide_hour_core::fast_math::x87_acos(cv);
         }
         table
     })
@@ -811,7 +811,7 @@ fn fast_sin_table() -> &'static [f32; 1024] {
         let mut table = [0.0; 1024];
         for (a, cell) in table.iter_mut().enumerate() {
             let cv = a as f32 * 2.0f32 * std::f32::consts::PI / 1024.0;
-            *cell = iron_dunes_core::fast_math::x87_sin(cv);
+            *cell = oxide_hour_core::fast_math::x87_sin(cv);
         }
         table
     })
@@ -832,7 +832,7 @@ pub fn fast_sin(val: f32) -> f32 {
 /// `WWMath::Fast_Acos`: `Acos` near the ends, else the table lookup.
 pub fn fast_acos(val: f32) -> f32 {
     if val.abs() > 0.975 {
-        return iron_dunes_core::fast_math::x87_acos(val);
+        return oxide_hour_core::fast_math::x87_acos(val);
     }
     let val = val * 512.0f32;
     let idx0 = float_to_int_floor(val);
@@ -1140,9 +1140,9 @@ pub type MapScorch = ([f32; 3], f32, i32);
 /// return. The keys are found by name, so that none is made here.
 pub fn map_scorches(
     objects: &[MapObject],
-    name_keys: &iron_dunes_core::name_key::NameKeyGenerator,
+    name_keys: &oxide_hour_core::name_key::NameKeyGenerator,
 ) -> Vec<MapScorch> {
-    use iron_dunes_core::dict::DictValue;
+    use oxide_hour_core::dict::DictValue;
     objects
         .iter()
         .filter(|o| o.is_scorch())
@@ -2407,7 +2407,7 @@ pub(crate) fn find_best_info(
 /// value on the Kana replay's angles (`test
 /// x87_sin_cos_matches_the_reference_angles`).
 pub fn sin_cos_x87(angle: f32) -> (f32, f32) {
-    iron_dunes_core::fast_math::x87_sin_cos(angle)
+    oxide_hour_core::fast_math::x87_sin_cos(angle)
 }
 
 /// `Thing::setOrientation`'s rotation: z up, x along the angle (`u`),
@@ -2589,9 +2589,9 @@ mod tests {
 
     #[test]
     fn a_scorch_object_lays_its_radius_and_type_and_others_none() {
-        use iron_dunes_core::dict::{Dict, DictValue};
-        use iron_dunes_core::name_key::NameKeyGenerator;
-        use iron_dunes_map::map_object::MO_SCORCH;
+        use oxide_hour_core::dict::{Dict, DictValue};
+        use oxide_hour_core::name_key::NameKeyGenerator;
+        use oxide_hour_map::map_object::MO_SCORCH;
         let mut keys = NameKeyGenerator::new();
         let mut properties = Dict::default();
         properties.set(keys.name_to_key(b"objectRadius"), DictValue::Real(30.0));

@@ -12,7 +12,7 @@
 use super::{flat, lock, suffixed, App, PickObject};
 use crate::controlbar::Action;
 use crate::radar;
-use iron_dunes_logic::object::ObjectId;
+use oxide_hour_logic::object::ObjectId;
 use std::collections::HashMap;
 use std::time::Instant;
 

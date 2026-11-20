@@ -11,7 +11,7 @@
 //! starts the game; without one nothing is reported. The logic never reads
 //! any of this.
 
-use iron_dunes_formats::game_info::{GameInfo, MAX_SLOTS};
+use oxide_hour_formats::game_info::{GameInfo, MAX_SLOTS};
 use std::cell::RefCell;
 
 /// The `LOAD_PROGRESS_*` stages of `GameLogic.cpp` (`:156-179`).

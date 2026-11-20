@@ -1,36 +1,36 @@
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::fast_math::inv_sqrt;
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::big::Archive;
-use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
-use iron_dunes_formats::vfs::{find_archives, FileSystem};
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
-use iron_dunes_logic::body::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::fast_math::inv_sqrt;
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::big::Archive;
+use oxide_hour_formats::compression::read_chunk_file;
+use oxide_hour_formats::ini::{engine_ini_crc, LoadType};
+use oxide_hour_formats::vfs::{find_archives, FileSystem};
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::art::{time_and_weather, ArtLibrary};
+use oxide_hour_logic::body::{
     attempt_damage, attempt_healing, BodyGlobals, DamageInfo, BODY_RUBBLE,
 };
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::game_logic::{
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::game_logic::{
     add_replay_observer, place_map_objects, Placement, PlacementOptions,
 };
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{set_layer, NewObjectContext, ObjectList, LAYER_WALL};
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind::CellType;
-use iron_dunes_logic::player::{NewGameContext, PlayerList};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::{BridgeInfo, Terrain};
-use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
-use iron_dunes_map::logical::LogicalMap;
-use iron_dunes_map::map_object::{
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::ModuleState;
+use oxide_hour_logic::object::{set_layer, NewObjectContext, ObjectList, LAYER_WALL};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind::CellType;
+use oxide_hour_logic::player::{NewGameContext, PlayerList};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::{BridgeInfo, Terrain};
+use oxide_hour_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
+use oxide_hour_map::logical::LogicalMap;
+use oxide_hour_map::map_object::{
     MapObject, FLAG_BRIDGE_POINT1, FLAG_BRIDGE_POINT2, FLAG_DRAWS_IN_MIRROR,
 };
-use iron_dunes_map::script::ScriptTemplateKeys;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
-use iron_dunes_map::terrain_logic::TerrainLogic;
+use oxide_hour_map::script::ScriptTemplateKeys;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
+use oxide_hour_map::terrain_logic::TerrainLogic;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -689,7 +689,7 @@ End
         list.objects
             .iter()
             .take(5)
-            .map(iron_dunes_logic::body::health)
+            .map(oxide_hour_logic::body::health)
             .collect()
     };
     let (bridge, tower, tank) = (0, 1, 5);
@@ -1139,8 +1139,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let mut random = Random::new(0);
             // IRON_DUNES_SCRIPT_CENSUS=1 names what each map's scripts use.
             if std::env::var_os("IRON_DUNES_SCRIPT_CENSUS").is_some() {
-                use iron_dunes_map::script::{Script, ScriptList};
-                use iron_dunes_map::script_templates::{ACTION_TEMPLATES, CONDITION_TEMPLATES};
+                use oxide_hour_map::script::{Script, ScriptList};
+                use oxide_hour_map::script_templates::{ACTION_TEMPLATES, CONDITION_TEMPLATES};
                 let mut used = std::collections::BTreeSet::new();
                 let mut note = |script: &Script| {
                     let conditions = script.or_conditions.iter().flatten();
@@ -1174,7 +1174,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             // IRON_DUNES_SCRIPTS=1 runs the maps' scripts as well.
             if std::env::var_os("IRON_DUNES_SCRIPTS").is_some() {
                 let sides: Vec<_> = map.sides.sides.iter().map(|s| s.scripts.as_ref()).collect();
-                list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+                list.scripts = Some(oxide_hour_logic::script_engine::new_map(
                     &teams,
                     &mut map.name_keys,
                     &mut random,
@@ -1382,7 +1382,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // The zones of every map.
     assert_eq!((zoned, zones, max_zones), (171, 266_532, 5_255));
     assert!(unknown_zones.is_empty());
-    use iron_dunes_logic::pathfind::CellType;
+    use oxide_hour_logic::pathfind::CellType;
     // fdca5af reclassifies a structure's footprint on each health change,
     // and removing it re-runs the pinched-cell pass, which turns 14 clear
     // cells beside the rubble impassable (`ea-AIPathfind.cpp:4410-4464`).

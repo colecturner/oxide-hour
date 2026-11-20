@@ -9,14 +9,14 @@
 //! save, and a campaign mission. An older save holding a command journal
 //! still resumes by running the journal to its frame.
 
-use iron_dunes_formats::save_game::{MapDirectories, SaveGameInfo};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_tools::bot::{Bot, BotConfig};
-use iron_dunes_tools::headless::{
+use oxide_hour_formats::save_game::{MapDirectories, SaveGameInfo};
+use oxide_hour_logic::object::{NewObjectContext, ObjectList};
+use oxide_hour_tools::bot::{Bot, BotConfig};
+use oxide_hour_tools::headless::{
     run_campaign_game, run_skirmish, CampaignGame, InstallPaths, LiveFrame, ScenarioOptions,
     SkirmishOptions,
 };
-use iron_dunes_tools::save_game::{
+use oxide_hour_tools::save_game::{
     blocks, load_logic, logic_blocks, save_bytes, CampaignBlock, Journal, Resume, SaveGame,
     TacticalView, JOURNAL_BLOCK, PARTITION_BLOCK_STRING, START_BLOCK,
 };
@@ -33,14 +33,14 @@ fn opt_in_install() -> Option<InstallPaths> {
 }
 
 fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
-    iron_dunes_logic::logic_crc::logic_crc(
+    oxide_hour_logic::logic_crc::logic_crc(
         list,
         ctx.weapons,
         ctx.random,
         ctx.players,
         ctx.ai_data,
         &[],
-        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+        &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
     )
 }
 
@@ -301,7 +301,7 @@ fn an_older_journal_save_still_resumes() -> io::Result<()> {
     })?;
     // The blocks framed again as retail frames them.
     let mut state =
-        iron_dunes_formats::save_game::GameState::with_game_state_block(MapDirectories::default());
+        oxide_hour_formats::save_game::GameState::with_game_state_block(MapDirectories::default());
     for (name, payload) in file.expect("the save was made") {
         if name != b"CHUNK_GameState" {
             state.add_snapshot_block(&name, Box::new(Raw(payload)));
@@ -336,8 +336,8 @@ fn an_older_journal_save_still_resumes() -> io::Result<()> {
 /// A block's payload as already transferred.
 struct Raw(Vec<u8>);
 
-impl iron_dunes_core::xfer::Snapshot for Raw {
-    fn xfer(&mut self, xfer: &mut dyn iron_dunes_core::xfer::Xfer) -> io::Result<()> {
+impl oxide_hour_core::xfer::Snapshot for Raw {
+    fn xfer(&mut self, xfer: &mut dyn oxide_hour_core::xfer::Xfer) -> io::Result<()> {
         xfer.xfer_user(&mut self.0)
     }
 }

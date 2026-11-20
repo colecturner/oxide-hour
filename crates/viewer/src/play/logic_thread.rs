@@ -13,7 +13,7 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(super) enum LoadUpdate {
     /// `LoadScreen::init` with the resolved game.
-    Resolved(Box<iron_dunes_formats::game_info::GameInfo>),
+    Resolved(Box<oxide_hour_formats::game_info::GameInfo>),
     /// `LoadScreen::update(percent)`.
     Progress(i32),
 }
@@ -31,8 +31,8 @@ pub(super) struct LoadQueue {
 }
 
 impl LoadQueue {
-    pub(super) fn push(&mut self, event: iron_dunes_tools::load_progress::LoadEvent<'_>) {
-        use iron_dunes_tools::load_progress::{stage, LoadEvent};
+    pub(super) fn push(&mut self, event: oxide_hour_tools::load_progress::LoadEvent<'_>) {
+        use oxide_hour_tools::load_progress::{stage, LoadEvent};
         match event {
             LoadEvent::Progress(p) if p == stage::POST_PARTICLE_INI_LOAD => {
                 // A new start.
@@ -138,14 +138,14 @@ pub(super) const DEBUG_SAVE_LOAD_FRAMES: u32 = 300;
 /// The logic CRC, as the replay check computes it.
 pub(super) fn logic_crc_of(frame: &LiveFrame<'_, '_>) -> u32 {
     let list = &*frame.list;
-    iron_dunes_logic::logic_crc::logic_crc(
+    oxide_hour_logic::logic_crc::logic_crc(
         list,
         frame.ctx.weapons,
         frame.ctx.random,
         frame.ctx.players,
         frame.ctx.ai_data,
         &[],
-        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+        &mut |crc| oxide_hour_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
     )
 }
 
@@ -158,7 +158,7 @@ pub(super) fn debug_save_load_step(
     frame: &mut LiveFrame<'_, '_>,
     shared: &Shared,
     start: &crate::save_play::GameStart,
-    view: Option<iron_dunes_tools::save_game::TacticalView>,
+    view: Option<oxide_hour_tools::save_game::TacticalView>,
     resumed: bool,
 ) -> io::Result<bool> {
     let f = frame.ctx.frame;
@@ -212,9 +212,9 @@ pub(super) fn debug_save_load_step(
 /// ground.
 pub(super) fn tactical_view(
     view: &script_ui::LogicView,
-) -> iron_dunes_tools::save_game::TacticalView {
+) -> oxide_hour_tools::save_game::TacticalView {
     let c = &view.camera;
-    iron_dunes_tools::save_game::TacticalView {
+    oxide_hour_tools::save_game::TacticalView {
         angle: c.angle,
         position: [c.pos[0], c.pos[1], c.ground],
     }
@@ -349,7 +349,7 @@ pub(super) fn run_logic(
     let mut fs = paths.open_file_system()?;
     // A user map's own files (`map.ini`, textures) resolve from the user
     // data's `Maps`.
-    if let Some(root) = iron_dunes_tools::lan_replay::user_data_dir() {
+    if let Some(root) = oxide_hour_tools::lan_replay::user_data_dir() {
         fs.set_user_data_root(root);
     }
     let camera = play_camera_defaults(&mut fs);
@@ -435,7 +435,7 @@ pub(super) fn run_logic(
     let mut radar_watch = (
         crate::audio::eva::Watch::default(),
         crate::audio::eva::Eva::new(Default::default()),
-        iron_dunes_data::audio::MiscAudio::default(),
+        oxide_hour_data::audio::MiscAudio::default(),
     );
     // A loaded save's logic, loaded at the first frame; or an older save's
     // journal, run to its frame with the client's answers given again.
@@ -444,10 +444,10 @@ pub(super) fn run_logic(
     let mut resume = saved
         .as_ref()
         .and_then(|s| s.journal.clone())
-        .map(iron_dunes_tools::save_game::Resume::new);
+        .map(oxide_hour_tools::save_game::Resume::new);
     let journal = resume
         .as_ref()
-        .map(iron_dunes_tools::save_game::JournalState::resumed);
+        .map(oxide_hour_tools::save_game::JournalState::resumed);
     let mut pending_load = saved.as_ref().filter(|s| s.journal.is_none());
     if let Some(r) = &resume {
         eprintln!("load: running the save's journal to frame {}", r.frame());
@@ -494,7 +494,7 @@ pub(super) fn run_logic(
     // played, `MSG_CLEAR_GAME_DATA` ends the game on its score screen.
     let replay = args.replay.as_ref().and_then(|path| {
         let bytes = std::fs::read(path).ok()?;
-        iron_dunes_formats::replay::parse_replay(&bytes).ok()
+        oxide_hour_formats::replay::parse_replay(&bytes).ok()
     });
     let replay_end = replay
         .as_ref()
@@ -536,7 +536,7 @@ pub(super) fn run_logic(
                 .scene
                 .load_water_tracks(&mut fs, &mut loaders.library, frame.map_name);
             {
-                use iron_dunes_tools::load_progress::{stage, update};
+                use oxide_hour_tools::load_progress::{stage, update};
                 // The terrain and the models it needs are the preload; the
                 // start camera comes with them.
                 update(stage::POST_PRELOAD_ASSETS);
@@ -578,7 +578,7 @@ pub(super) fn run_logic(
                 scripts.client_actions = Some(Vec::new());
                 scripts.view = Some(match &journal {
                     Some(journal) => {
-                        let journaled = iron_dunes_tools::save_game::JournalView {
+                        let journaled = oxide_hour_tools::save_game::JournalView {
                             inner: ViewHook(logic_view),
                             state: journal.clone(),
                         };
@@ -620,7 +620,7 @@ pub(super) fn run_logic(
         // where the save's `CHUNK_TacticalView` has it.
         if let Some(save) = pending_load.take() {
             let started_at = frame.ctx.frame;
-            iron_dunes_tools::save_game::load_logic(frame, save)?;
+            oxide_hour_tools::save_game::load_logic(frame, save)?;
             if let (Some(v), Some(tactical)) = (&view, save.view) {
                 let [x, y, _] = tactical.position;
                 v.borrow_mut().place([x, y], tactical.angle);
@@ -659,7 +659,7 @@ pub(super) fn run_logic(
                         list.find(id).map(|i| script_ui::Tracked {
                             pos: list.objects[i].position,
                             orientation: list.objects[i].orientation,
-                            flying: iron_dunes_logic::script_engine::is_flying(list, ctx, i)
+                            flying: oxide_hour_logic::script_engine::is_flying(list, ctx, i)
                                 .unwrap_or(false),
                         })
                     };
@@ -778,7 +778,7 @@ pub(super) fn run_logic(
             // A mission ends only by its scripts: `DEMO_WIN`'s
             // `debugVictory` runs their `VICTORY`.
             eprintln!("debug: instant win at frame {}", frame.ctx.frame);
-            iron_dunes_logic::script_engine::debug_victory(frame.list, frame.ctx)?;
+            oxide_hour_logic::script_engine::debug_victory(frame.list, frame.ctx)?;
         } else if args.debug_kill_enemy == Some(frame.ctx.frame) {
             // The computers resign as quitting players do: each one's own
             // `MSG_SELF_DESTRUCT(transferAssets = false)`.
@@ -827,7 +827,7 @@ pub(super) fn run_logic(
                 list.find(id).map(|i| script_ui::Tracked {
                     pos: list.objects[i].position,
                     orientation: list.objects[i].orientation,
-                    flying: iron_dunes_logic::script_engine::is_flying(list, ctx, i)
+                    flying: oxide_hour_logic::script_engine::is_flying(list, ctx, i)
                         .unwrap_or(false),
                 })
             };
@@ -948,7 +948,7 @@ pub(super) fn run_logic(
         Ok(true)
     };
     {
-        use iron_dunes_tools::kaiju::{kaiju_armed, KaijuGame};
+        use oxide_hour_tools::kaiju::{kaiju_armed, KaijuGame};
         let game = match (
             &args.replay,
             &args.campaign,
@@ -1006,7 +1006,7 @@ pub(super) fn run_replay_seat(
     paths: &InstallPaths,
     path: &Path,
     on_frame: &mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
-) -> io::Result<iron_dunes_tools::headless::ScenarioSummary> {
+) -> io::Result<oxide_hour_tools::headless::ScenarioSummary> {
     run_replay_seat_as(paths, path, None, on_frame)
 }
 
@@ -1016,12 +1016,12 @@ pub(super) fn run_replay_seat_as(
     path: &Path,
     slot: Option<usize>,
     on_frame: &mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
-) -> io::Result<iron_dunes_tools::headless::ScenarioSummary> {
-    use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
+) -> io::Result<oxide_hour_tools::headless::ScenarioSummary> {
+    use oxide_hour_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
     // `run_replay_file` checks the game options against the loaded
     // stores (`readReplayHeader`), so a mod's extra player templates
     // pass; the header's own parse has the stock sizes.
-    let replay = iron_dunes_formats::replay::parse_replay(&std::fs::read(path)?)?;
+    let replay = oxide_hour_formats::replay::parse_replay(&std::fs::read(path)?)?;
     let human_slot = match slot {
         Some(slot) => slot,
         None => usize::try_from(replay.header.local_player_index)
@@ -1061,7 +1061,7 @@ pub(super) fn run_replay_seat_as(
         &mut |_, _, _| Ok(true),
         Some(&mut seat),
     )?;
-    Ok(iron_dunes_tools::headless::ScenarioSummary {
+    Ok(oxide_hour_tools::headless::ScenarioSummary {
         map_name: summary.map_name,
         object_count: 0,
         player_count: 0,
@@ -1073,8 +1073,8 @@ pub(super) fn run_replay_seat_as(
 #[cfg(test)]
 mod load_queue_tests {
     use super::{LoadQueue, LoadUpdate};
-    use iron_dunes_formats::game_info::GameInfo;
-    use iron_dunes_tools::load_progress::{stage, LoadEvent};
+    use oxide_hour_formats::game_info::GameInfo;
+    use oxide_hour_tools::load_progress::{stage, LoadEvent};
 
     fn shown(q: &mut LoadQueue) -> Vec<String> {
         let mut out = Vec::new();

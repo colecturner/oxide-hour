@@ -4,24 +4,24 @@
 //! applies to the primary victim too; only the affects mask is bypassed for
 //! it. The aim delta is the whole circle so the AI fires without turning
 //! away from +X, keeping the cone observable.
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
-use iron_dunes_logic::body::{self, BodyGlobals};
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
-use iron_dunes_logic::object::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::attack::ai_attack_object_with_max_shots;
+use oxide_hour_logic::body::{self, BodyGlobals};
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{CommandSource, ModuleState};
+use oxide_hour_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -119,7 +119,7 @@ where
     let human = players
         .players
         .iter()
-        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .position(|p| p.player_type == oxide_hour_logic::player::PlayerType::Human)
         .expect("a human player");
     let computer = players
         .players
@@ -216,7 +216,7 @@ fn a_directional_weapon_hits_only_the_cone_including_its_primary_victim() {
         let behind = spawn(list, ctx, b"Bystander", theirs, [150.0, 200.0, 0.0]);
         let ahead = spawn(list, ctx, b"Bystander", theirs, [250.0, 200.0, 0.0]);
         let side = spawn(list, ctx, b"Bystander", theirs, [200.0, 320.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -279,7 +279,7 @@ fn a_zero_length_direction_is_outside_the_cone() {
         // leaves it zero, whose dot product is 0, not a NaN that would pass
         // the original's `dot < cos` skip.
         let coincident = spawn(list, ctx, b"Bystander", theirs, [200.0, 200.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,
@@ -321,7 +321,7 @@ fn a_directional_weapon_uses_the_transform_x_axis() {
         let ahead = spawn(list, ctx, b"Bystander", theirs, [200.0, 320.0, 0.0]);
         let behind = spawn(list, ctx, b"Bystander", theirs, [200.0, 180.0, 0.0]);
         let side = spawn(list, ctx, b"Bystander", theirs, [320.0, 260.0, 0.0]);
-        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        oxide_hour_logic::partition::update(list, ctx).unwrap();
         ai_attack_object_with_max_shots(
             list,
             ctx,

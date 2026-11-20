@@ -32,7 +32,7 @@ pub(crate) struct ClientData {
 /// `GameData`'s camera fields from `Data\INI\Default\GameData.ini` and
 /// `Data\INI\GameData.ini`; the retail values if they cannot be read.
 pub(crate) fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
-    let mut data = iron_dunes_data::GameData::default();
+    let mut data = oxide_hour_data::GameData::default();
     let mut loaded = false;
     for name in [
         &b"Data\\INI\\Default\\GameData.ini"[..],
@@ -129,7 +129,7 @@ pub(crate) fn retail_start_view(
     let [x, y] = match building {
         Some(building) => {
             let at = building.position;
-            let distance = |w: &iron_dunes_map::terrain_logic::Waypoint| {
+            let distance = |w: &oxide_hour_map::terrain_logic::Waypoint| {
                 (w.location[0] - at[0]).powi(2) + (w.location[1] - at[1]).powi(2)
             };
             let waypoint = terrain

@@ -1,7 +1,7 @@
-use iron_dunes_data::game_text::{csf_file_name, strip_spaces, GameText, FAILED};
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
+use oxide_hour_data::game_text::{csf_file_name, strip_spaces, GameText, FAILED};
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_formats::vfs::FileSystem;
 use std::path::Path;
 
 fn wide(text: &str) -> Vec<u16> {
@@ -198,13 +198,13 @@ fn loads_a_mods_text_string_file() {
         return;
     };
     let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
-    let mods = [iron_dunes_formats::vfs::ModDir::new(Path::new(&mod_dir))];
+    let mods = [oxide_hour_formats::vfs::ModDir::new(Path::new(&mod_dir))];
     let mut fs =
         FileSystem::open_with_mods(Path::new(&game), &mods, base.as_deref().map(Path::new))
             .unwrap();
     let mut file = Vec::new();
     if fs
-        .copy(iron_dunes_data::game_text::STR_FILE, &mut file)
+        .copy(oxide_hour_data::game_text::STR_FILE, &mut file)
         .unwrap()
         .is_none()
     {

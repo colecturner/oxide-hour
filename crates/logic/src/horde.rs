@@ -15,7 +15,7 @@ use crate::pathfind::ai_module;
 use crate::player::Relationship;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::{controlling_player, template_mask, UpgradeMask};
-use iron_dunes_data::module::{HordeUpdateModuleData, ModuleData};
+use oxide_hour_data::module::{HordeUpdateModuleData, ModuleData};
 use std::io;
 
 /// `WEAPONBONUSCONDITION_HORDE`, `_NATIONALISM` and `_FANATICISM`.

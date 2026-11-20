@@ -86,7 +86,7 @@
 use std::collections::VecDeque;
 use std::io;
 
-use iron_dunes_formats::game_info::{GameInfo, MAX_SLOTS};
+use oxide_hour_formats::game_info::{GameInfo, MAX_SLOTS};
 
 use super::game_info::{compare_no_case, GameInfoConfig, LanGameInfo, LanPlayer, MapCache};
 use super::message::{
@@ -176,7 +176,7 @@ pub struct LanConfig {
     pub bind_ip: Option<u32>,
     /// `TheGlobalData->m_exeCRC`: the build checksum, computed by the caller
     /// (the port hashes the simulation's source, identical across
-    /// platforms; `iron_dunes_tools::lan_game::lan_checksums`).
+    /// platforms; `oxide_hour_tools::lan_game::lan_checksums`).
     pub exe_crc: u32,
     /// `TheGlobalData->m_iniCRC`: the game-content checksum, computed by the
     /// caller (the port folds its non-INI content checks into it).

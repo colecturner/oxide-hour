@@ -5,28 +5,28 @@
 // (`PartitionFilterPossibleToHijack`), then runs an `AIEnterState` for the
 // closest match. A guard without EnterGuard keeps the attack search
 // (AIGuard.cpp, PartitionManager.cpp, ActionManager.cpp).
-use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
-use iron_dunes_data::GameData;
-use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::guard::ai_guard;
-use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
-use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{
+use oxide_hour_core::dict::{Dict, DictValue};
+use oxide_hour_core::random::Random;
+use oxide_hour_data::GameData;
+use oxide_hour_formats::ini::LoadType;
+use oxide_hour_logic::ai::guard::ai_guard;
+use oxide_hour_logic::ai_player::new_map;
+use oxide_hour_logic::body::BodyGlobals;
+use oxide_hour_logic::frame::update_objects;
+use oxide_hour_logic::minefield::MinefieldGlobals;
+use oxide_hour_logic::module::{
     AiStateId, CommandSource, GuardMode, GuardStage, GuardState, GuardTarget, ModuleState,
 };
-use iron_dunes_logic::object::{
+use oxide_hour_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
 };
-use iron_dunes_logic::partition;
-use iron_dunes_logic::pathfind;
-use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
-use iron_dunes_logic::team::TeamFactory;
-use iron_dunes_logic::terrain::Terrain;
-use iron_dunes_map::height_map::WorldHeightMap;
-use iron_dunes_map::sides::{SidesInfo, SidesList};
+use oxide_hour_logic::partition;
+use oxide_hour_logic::pathfind;
+use oxide_hour_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use oxide_hour_logic::team::TeamFactory;
+use oxide_hour_logic::terrain::Terrain;
+use oxide_hour_map::height_map::WorldHeightMap;
+use oxide_hour_map::sides::{SidesInfo, SidesList};
 
 /// `DISABLED_UNMANNED` (bit 5), which `PhysicsBehavior` holds privately.
 const DISABLED_UNMANNED: u32 = 1 << 5;
@@ -359,7 +359,7 @@ fn disable_unmanned(list: &mut ObjectList, object: usize) {
     list.objects[object].disabled_mask |= DISABLED_UNMANNED;
 }
 
-fn ai(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+fn ai(list: &ObjectList, object: usize) -> &oxide_hour_logic::module::AiState {
     let module = pathfind::ai_module(list, object).expect("an AI module");
     let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
         unreachable!("an AI module")

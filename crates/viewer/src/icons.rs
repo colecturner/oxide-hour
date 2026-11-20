@@ -203,15 +203,15 @@ pub struct AmmoPipPlace {
 }
 
 impl AmmoPipPlace {
-    pub fn load(fs: &mut iron_dunes_formats::vfs::FileSystem) -> Self {
-        let mut data = iron_dunes_data::GameData::default();
+    pub fn load(fs: &mut oxide_hour_formats::vfs::FileSystem) -> Self {
+        let mut data = oxide_hour_data::GameData::default();
         for name in [
             &b"Data\\INI\\Default\\GameData.ini"[..],
             b"Data\\INI\\GameData.ini",
         ] {
             let mut bytes = Vec::new();
             if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
-                let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+                let _ = data.load_ini(&bytes, oxide_hour_formats::ini::LoadType::Overwrite, None);
             }
         }
         let g = &data.global_data;

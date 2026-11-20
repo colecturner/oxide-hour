@@ -5,12 +5,12 @@
 
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::{GameInfo, SlotState};
-use iron_dunes_net::command::NetLocalStatus;
-use iron_dunes_net::network::{Network, MSG_FRAME_TICK};
-use iron_dunes_net::profile::NetProfile;
-use iron_dunes_net::stats::StallMeter;
-use iron_dunes_net::transport::Transport;
+use oxide_hour_formats::game_info::{GameInfo, SlotState};
+use oxide_hour_net::command::NetLocalStatus;
+use oxide_hour_net::network::{Network, MSG_FRAME_TICK};
+use oxide_hour_net::profile::NetProfile;
+use oxide_hour_net::stats::StallMeter;
+use oxide_hour_net::transport::Transport;
 
 const LOCALHOST: u32 = 0x7f00_0001;
 
@@ -40,7 +40,7 @@ impl Peer {
     }
 
     fn step(&mut self, now: Duration) {
-        let mut local = vec![iron_dunes_net::command::GameMessage::new(MSG_FRAME_TICK)];
+        let mut local = vec![oxide_hour_net::command::GameMessage::new(MSG_FRAME_TICK)];
         self.net.update(self.frame, &mut local, now);
         if self.net.is_frame_data_ready() {
             let _ = self.net.take_frame_commands();

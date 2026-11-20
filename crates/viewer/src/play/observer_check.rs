@@ -5,9 +5,9 @@
 
 use super::draw_checks::loaders;
 use super::{replay_observer, snapshot};
-use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
-use iron_dunes_tools::headless::{InstallPaths, LiveFrame};
+use oxide_hour_logic::command_list::GameMessage;
+use oxide_hour_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use oxide_hour_tools::headless::{InstallPaths, LiveFrame};
 
 /// The 2v2 corpus replay on Flooded Plains: four players and no observer.
 const REPLAY: &str = "Replays/00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep";
@@ -33,7 +33,7 @@ fn a_replay_observer_lists_the_players_and_can_see_as_one() {
     let mut fs = paths.open_file_system().expect("the game");
     let mut loaders = loaders(&mut fs);
     loaders.replay_selection = Some(None);
-    let info = iron_dunes_formats::replay::parse_replay(&std::fs::read(&replay).expect("replay"))
+    let info = oxide_hour_formats::replay::parse_replay(&std::fs::read(&replay).expect("replay"))
         .expect("a replay")
         .header
         .game_info

@@ -7,7 +7,7 @@
 //! and `OnlineChatColors` blocks. None of them reads the load type; the
 //! original only asserts in debug builds when a map overrides them.
 use crate::color::{make_color, parse_color_int, parse_rgb_color, Color, RgbColor};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniResult, SEPS};
+use oxide_hour_formats::ini::{FieldParser, Ini, IniResult, SEPS};
 
 /// `MultiplayerColorDefinition`.
 #[derive(Debug, Clone, PartialEq)]

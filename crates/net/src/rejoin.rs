@@ -105,7 +105,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use iron_dunes_formats::replay::ReplayArgument;
+use oxide_hour_formats::replay::ReplayArgument;
 
 use crate::command::GameMessage;
 use crate::network::RejoinPoint;
@@ -145,7 +145,7 @@ const REQUEST_SNAPSHOT: u8 = 1;
 /// [`SnapshotOffer::encoding`]: the state's bytes as they are.
 pub const SNAPSHOT_RAW: u8 = 0;
 /// [`SnapshotOffer::encoding`]: a zlib stream of the state's bytes
-/// (`iron_dunes_formats::deflate`).
+/// (`oxide_hour_formats::deflate`).
 pub const SNAPSHOT_ZLIB: u8 = 1;
 
 /// The snapshot a survivor sends after its [`RejoinAccept`].
@@ -183,7 +183,7 @@ impl SnapshotOffer {
     /// is 3.5-7 MB, minutes on a slow link), with the bytes to send. When
     /// compression does not shrink it, the state goes as it is.
     pub fn pack(state: &[u8], crc: u32) -> (SnapshotOffer, Vec<u8>) {
-        let packed = iron_dunes_formats::deflate::zlib_encode(state);
+        let packed = oxide_hour_formats::deflate::zlib_encode(state);
         if packed.len() >= state.len() {
             return (SnapshotOffer::of(state, crc), state.to_vec());
         }
@@ -210,7 +210,7 @@ impl SnapshotOffer {
         }
         let state = match self.encoding {
             SNAPSHOT_RAW => sent.to_vec(),
-            SNAPSHOT_ZLIB => iron_dunes_formats::inflate::zlib_decode(sent, self.raw_len as usize)?,
+            SNAPSHOT_ZLIB => oxide_hour_formats::inflate::zlib_decode(sent, self.raw_len as usize)?,
             other => return Err(invalid(&format!("snapshot encoding {other}"))),
         };
         if state.len() != self.raw_len as usize {
