@@ -435,7 +435,8 @@ impl Tracker {
                     object,
                     event,
                     stealthed_owner,
-                } if audible => {
+                    ..
+                } if audible && !event.is_empty() => {
                     if let Some(index) = list.find(*object) {
                         let at = list.objects[index].position;
                         out.pings

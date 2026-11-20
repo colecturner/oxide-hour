@@ -736,15 +736,20 @@ pub(crate) fn update_detector(
             }
         }
     }
-    // The IR ping, louder when it found someone, for a local player who can
-    // see the detector (`StealthDetectorUpdate.cpp:358-411`); its particle
-    // systems are the client's.
-    let ping = if found_someone {
-        &data.loud_ping_sound
+    // The IR ping, louder when it found someone, and its particle systems
+    // (the bright ping when it found someone, then the beacon), for a local
+    // player who can see the detector (`StealthDetectorUpdate.cpp:358-411`).
+    let (ping, ping_system) = if found_someone {
+        (&data.loud_ping_sound, &data.ir_bright_particle_system)
     } else {
-        &data.ping_sound
+        (&data.ping_sound, &data.ir_particle_system)
     };
-    if !ping.is_empty() {
+    let systems: Vec<Vec<u8>> = [ping_system, &data.ir_beacon_particle_system]
+        .into_iter()
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .collect();
+    if !ping.is_empty() || !systems.is_empty() {
         let o = &list.objects[object];
         let stealthed_owner = (o.status & OBJECT_STATUS_STEALTHED != 0).then_some(mine);
         list.fx_events
@@ -752,6 +757,8 @@ pub(crate) fn update_detector(
                 object: o.id,
                 event: ping.clone(),
                 stealthed_owner,
+                systems,
+                bone: data.ir_particle_system_bone.clone(),
             });
     }
     Ok(data.update_rate)

@@ -3050,6 +3050,44 @@ impl Effects {
                         entry.damage_systems[state].push(sys);
                     }
                 }
+                FxEvent::DetectorPing {
+                    object,
+                    stealthed_owner,
+                    systems,
+                    bone,
+                    ..
+                } => {
+                    // `StealthDetectorUpdate::update`: the IR ping's systems
+                    // only while the detector is not fogged for the local
+                    // player, and while it is stealthed only for its owner;
+                    // made at its pristine bone, attached to it.
+                    // Without a local player (a replay's observer) nothing
+                    // is fogged and no stealthed detector is its own.
+                    let Some(index) = list.find(*object) else {
+                        continue;
+                    };
+                    let player = self.local_player;
+                    if player.is_some_and(|p| fogged_for(list, ctx, index, p))
+                        || stealthed_owner.is_some_and(|owner| Some(owner) != player)
+                    {
+                        continue;
+                    }
+                    let loc = iron_dunes_data::module::FxLocInfo {
+                        is_bone: true,
+                        bone_name: bone.clone(),
+                        random_bone: false,
+                        loc: [-1.66, 5.5, 15.0],
+                    };
+                    let local = self.local_effect_pos(list, ctx, library, animator, index, &loc);
+                    for name in systems {
+                        let Some(system) = self.particles.find(name) else {
+                            continue;
+                        };
+                        let sys = self.particles.create(system);
+                        self.particles.set_position(sys, local);
+                        self.particles.attach(sys, Attach::Object(*object));
+                    }
+                }
                 FxEvent::OclParticles { object, system } => {
                     // `doStuffToObj`: made at once, attached to the
                     // created object, whether or not it is in view.

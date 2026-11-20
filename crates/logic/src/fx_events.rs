@@ -300,10 +300,16 @@ pub enum FxEvent {
     /// `object`: the local player hears it only while the detector is not
     /// shrouded for them and, when the detector is stealthed
     /// (`stealthed_owner` its controlling player), only as its owner.
+    /// The same check gates its IR particle systems (`systems`: the
+    /// bright or plain ping, then the beacon, as named), made at the
+    /// detector's pristine `bone` (or `{-1.66, 5.5, 15}`) and attached to
+    /// it; `event` is empty without a ping sound.
     DetectorPing {
         object: ObjectId,
         event: Vec<u8>,
         stealthed_owner: Option<usize>,
+        systems: Vec<Vec<u8>>,
+        bone: Vec<u8>,
     },
     /// `SpecialPowerModule::aboutToDoSpecialPower`: a special power of
     /// `power_type` (a [`SPECIAL_POWER_NAMES`] index) triggered by an
