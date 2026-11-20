@@ -13411,6 +13411,40 @@ markers draw retail's models.
      - Tests: crates/port-tools/tests/kaiju.rs (13), plus the cameo and sound tests
        (need the install). Corpus replays are unchanged.
 
+531. Projected decals, missing textures and the surface alpha mode follow retail
+     (forkCL79).
+
+     - Decal shadows (objects and trees) and radius cursors sample only the top
+       mip level, clamped. Retail's `W3DProjectedShadowManager` turns mip mapping
+       off (`Set_Mip_Mapping(FILTER_TYPE_NONE)`, W3DProjectedShadow.cpp 1508-1511,
+       1626-1629, 1771-1774, 1958-1961). The port sampled them with the particle
+       sampler, whose coarse levels of `shadow.dds` have grey edges, so a far
+       shadow darkened its whole square. `Decal::top_mip` (set by
+       `visuals::queue_decal`) selects a sampler clamped to level 0; scorches,
+       tracks, roads, shore waves and streaks keep their mips.
+     - A texture with no file is retail's `MissingTexture` (`Apply_Missing_Texture`):
+       every texel `0x7FFF00FF`, half-transparent magenta (`models::MISSING_TEXEL`,
+       a 1x1 texture). Before, such models, particles and decals were drawn white.
+       Files that exist but do not decode stay untextured and logged.
+     - The window's surface alpha mode is `Opaque` whenever the driver offers it, as
+       a D3D8 swap chain presents, instead of whichever mode the driver lists first.
+     - Tests: `a_projected_decal_samples_its_textures_top_level_through_its_own_group`,
+       `a_texture_no_file_gives_is_retails_missing_texture`,
+       `the_window_presents_opaque_whenever_the_driver_offers_it`.
+
+532. The group ground path search checks the line to the goal cell by cell
+     (forkPERF15; port-only, results identical).
+
+     - `findGroundPath` walks the line from each popped cell to the goal with
+       `iterateCellsAlongLine` and stops at the first cell already listed or too
+       narrow, as retail does. The port had collected the whole line into a `Vec`
+       first, costing the full line length (hundreds of cells on an 8-player map)
+       plus an allocation per pop. `find_ground_path_unmemoized` now steps a
+       `LineWalk` and examines each place as reached. Cells, order and results are
+       unchanged; every-frame CRC counts and md5s are identical on 28 replays.
+     - x1-twilight-ffa8: worst frame 74 ms to 31 ms, frames over 33 ms 12 to 0;
+       c4-twilight-ffa8: worst 56 ms to 39 ms, frames over 33 ms 8 to 2.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
