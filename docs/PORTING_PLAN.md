@@ -1384,6 +1384,18 @@ pass (3,545 debug), the 10 corpus replays are unchanged, the matrix has 62 runs
 without a stop plus the known Hovercraft map error. The crafted sweep (200
 replays) is identical to the baseline.
 
+1.0.0 final candidate (c139; LAN15 and AUDIT1, notes 533-534): the LAN disconnect
+handling is checked against retail's `DisconnectManager` (screen after 5 s stuck,
+a dead peer removed 60 s later, a vote at once) with two new tests, and `lan-soak`
+takes `--map` and reports how long the disconnect screen was up. The audit of
+"not ported" stops found none reachable in a normal skirmish or LAN game (every
+template placed, every special power fired, every multiplayer map script
+action); a stop that does happen now writes `crashes/stop-*.txt` and shows a red
+"THE GAME HAS STOPPED" banner (Esc closes). Release notes and TESTING.md say so.
+Gate: 3,567 release tests pass (3,549 debug), the 10 corpus replays are unchanged,
+the matrix has 62 runs without a stop plus the known Hovercraft map error. The
+crafted sweep (200 replays) is identical to the baseline.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
