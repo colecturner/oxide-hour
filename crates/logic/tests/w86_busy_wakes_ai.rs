@@ -251,3 +251,47 @@ fn unpacking_clears_the_ai_sleep_and_wakes_the_update() {
         assert_eq!(update.next_call_frame(), ctx.frame);
     });
 }
+
+/// `privateBusy` clears the machine first (`AIStateMachine::clear`), whose
+/// `internalClear` forgets the goal object and position
+/// (`reference/ea-StateMachine.cpp:333-338`) and drops the goal path
+/// (`reference/ea-AIStates.cpp:1025-1035`). A Saboteur that approached a
+/// helicopter and started unpacking under it must not head back for it
+/// when a construction later moves it in a temporary `AI_MOVE_TO`, whose
+/// `onEnter` prefers the machine's goal object (sw23craft g5, frame 18120).
+#[test]
+fn unpacking_forgets_the_machines_goal() {
+    with_game(|list, ctx, human| {
+        let unit = spawn(list, ctx, b"TestUnpacker", human, [200.0, 200.0, 0.0]);
+        let target = spawn(list, ctx, b"TestTarget", human, [250.0, 200.0, 0.0]);
+        do_special_power_at_object(list, ctx, unit, b"TestUnpack", target)
+            .expect("the special power is admitted");
+        let module = ai_module(list, unit);
+        let target_id = list.objects[target].id;
+        if let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state {
+            let machine = state.machine.as_mut().expect("a machine");
+            machine.goal_object = target_id;
+            machine.goal_position = [250.0, 200.0, 0.0];
+            machine.goal_path = vec![[250.0, 200.0, 0.0]];
+        }
+
+        let mut unpacking = false;
+        for _ in 0..50 {
+            update_objects(list, ctx).unwrap();
+            if ability(list, unit).packing == PackingState::Unpacking {
+                unpacking = true;
+                break;
+            }
+        }
+        assert!(unpacking, "the ability started unpacking");
+
+        let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        let machine = state.machine.as_ref().expect("a machine");
+        assert_eq!(machine.state, AiStateId::Busy);
+        assert_eq!(machine.goal_object, iron_dunes_logic::object::INVALID_ID);
+        assert_eq!(machine.goal_position, [0.0; 3]);
+        assert!(machine.goal_path.is_empty());
+    });
+}

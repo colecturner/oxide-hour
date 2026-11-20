@@ -4747,6 +4747,14 @@ pub(crate) fn ai_busy(
     state.last_command_source = source;
     {
         let machine = state.machine.as_mut().expect("a machine");
+        // `AIStateMachine::clear`: `internalClear` forgets the goal object
+        // and position (`reference/ea-StateMachine.cpp:333-338`), and the
+        // goal path goes (`reference/ea-AIStates.cpp:1025-1035`). A unit
+        // unpacking for a special ability so no longer heads for its
+        // target when something later moves it in a temporary state.
+        machine.goal_object = INVALID_ID;
+        machine.goal_position = [0.0; 3];
+        machine.goal_path.clear();
         // `StateMachine::internalSetState` stops any state-machine sleep.
         machine.sleep_till = 0;
         machine.state = AiStateId::Busy;
