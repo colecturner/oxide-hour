@@ -13136,6 +13136,62 @@ markers draw retail's models.
        and ShockWave Hard and Easy 7/7 to each mission's end or frame 30000 (was 3000).
      - Test: `stealth_last_module_detected.rs`.
 
+517. An incomplete packaged program stops with an explicit message instead of
+     falling back to an installation. Port-only behaviour (the packaging is the
+     port's own). Patch: forkPKG1.patch (abb42bd4).
+
+     - A user copied the c130 Windows package to a PC on a USB stick and the copy
+       was cut short. The program itself ran, but with the pack's tail gone no pack
+       was found, install discovery found the installed Zero Hour, and the game
+       silently ran the stock profile instead of the pack's ShockWave.
+     - `vfs::executable_image_end` finds where a PE or 64-bit ELF program's own
+       bytes end; `vfs::find_truncated_pack` reports a program with no valid tail
+       whose image is followed (past up to 4 KiB of zero padding) by `IDPK`: where
+       the pack starts, the file's length and, when the header survived, the least
+       length a whole copy has.
+     - With no pack found and no profile, mod directory or `IRON_DUNES_INSTALL`
+       named, the viewer prints and shows "THIS PROGRAM'S GAME CONTENT IS
+       INCOMPLETE" with the sizes, and does not search for an installation.
+       `-nopack` programs are unchanged. docs/TESTING.md says to compare size or
+       SHA256SUMS and eject USB sticks.
+     - Tests: `a_program_whose_pack_was_cut_short_is_found_with_its_whole_length`,
+       `a_cut_short_copy_of_a_packaged_program_is_found`,
+       `a_cut_short_program_says_it_is_incomplete_with_its_sizes`.
+
+518. The standing water draws through `m_trapezoidWaterPixelShader`'s sparkle and
+     noise pass, in the game and the replay view (client only; no checksum
+     moves). Patch: forkCL69.patch (b8d4e33d).
+
+     - Retail's `WaterRenderObjClass::drawTrapezoidWater` uses a ps.1.1 shader:
+       water texture times colour, plus `WaterSurfaceBubbles` times `Noise0000`
+       (noise on the camera-space position taken back to the world, scaled by
+       1/16, moved by `m_riverVOrigin`), times the shroud. Without both textures
+       the old path draws.
+     - `watch3d` (replay viewer, `tools/compare_retail.sh`) drew a flat grey-blue
+       placeholder; it now draws the same water, its ripple set from the logic
+       frame. This was CL68's lead 1: Tournament A's open sea is (19,49,66)
+       against retail's (19,48,66), was (85,98,109). s7 12000 SSIM 0.927 to 0.949.
+     - Test: `the_standing_waters_sparkle_and_noise_textures_load` (install).
+
+519. A full airfield greys its plane build buttons, and low power no longer says
+     "insufficient funds" (client only; found in the first real Windows playtest).
+     Patch: forkCL70.patch (76d7a824).
+
+     - `ControlBar::getCommandAvailability` greys a `UNIT_BUILD` button for
+       `CANMAKE_PARKING_PLACES_FULL`, from `ProductionUpdate::canQueueCreateUnit`.
+       The port checked queue, prerequisites and money but not parking, so the
+       button looked live and did nothing. `production::parking_places_full` now
+       holds that gate, shared by `queue_create_unit` and the availability check.
+       Not modelled: `canMakeUnit`'s early OK for a special-power construction
+       button.
+     - `Eva::message_should_play` applied the low-power test to messages 0 and 1,
+       so any low-power player heard "insufficient funds" (it outranks low power).
+       Retail's `s_shouldPlayFuncs` (Eva.cpp) and the 1.04 table at 0x54ddb8 have
+       `shouldPlayLowPower` at index 0 only. Remaining lead: the port never flags
+       INSUFFICIENTFUNDS itself on a refused build.
+     - Tests: `a_full_airfield_greys_its_jet_build_button`,
+       `low_power_never_says_insufficient_funds`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
