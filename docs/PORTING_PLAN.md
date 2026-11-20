@@ -123,6 +123,17 @@ Each batch of changes adds an entry here: what it ported, the notes it added
 and its gate results. Older entries, from the first BIG reader to the 1.0.0
 release, are in [archive/progress-log.md](archive/progress-log.md).
 
+Save fix and rename (c142-c143): a load resets each player's academy stats, as
+retail's load starts a new game (note 535; the score screen's tips counted the
+receiving game). The project is renamed Oxide Hour, version 1.1.0: crates
+`oxide-hour-*`, settings `OXIDE_HOUR_*` (the old `IRON_DUNES_*` names still
+work), settings folder `oxide-hour` (an `iron-dunes` folder is copied on first
+start). Save chunk names and the LAN build identity prefix keep the old name.
+Gate: 3,571 release tests pass (3,553 debug), and with the install 3,247 logic,
+tools, net and viewer tests pass; the 10 corpus replays are unchanged, the
+matrix has 62 runs without a stop plus the known Hovercraft map error, and the
+crafted sweep (200 replays) is identical to the baseline.
+
 Cleanup (c140-c141): the docs became guides (compatibility notes split into
 topic files under `compatibility/` with a number index, this plan's old log
 moved to the archive, a short README with `PLAYING.md` and `DEVELOPING.md`). The
