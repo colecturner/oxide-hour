@@ -1310,6 +1310,30 @@ debug), the 10 corpus replays are unchanged, the matrix has 62 runs without a
 stop plus the known Hovercraft map error. The crafted sweep (200 replays) is
 unchanged.
 
+c133 (CL71, CL72; notes 520-521): the playtest's draw bugs. A rider its
+container shows (the Overlord's Gattling cannon, propaganda tower and bunker, the
+Sentinel's upper cannon) is drawn on the container, as W3DDependencyModelDraw
+does (note 520). A SMUD particle system is a smudge and draws no particles, which
+removes the Microwave Tank's white squares (note 521). Client only, so no
+checksum moves. The crafted sweep (200 replays) is unchanged.
+
+c134 (CL74-CL78; notes 522-526): more from the first playtest. The General's
+promotion buttons and the special-power shortcut buttons show name, description
+and cost tooltips (522). A second game drew the previous game's textures, since
+the renderer's sprite and decal bind groups were keyed by a per-game texture
+number and never dropped: square shadows, a Guard blob and white blocky
+explosions are fixed, and the water sparkle groups are forgotten with them (523).
+A fire-weapon button that takes a position or an object tests NEED_TARGET_POS
+first, as GUICommandTranslator does, so about 40 ShockWave ground attacks and the
+Sentry Drone scanner fire at the ground clicked (524). The Particle Uplink
+Cannon's connector bone is searched across all its models and falls back to the
+cannon's position, so its beams no longer cross the map (525). The game starts in
+borderless fullscreen as retail does, `-win` or `--windowed` asks for a window
+and Alt+Enter switches and is remembered (526, port-only). Client only, so no
+checksum moves. Gate: 3,548 release tests pass (3,530 debug), the 10 corpus
+replays are unchanged, the matrix has 62 runs without a stop plus the known
+Hovercraft map error. The crafted sweep (200 replays) is unchanged.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
