@@ -11,7 +11,7 @@
 // `skirmish_headless_gate.rs` is included as a module so these runs use the
 // gate's real INI, map, sides, script and object-placement path. Its
 // standalone `#[test]` skips itself here through `CARGO_CRATE_NAME`.
-#[path = "skirmish_headless_gate.rs"]
+#[path = "../skirmish_headless_gate.rs"]
 mod gate;
 
 use gate::{RunMode, SetupReport};
