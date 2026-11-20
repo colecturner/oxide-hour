@@ -1296,6 +1296,20 @@ corpus replays are unchanged, the matrix has 62 runs without a stop plus the
 known Hovercraft map error. The crafted sweep (200 replays) is unchanged except
 sw23craft g5, 18121 to match.
 
+c132 (PKG1, CL69, CL70; notes 517-519): the first playtest on a real Windows PC
+and the bugs it found. A packaged program whose copy was cut short (a USB
+stick) used to find no pack and silently play the installed stock game; it now
+stops with a message giving its size against a whole copy's (port-only, note
+517). A full airfield greys its plane build buttons as retail's
+getCommandAvailability does, and low power no longer says "insufficient funds"
+(only EVA message 0 uses the low-power test; note 519). The standing water
+draws through retail's sparkle and noise pixel shader, in the game and the
+replay view (note 518; Tournament A beach SSIM 0.927 to 0.949). Client and
+packaging only, so no checksum moves. Gate: 3,536 release tests pass (3,520
+debug), the 10 corpus replays are unchanged, the matrix has 62 runs without a
+stop plus the known Hovercraft map error. The crafted sweep (200 replays) is
+unchanged.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
