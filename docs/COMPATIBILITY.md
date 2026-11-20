@@ -13222,6 +13222,89 @@ markers draw retail's models.
        black tree-shadow squares are a separate open issue (not reproduced here).
      - Test: `particles::tests::a_smudge_system_draws_nothing_and_loads_no_texture`.
 
+522. The general's promotion buttons and the special-power shortcut buttons show
+     a tooltip with name, description and cost, as retail (client only). Patch:
+     forkCL74.patch (2551bb6c).
+
+     - `ControlBar::setControlCommand` gives every command button with a
+       TextLabel or a science `commandButtonTooltip` `showBuildTooltipLayout`.
+       The port gave neither the purchase window's science buttons nor the
+       shortcut buttons a tooltip, in stock and ShockWave alike.
+     - A science button shows `ScienceStore::getNameAndDescription` (the first
+       level the player lacks, else the last) and `TOOLTIP:ScienceCost` when the
+       purchase cost is above 0. A shortcut button shows the purchase button's
+       ConflictingLabel and DescriptLabel. Each waits for its window's
+       TOOLTIPDELAY and is skipped in a replay.
+     - Tests: `a_science_tooltip_shows_the_first_level_not_had`,
+       `a_shortcut_tooltip_takes_its_purchase_buttons_text`, and the install test
+       `each_promotion_button_names_and_describes_its_science`.
+
+523. Renderer bind groups keyed by texture number went stale across games (port
+     bug, client only). Patch: forkCL75.patch (97232d02).
+
+     - The window's renderer outlives games, and each game's ModelLibrary numbers
+       textures from 0 in first-use order. The sprite and decal bind groups
+       (particles, shadow decals, radius cursors, scorches, tracks) were cached
+       by number and never dropped, so a second game drew the previous game's
+       textures: square tree and infantry shadows, a blob for the Guard cursor,
+       white blocky explosions. Retail never reuses its texture pointers.
+     - `GameTextures` now holds views and groups together (`set` drops the group
+       for a number, `clear` empties both) and `Renderer::forget_game_assets`
+       runs from `App::reset_game_state`.
+     - Test: `a_second_game_draws_its_own_textures_under_the_first_games_numbers`.
+       Retail decals sample only the top mip; the port's sampler is mipmapped
+       (open, small).
+
+524. A fire-weapon command button tests NEED_TARGET_POS before its object
+     options, as `GUICommandTranslator::doFireWeaponCommand` (client only).
+     Patch: forkCL76.patch (d0a0f114).
+
+     - A button without CONTEXTMODE_COMMAND (ShockWave's Sentry Drone scanner:
+       FIRE_WEAPON with NEED_TARGET_ENEMY_OBJECT, NEED_TARGET_NEUTRAL_OBJECT and
+       NEED_TARGET_POS) is handled there, not in CommandXlat's context path. It
+       sends MSG_DO_WEAPON_AT_LOCATION at the terrain point (naming the valid
+       object under the cursor, or INVALID_ID); only otherwise
+       MSG_DO_WEAPON_AT_OBJECT on a valid object. The port called the context
+       path's object-first order, so a ground click did nothing.
+     - About 40 ShockWave buttons had this option mix (Tomahawk, SCUD, cannons,
+       Scorpion rockets, Rail Gun, airstrikes and others). Stock has none.
+       `CONTEXTMODE_COMMAND` buttons keep the object-first order.
+     - Tests: `a_position_or_object_fire_button_fires_at_bare_ground` and the
+       install test `a_sentry_drones_scanner_fires_at_the_ground_clicked`.
+
+525. The Particle Uplink Cannon's connector bone is searched across all its
+     models, with the cannon's position as the fallback, not the origin (client
+     only). Patch: forkCL77.patch (2c5815c4).
+
+     - `calculateUpBonePositions` finds `FXConnector` and the fire bones through
+       `Drawable::getCurrentClientBonePositions`, which asks each draw module in
+       turn. The port stopped at the first module lacking the bone (the cannon's
+       first shown model at ALMOST_READY has no FXConnector) and left the
+       connector at (0, 0, 0), so the connector beams ran to the map corner.
+       Retail starts `m_connectorNodePosition` and `m_laserOriginPosition` at the
+       object's position (`onObjectCreated`); an instantly fired cannon reads the
+       same before the bones are cached. The outer nodes come from the first
+       model that has the first outer bone.
+     - Test: `every_uplink_cannons_beams_stay_on_its_dish` (all 8 templates in
+       stock and ShockWave, every status, plus an instant fire), and the
+       draw-check rule "uplink beam end far from its cannon".
+
+526. The game starts in borderless fullscreen, as retail's fullscreen default;
+     `-win` or `--windowed` asks for a window, and Alt+Enter toggles and is
+     remembered (port-only display behaviour, client only). Patch:
+     forkCL78.patch (27a04e29).
+
+     - Retail runs fullscreen unless started with `-win`, in exclusive mode at the
+       Options resolution with no run-time toggle. The port uses winit borderless
+       fullscreen on the current monitor, rendering at its size. The choice is
+       the first that applies of: `-win`/`--windowed` (exported as
+       IRON_DUNES_WINDOWED), IRON_DUNES_WINDOWED, the `Windowed = Yes|No` line of
+       the port's `IronDunes.ini`. While fullscreen and focused the mouse is
+       confined to the window, as retail clips the cursor.
+     - Scripted and fixed-size runs (`--size`, `--shell-script`, `--game-script`,
+       autotests) always use a window. No logic change.
+     - Tests: 3 in `display_mode.rs` (precedence, flag stripping, ini rewrite).
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
