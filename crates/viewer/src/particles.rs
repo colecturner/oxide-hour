@@ -5,7 +5,8 @@
 //! follow an object, a particle (`PerParticleAttachedSystem`) or feed a
 //! slave system. The particle cap deletes the oldest particles of lower
 //! priorities (`removeOldestParticles`) and the dynamic LOD's minimum
-//! priority holds; wind motion, drawable and smudge particles, the skip
+//! priority holds; wind motion, drawable particles, the heat haze of smudge
+//! systems ([`is_smudge`]: not drawn, as on a card without it), the skip
 //! mask and the ground-aligned AREA_EFFECT field cap are not ported;
 //! streaks and volume particles are drawn as plain particles.
 
@@ -15,6 +16,16 @@
 use crate::models::{multiply, Rows, IDENTITY};
 use iron_dunes_formats::ini::LineReader;
 use std::collections::{BTreeMap, HashMap};
+
+/// `W3DParticleSystemManager::doParticles`' "temporary hack": a system
+/// whose `ParticleName` starts with `SMUD` (its first four bytes as a
+/// `DWORD` against 0x44554D53, so case-sensitive) is a smudge, never drawn
+/// as particles or a streak. Retail draws its particles as heat-haze
+/// smudges (`W3DSmudgeManager`) on a card that supports them with heat
+/// effects on, else not at all; the port draws no smudges.
+pub fn is_smudge(texture: &[u8]) -> bool {
+    texture.starts_with(b"SMUD")
+}
 
 /// `MAX_KEYFRAMES`.
 pub const MAX_KEYFRAMES: usize = 8;
@@ -917,7 +928,12 @@ impl ParticleSystems {
     pub fn resolve_textures(&mut self, texture: &mut dyn FnMut(&[u8]) -> Option<u32>) {
         for (t, slot) in self.templates.iter().zip(&mut self.textures) {
             if slot.is_none() && t.used {
-                *slot = Some(texture(&t.texture));
+                // A smudge samples no texture (SMUDGE.tga is no file).
+                *slot = Some(if is_smudge(&t.texture) {
+                    None
+                } else {
+                    texture(&t.texture)
+                });
             }
         }
     }
@@ -1617,6 +1633,7 @@ impl ParticleSystems {
             let t = &self.templates[s.template];
             if !matches!(t.kind, Kind::Particle | Kind::Streak | Kind::VolumeParticle)
                 || t.shader == Shader::Invalid
+                || is_smudge(&t.texture)
                 || (t.kind == Kind::Streak && s.particles.len() >= 2)
             {
                 continue;
@@ -1646,7 +1663,7 @@ impl ParticleSystems {
         use crate::render3d::DecalBlend;
         for s in self.systems.values() {
             let t = &self.templates[s.template];
-            if t.kind != Kind::Streak || s.particles.len() < 2 {
+            if t.kind != Kind::Streak || s.particles.len() < 2 || is_smudge(&t.texture) {
                 continue;
             }
             // The sprite shaders' blends; alpha test draws alpha-blended.
@@ -1736,6 +1753,45 @@ End\r
             }
         );
         assert_eq!(t.system_lifetime, 2);
+    }
+
+    /// A system whose `ParticleName` starts with `SMUD` (the Microwave
+    /// Tank's MicrowaveEmitter, `SMUDGE.tga`, which no archive holds) is a
+    /// smudge: its particles live but draw neither as sprites nor as a
+    /// streak, and it looks up no texture. Before, each drew as a white
+    /// square. Only the exact bytes `SMUD` count, as retail's `DWORD`
+    /// compare.
+    #[test]
+    fn a_smudge_system_draws_nothing_and_loads_no_texture() {
+        for kind in ["PARTICLE", "STREAK"] {
+            let smudge = String::from_utf8_lossy(INI)
+                .replace("Type = PARTICLE", &format!("Type = {kind}"))
+                .replace("EXSmokNew1.tga", "SMUDGE.tga");
+            let mut templates = Vec::new();
+            parse_templates(smudge.as_bytes(), &mut templates);
+            let mut systems = ParticleSystems::new(templates);
+            let id = systems.create(0);
+            let mut asked = Vec::new();
+            systems.resolve_textures(&mut |name| {
+                asked.push(name.to_vec());
+                Some(7)
+            });
+            assert!(asked.is_empty(), "{kind}");
+            systems.set_position(id, [10.0, 20.0, 30.0]);
+            let none = |_: u32| None;
+            let flat = |_: f32, _: f32| 0.0;
+            for _ in 0..4 {
+                systems.update(&none, &flat);
+            }
+            assert!(systems.systems.values().any(|s| !s.particles.is_empty()));
+            let (mut sprites, mut ribbons) = (Vec::new(), Vec::new());
+            systems.sprites(&mut sprites);
+            systems.ribbons(&mut ribbons);
+            assert!(sprites.is_empty() && ribbons.is_empty(), "{kind}");
+        }
+        assert!(is_smudge(b"SMUDGE.tga"));
+        assert!(!is_smudge(b"smudge.tga"));
+        assert!(!is_smudge(b"EXSmokNew1.tga"));
     }
 
     /// A `STREAK` system of two particles or more draws one ribbon through
