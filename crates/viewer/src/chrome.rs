@@ -485,6 +485,24 @@ impl Chrome {
         Some(self.layout.windows[i].tooltip_delay)
     }
 
+    /// The `TOOLTIPDELAY` of a science button of `GeneralsExpPoints.wnd`
+    /// (`ButtonRank{1,3,8}Number{slot}`) or of a shortcut window's
+    /// `ButtonCommand{i + 1}`.
+    pub fn generals_tooltip_delay(&self, window: crate::controlbar::TipWindow) -> Option<i32> {
+        let (l, name) = match window {
+            crate::controlbar::TipWindow::Science(rank, slot) => (
+                self.exp_points.as_ref()?,
+                format!("ButtonRank{}Number{slot}", [1, 3, 8].get(rank)?),
+            ),
+            crate::controlbar::TipWindow::Shortcut(i) => {
+                (self.shortcuts.as_ref()?, format!("ButtonCommand{}", i + 1))
+            }
+            _ => return None,
+        };
+        let i = l.find(&name)?;
+        Some(l.windows[i].tooltip_delay)
+    }
+
     /// The named window's screen rectangle: where the scheme put it, else
     /// the script's (scaled from its creation resolution).
     pub fn rect(&self, name: &str, w: f32, h: f32) -> Option<Rect> {

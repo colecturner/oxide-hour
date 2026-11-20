@@ -5550,6 +5550,39 @@ impl App {
         std::mem::replace(last, key) != key
     }
 
+    /// The build tooltip of the general's window under the cursor: a
+    /// science button of the open purchase window or a special-power
+    /// shortcut, with the window's `TOOLTIPDELAY`.
+    fn generals_tooltip(
+        &self,
+        generals: Option<&generals::Generals>,
+        chrome: Option<&crate::chrome::Chrome>,
+    ) -> Option<(controlbar::TipWindow, i32, controlbar::Tooltip)> {
+        let g = generals?;
+        let (window, tip) = match generals::hit(&self.generals.layout, self.cursor)? {
+            generals::Hit::Science(rank, slot) => (
+                controlbar::TipWindow::Science(rank, slot),
+                g.purchase
+                    .as_ref()?
+                    .ranks
+                    .get(rank)?
+                    .get(slot)?
+                    .as_ref()?
+                    .tooltip
+                    .clone()?,
+            ),
+            generals::Hit::Shortcut(i) => (
+                controlbar::TipWindow::Shortcut(i),
+                g.shortcuts.get(i)?.tooltip.clone()?,
+            ),
+            _ => return None,
+        };
+        let delay = chrome
+            .and_then(|c| c.generals_tooltip_delay(window))
+            .unwrap_or(-1);
+        Some((window, delay, tip))
+    }
+
     /// `populateBuildTooltipLayout` for the bar's own window under the
     /// cursor ([`controlbar::CHROME_TOOLTIPS`]): its command button's
     /// labels, or the generic window's, `PowerWindow`'s description
@@ -7630,9 +7663,17 @@ impl App {
         }
         // `commandButtonTooltip`: the hovered button's popup, else the
         // bar's own windows' (`ControlBar::init`'s), in the build tooltip
-        // layout when the bar has one.
+        // layout when the bar has one. The general's purchase window and
+        // shortcut buttons lie over the bar, so theirs come first. The
+        // layout is drawn after the general's windows, over them.
+        let popup = chrome.as_deref().and_then(|c| c.help_popup.as_ref());
+        let generals_tip = if bar_shown && popup.is_some() {
+            self.generals_tooltip(latest.generals.as_ref(), chrome.as_deref())
+        } else {
+            None
+        };
+        let mut build_tip: Option<(Option<usize>, controlbar::Tooltip)> = None;
         if let Some(bar) = latest.bar.as_ref().filter(|_| bar_shown) {
-            let popup = chrome.as_deref().and_then(|c| c.help_popup.as_ref());
             let button = match controlbar::hit(&self.layout, self.cursor) {
                 Some(Hit::Button(i)) => bar
                     .buttons
@@ -7656,15 +7697,16 @@ impl App {
                     .and_then(|c| c.tooltip_delay(name))
                     .unwrap_or(fallback)
             };
-            let (under, tip) = match button {
-                Some((i, tip)) => (
+            let (under, tip) = match (generals_tip.clone(), button) {
+                (Some((window, delay, tip)), _) => (Some((window, delay)), Some((None, tip))),
+                (None, Some((i, tip))) => (
                     Some((
                         controlbar::TipWindow::Button(i),
                         delay(&format!("ButtonCommand{:02}", i + 1), 1),
                     )),
                     Some((Some(i), tip)),
                 ),
-                None => match popup.and(chrome_tip()) {
+                (None, None) => match popup.and(chrome_tip()) {
                     Some((name, tip)) => (
                         Some((controlbar::TipWindow::Chrome(name), delay(name, -1))),
                         Some((None, tip)),
@@ -7683,13 +7725,7 @@ impl App {
             );
             let now = self.tooltip_clock.elapsed().as_millis() as u32;
             if self.tooltip_wait.frame(under, replay, dirty, now) {
-                match (tip, popup) {
-                    (Some((_, tip)), Some(p)) => p.draw(&mut frame, &tip, sw, sh, bar_dy as f32),
-                    (Some((Some(i), tip)), None) => {
-                        controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0])
-                    }
-                    _ => {}
-                }
+                build_tip = tip;
             }
         } else {
             let dirty = Self::tooltip_ui_dirty(
@@ -7700,7 +7736,13 @@ impl App {
                 latest.generals.as_ref(),
             );
             let now = self.tooltip_clock.elapsed().as_millis() as u32;
-            self.tooltip_wait.frame(None, false, dirty, now);
+            let replay = *lock(&self.shared.replay_playback);
+            let under = generals_tip
+                .as_ref()
+                .map(|(w, d, _)| (*w, *d, controlbar::is_push_button(*w)));
+            if self.tooltip_wait.frame(under, replay, dirty, now) {
+                build_tip = generals_tip.map(|(_, _, tip)| (None, tip));
+            }
         }
         if let Some(window) = chrome.as_deref().and_then(|c| c.diplomacy.as_ref()) {
             let multiplayer = !latest.diplomacy.is_empty();
@@ -7727,6 +7769,13 @@ impl App {
                 self.cursor,
                 chrome.as_deref(),
             );
+        }
+        match (build_tip, popup) {
+            (Some((_, tip)), Some(p)) => p.draw(&mut frame, &tip, sw, sh, bar_dy as f32),
+            (Some((Some(i), tip)), None) => {
+                controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0])
+            }
+            _ => {}
         }
         // Retail shows the hint and a button's mode with the cursor alone
         // (`InGameUI::updateCursor`), never as text beside it.

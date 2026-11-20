@@ -2005,11 +2005,15 @@ pub fn draw_tooltip(
 }
 
 /// A window whose tooltip is the build tooltip layout: a command button
-/// by index, or one of [`CHROME_TOOLTIPS`] by name.
+/// by index, one of [`CHROME_TOOLTIPS`] by name, a science button of the
+/// general's purchase window by rank row and slot, or a special-power
+/// shortcut by index (`setControlCommand` gives each `commandButtonTooltip`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TipWindow {
     Button(usize),
     Chrome(&'static str),
+    Science(usize, usize),
+    Shortcut(usize),
 }
 
 /// `showBuildTooltipLayout`'s wait and `ControlBar::update`'s hide.
@@ -2047,7 +2051,7 @@ pub struct TooltipWait {
 /// user window).
 pub fn is_push_button(window: TipWindow) -> bool {
     match window {
-        TipWindow::Button(_) => true,
+        TipWindow::Button(_) | TipWindow::Science(..) | TipWindow::Shortcut(_) => true,
         TipWindow::Chrome(name) => !matches!(name, "MoneyDisplay" | "PowerWindow" | "GeneralsExp"),
     }
 }

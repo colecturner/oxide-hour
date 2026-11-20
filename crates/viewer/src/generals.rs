@@ -18,7 +18,7 @@
 //! client never writes to the logic, so it reads such a timer as ready
 //! now, which is the frame the logic would start it at.
 
-use crate::controlbar::{short_name, ImageLoader};
+use crate::controlbar::{short_name, ImageLoader, Tooltip};
 use crate::hud::{HudFrame, ImageRef};
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::game_text::{csf_file_name, GameText, STR_FILE};
@@ -135,6 +135,9 @@ pub struct ScienceButton {
     /// The science `processCommandUI` would buy, or `None` when the button
     /// has none (and only closes the window).
     pub purchase: Option<ScienceType>,
+    /// Its build tooltip ([`science_tooltip`]), or `None` when
+    /// `setControlCommand` gives it no tooltip function.
+    pub tooltip: Option<Tooltip>,
 }
 
 /// The purchase window's contents.
@@ -173,6 +176,8 @@ pub struct Shortcut {
     /// The command's `ButtonBorderType` (`setControlCommand` sets it on
     /// the shortcut's button too).
     pub border: i32,
+    /// Its build tooltip ([`shortcut_tooltip`]).
+    pub tooltip: Option<Tooltip>,
 }
 
 impl Shortcut {
@@ -449,6 +454,105 @@ fn label(ctx: &NewObjectContext<'_>, text: &Text, button: usize) -> String {
         .unwrap_or_else(|| short_name(&b.name).replace('_', " "))
 }
 
+/// `TOOLTIP:ScienceCost` (or `TOOLTIP:Cost`) formatted with `cost`, shown
+/// only when there is a cost to pay.
+fn cost_text(text: &Text, label: &[u8], cost: i32) -> Option<String> {
+    (cost > 0).then(|| text.fetch_shown(label).replacen("%d", &cost.to_string(), 1))
+}
+
+/// `ControlBar::populateBuildTooltipLayout` for a `PURCHASE_SCIENCE`
+/// button of the purchase window: the science shown is the button's only
+/// one, or of several the first the player lacks (else the last), and its
+/// `ScienceStore::getNameAndDescription` (the `DisplayName` and
+/// `Description` labels, translated as `parseAndTranslateLabel` does) take
+/// the place of the button's own labels, with `TOOLTIP:ScienceCost`. A
+/// button with neither a `TextLabel` nor a science gets no tooltip
+/// (`setControlCommand`).
+pub fn science_tooltip(
+    b: &iron_dunes_data::command::CommandButton,
+    sciences: &iron_dunes_data::science::ScienceStore,
+    has_science: impl Fn(ScienceType) -> bool,
+    text: &Text,
+) -> Option<Tooltip> {
+    if b.text_label.is_empty() && b.science.is_empty() {
+        return None;
+    }
+    let mut st = SCIENCE_INVALID;
+    for &s in &b.science {
+        st = s;
+        if !has_science(s) {
+            break;
+        }
+    }
+    let mut description = if b.description_label.is_empty() {
+        String::new()
+    } else {
+        text.fetch_shown(&b.description_label)
+    };
+    let mut name = if b.text_label.is_empty() {
+        String::new()
+    } else {
+        text.fetch_shown(&b.text_label)
+    };
+    let mut cost = None;
+    if st != SCIENCE_INVALID {
+        if let Some(si) = sciences.find(st) {
+            let translate = |label: &Option<Vec<u8>>| {
+                label
+                    .as_deref()
+                    .map_or_else(String::new, |l| text.fetch_shown(l))
+            };
+            name = translate(&si.name);
+            description = translate(&si.description);
+        }
+        cost = cost_text(
+            text,
+            b"TOOLTIP:ScienceCost",
+            sciences.find(st).map_or(0, |si| si.purchase_point_cost),
+        );
+    }
+    Some(Tooltip {
+        name,
+        cost,
+        description,
+    })
+}
+
+/// `populateBuildTooltipLayout` for a special-power shortcut button: it
+/// fires its science rather than buying it, so it shows its `TextLabel`
+/// and `DescriptLabel`. A science power's button takes them from its
+/// purchase button `from` first (`CommandButton::copyButtonTextFrom` with
+/// `shortcutButton`: that button's `ConflictingLabel` as the name, its
+/// `DescriptLabel` as the description, each only when it has one).
+pub fn shortcut_tooltip(
+    b: &iron_dunes_data::command::CommandButton,
+    from: Option<&iron_dunes_data::command::CommandButton>,
+    text: &Text,
+) -> Option<Tooltip> {
+    let mut name_label = &b.text_label;
+    let mut description_label = &b.description_label;
+    if let Some(from) = from {
+        if !from.conflicting_label.is_empty() {
+            name_label = &from.conflicting_label;
+        }
+        if !from.description_label.is_empty() {
+            description_label = &from.description_label;
+        }
+    }
+    if name_label.is_empty() && b.science.is_empty() {
+        return None;
+    }
+    Some(Tooltip {
+        name: text.fetch_shown(name_label),
+        cost: None,
+        description: if description_label.is_empty() {
+            String::new()
+        } else {
+            text.fetch_shown(description_label)
+        },
+    })
+}
+
 /// `populatePurchaseScience`'s buttons.
 fn purchase(
     ctx: &NewObjectContext<'_>,
@@ -522,6 +626,7 @@ fn purchase(
                 cost: st.map_or(0, |s| purchase_cost(ctx, s)),
                 border: b.border,
                 purchase,
+                tooltip: science_tooltip(b, ctx.sciences, |s| p.has_science(s), text),
             }));
         }
     }
@@ -699,6 +804,8 @@ fn shortcuts(
             continue;
         }
         let image_name = ctx.commands.buttons[image_from].button_image_name.clone();
+        let from = (image_from != button).then(|| &ctx.commands.buttons[image_from]);
+        let tooltip = shortcut_tooltip(&b, from, text);
         out.push(Shortcut {
             button,
             action,
@@ -707,6 +814,7 @@ fn shortcuts(
             availability,
             ready,
             border: b.border,
+            tooltip,
         });
     }
     out
@@ -1427,6 +1535,167 @@ mod tests {
         assert!(text.fetch_shown(b"GUI:Nowhere").starts_with("MISSING"));
     }
 
+    fn command_button(science: Vec<ScienceType>) -> iron_dunes_data::command::CommandButton {
+        iron_dunes_data::command::CommandButton {
+            name: b"Command_Test".to_vec(),
+            command: 0,
+            options: 0,
+            thing_template: None,
+            upgrade_template: None,
+            weapon_slot: 0,
+            max_shots_to_fire: 0x7fff_ffff,
+            science,
+            special_power: None,
+            text_label: Vec::new(),
+            description_label: Vec::new(),
+            purchased_label: Vec::new(),
+            conflicting_label: Vec::new(),
+            button_image_name: Vec::new(),
+            cursor_name: Vec::new(),
+            invalid_cursor_name: Vec::new(),
+            border: 0,
+            radius_cursor: 0,
+            unit_specific_sound: Vec::new(),
+        }
+    }
+
+    /// A science with several levels shows the first the player lacks,
+    /// else the last, by `ScienceStore`'s name and description; a button
+    /// without a science or a label has no tooltip; the cost shows only
+    /// when there is one.
+    #[test]
+    fn a_science_tooltip_shows_the_first_level_not_had() {
+        use iron_dunes_data::science::{ScienceInfo, ScienceStore};
+        let text = Text(
+            GameText::load_str(
+                b"SCIENCE:A\n\"A1\"\nEND\n\nSCIENCE:B\n\"B2\"\nEND\n\n\
+                  SCIENCE:DA\n\"desc a\"\nEND\n\nSCIENCE:DB\n\"desc b\"\nEND\n\n\
+                  TOOLTIP:ScienceCost\n\"Cost: %d\"\nEND\n",
+            ),
+            None,
+        );
+        let info = |science, name: &[u8], description: &[u8], cost| ScienceInfo {
+            science,
+            name: Some(name.to_vec()),
+            description: Some(description.to_vec()),
+            purchase_point_cost: cost,
+            ..ScienceInfo::default()
+        };
+        let store = ScienceStore {
+            sciences: vec![
+                info(1, b"SCIENCE:A", b"SCIENCE:DA", 1),
+                info(2, b"SCIENCE:B", b"SCIENCE:DB", 0),
+            ],
+        };
+        assert_eq!(
+            science_tooltip(&command_button(Vec::new()), &store, |_| false, &text),
+            None
+        );
+        let b = command_button(vec![1, 2]);
+        let tip = science_tooltip(&b, &store, |_| false, &text).unwrap();
+        assert_eq!(
+            (
+                tip.name.as_str(),
+                tip.description.as_str(),
+                tip.cost.as_deref()
+            ),
+            ("A1", "desc a", Some("Cost: 1"))
+        );
+        let tip = science_tooltip(&b, &store, |s| s == 1, &text).unwrap();
+        assert_eq!((tip.name.as_str(), tip.cost), ("B2", None));
+        let tip = science_tooltip(&b, &store, |_| true, &text).unwrap();
+        assert_eq!(tip.description, "desc b");
+    }
+
+    /// A science power's shortcut takes the purchase button's
+    /// `ConflictingLabel` and `DescriptLabel` when it has them
+    /// (`copyButtonTextFrom`), else keeps its own.
+    #[test]
+    fn a_shortcut_tooltip_takes_its_purchase_buttons_text() {
+        let text = Text(
+            GameText::load_str(
+                b"CONTROLBAR:Own\n\"OWN\"\nEND\n\nCONTROLBAR:OwnDesc\n\"own desc\"\nEND\n\n\
+                  CONTROLBAR:Short\n\"SHORT\"\nEND\n\nCONTROLBAR:BuyDesc\n\"buy desc\"\nEND\n",
+            ),
+            None,
+        );
+        let mut own = command_button(vec![1]);
+        own.text_label = b"CONTROLBAR:Own".to_vec();
+        own.description_label = b"CONTROLBAR:OwnDesc".to_vec();
+        let tip = shortcut_tooltip(&own, None, &text).unwrap();
+        assert_eq!(
+            (tip.name.as_str(), tip.description.as_str()),
+            ("OWN", "own desc")
+        );
+        let mut buy = command_button(vec![1]);
+        buy.description_label = b"CONTROLBAR:BuyDesc".to_vec();
+        let tip = shortcut_tooltip(&own, Some(&buy), &text).unwrap();
+        assert_eq!(
+            (tip.name.as_str(), tip.description.as_str()),
+            ("OWN", "buy desc")
+        );
+        buy.conflicting_label = b"CONTROLBAR:Short".to_vec();
+        let tip = shortcut_tooltip(&own, Some(&buy), &text).unwrap();
+        assert_eq!(tip.name, "SHORT");
+    }
+
+    /// Every purchase-science button of every general's three command
+    /// sets shows its science's name and description in its tooltip, as
+    /// `populateBuildTooltipLayout` takes them from `ScienceStore`, had or
+    /// not. Run with `IRON_DUNES_MOD_DIR` set for ShockWave's.
+    #[test]
+    fn each_promotion_button_names_and_describes_its_science() {
+        use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+        let Ok(paths) = InstallPaths::from_env() else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            return;
+        };
+        let mut fs = paths.open_file_system().expect("file system");
+        let data = load_game_data(&mut fs).expect("game data");
+        let text = Text::load(&mut fs);
+        let mut checked = 0;
+        for t in &data.player_templates.templates {
+            for set in [
+                &t.purchase_science_command_set_rank1,
+                &t.purchase_science_command_set_rank3,
+                &t.purchase_science_command_set_rank8,
+            ] {
+                let Some(set) = data.commands.find_set(set) else {
+                    continue;
+                };
+                for &b in data.commands.sets[set].buttons.iter().flatten() {
+                    let button = &data.commands.buttons[b];
+                    // A science without a `DisplayName` (the fake MOAB
+                    // command, there for its images) shows an empty name
+                    // in retail too.
+                    let named = |s: &ScienceType| {
+                        data.sciences.find(*s).is_some_and(|si| si.name.is_some())
+                    };
+                    if button.science.is_empty() || !button.science.iter().all(named) {
+                        continue;
+                    }
+                    let name = String::from_utf8_lossy(&button.name);
+                    for had in [false, true] {
+                        let tip = science_tooltip(button, &data.sciences, |_| had, &text)
+                            .expect("a science button has a tooltip");
+                        assert!(
+                            !tip.name.is_empty() && !tip.name.starts_with("MISSING"),
+                            "{name}: name {:?}",
+                            tip.name
+                        );
+                        assert!(
+                            !tip.description.is_empty() && !tip.description.starts_with("MISSING"),
+                            "{name}: description {:?}",
+                            tip.description
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20, "only {checked} science buttons");
+    }
+
     fn generals(shortcuts: usize, purchase: bool) -> Generals {
         let science = ScienceButton {
             button: 0,
@@ -1437,6 +1706,7 @@ mod tests {
             cost: 1,
             border: 0,
             purchase: Some(7),
+            tooltip: None,
         };
         let shortcut = Shortcut {
             button: 1,
@@ -1450,6 +1720,7 @@ mod tests {
             availability: Availability::NotReady(0.25),
             ready: 0,
             border: 0,
+            tooltip: None,
         };
         Generals {
             rank: 1,
