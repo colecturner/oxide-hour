@@ -5,7 +5,8 @@
 // exactly as retail does, so a valid live damaged bridge joins the repair
 // queue; the queue's `updateBridgeRepair` pass does the dozer work. The
 // port's `can_repair_object` still refuses `KINDOF_BRIDGE`
-// (docs/COMPATIBILITY.md:3603), so the last test asserts a real
+// (docs/compatibility/frame-loop.md, "Findings on the frame loop", the
+// `find_broken_bridge_for_repair` paragraph), so the last test asserts a real
 // bridge-kind object is queued while starting no repair task.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
@@ -491,8 +492,9 @@ fn a_human_player_is_ignored_before_looking_for_a_dozer() {
 
 #[test]
 fn a_bridge_kind_object_returns_true_and_joins_the_queue() {
-    // `can_repair_object` rejects `KINDOF_BRIDGE`
-    // (docs/COMPATIBILITY.md:3603), but retail's `checkBridges` still
+    // `can_repair_object` rejects `KINDOF_BRIDGE` (docs/compatibility/
+    // frame-loop.md, the `find_broken_bridge_for_repair` paragraph), but
+    // retail's `checkBridges` still
     // queues the object and returns true once the destroyed bridge joins
     // the points; `updateBridgeRepair` retries it without starting a task.
     with_game(
