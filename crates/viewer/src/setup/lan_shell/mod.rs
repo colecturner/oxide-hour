@@ -52,15 +52,10 @@
 //!
 //! Not ported: GameSpy (`ButtonOnline`) and the user-map radio button.
 
-#[path = "lan_auto.rs"]
 pub(crate) mod lan_auto;
-#[path = "lan_direct.rs"]
 pub(crate) mod lan_direct;
-#[path = "lan_overlay.rs"]
 pub mod lan_overlay;
-#[path = "lan_prefs.rs"]
 pub(crate) mod lan_prefs;
-#[path = "lan_rejoin.rs"]
 pub(crate) mod lan_rejoin;
 
 use super::{Action, Choice, MapEntry, Screen, Setup, PREVIEW_TEXTURE};
