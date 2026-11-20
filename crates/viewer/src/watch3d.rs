@@ -95,6 +95,8 @@ struct MapData {
     mesh: Mesh,
     atlas: Atlas,
     water: Vec<[f32; 3]>,
+    /// The textured standing water ([`play_standing_water`]).
+    standing_water: StandingWater,
     camera: CameraDefaults,
     /// Where the camera starts: the first player's command centre, or the
     /// map's middle.
@@ -1280,10 +1282,12 @@ fn run_logic(
                 ground = args.pivot.unwrap_or(view.ground);
                 height = Some(oracle_view_height(args.pivot, &view, camera));
             }
+            let standing_water = play_standing_water(map, ctx, &water, &mut fs, &mut library);
             let map_data = MapData {
                 mesh,
                 atlas,
                 water,
+                standing_water,
                 camera,
                 start: start_xy,
                 ground,
@@ -1985,6 +1989,12 @@ impl ApplicationHandler for App {
         }
         if let (Some(map), Some(renderer)) = (map, &mut self.renderer) {
             renderer.set_map(&map.mesh, &map.atlas, &map.water);
+            renderer.set_water(
+                &map.standing_water.0,
+                map.standing_water.1,
+                map.standing_water.2,
+            );
+            renderer.set_water_sparkles(map.standing_water.3);
             renderer.set_object_lights(map.lights);
             renderer.set_roads(&map.roads);
             self.camera = Some(Camera::new(&map, self.start_height));
@@ -2026,6 +2036,7 @@ impl ApplicationHandler for App {
             renderer.set_ribbons(&drawn.ribbons);
             renderer.set_decals(&drawn.decals, &drawn.streaks);
             renderer.set_water_tracks(&drawn.water_tracks);
+            renderer.set_water_frame(drawn.frame);
             renderer.set_shadows(&drawn.casters);
             renderer.set_logic_frame(drawn.frame);
             renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
@@ -2248,7 +2259,7 @@ pub(crate) fn play_standing_water(
     water: &[[f32; 3]],
     fs: &mut FileSystem,
     library: &mut ModelLibrary,
-) -> (Vec<crate::render3d::DecalVertex>, Option<u32>, f32) {
+) -> StandingWater {
     let mut data = iron_dunes_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\Water.ini"[..],
@@ -2289,8 +2300,30 @@ pub(crate) fn play_standing_water(
         vertices,
         library.texture(fs, &look.texture_name),
         crate::decals::water_alpha_limit(&look),
+        water_sparkle_textures(fs, library),
     )
 }
+
+/// `WaterRenderObjClass::init`'s `m_waterSparklesTexture` and
+/// `m_waterNoiseTexture`, the extra stages of
+/// `m_trapezoidWaterPixelShader`; `None` unless both load.
+pub(crate) fn water_sparkle_textures(
+    fs: &mut FileSystem,
+    library: &mut ModelLibrary,
+) -> Option<[u32; 2]> {
+    let sparkles = library.texture(fs, b"WaterSurfaceBubbles.tga");
+    let noise = library.texture(fs, b"Noise0000.tga");
+    sparkles.zip(noise).map(|(s, n)| [s, n])
+}
+
+/// The standing water's corners, texture, alpha ceiling, and sparkle and
+/// noise textures ([`play_standing_water`]).
+pub(crate) type StandingWater = (
+    Vec<crate::render3d::DecalVertex>,
+    Option<u32>,
+    f32,
+    Option<[u32; 2]>,
+);
 
 /// `WaterRenderObjClass::load` (`WaterTracksRenderSystem::loadTracks`):
 /// the shoreline waves of the map's `.wak` file, none when `Water.ini`'s
@@ -2738,5 +2771,26 @@ mod oracle_view_tests {
         };
         assert_eq!(oracle_view_height(Some(156.25), &view, camera), 390.0);
         assert_eq!(oracle_view_height(None, &view, camera), 426.25);
+    }
+}
+
+#[cfg(test)]
+mod water_tests {
+    use super::*;
+
+    /// `m_trapezoidWaterPixelShader`'s sparkle and noise stages find their
+    /// textures in the install (`WaterSurfaceBubbles`, `Noise0000`), so
+    /// the standing water draws through it in both views.
+    #[test]
+    fn the_standing_waters_sparkle_and_noise_textures_load() {
+        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            return;
+        };
+        let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
+        let mut library = ModelLibrary::new();
+        let [sparkles, noise] =
+            water_sparkle_textures(&mut fs, &mut library).expect("both textures");
+        assert_ne!(sparkles, noise);
     }
 }

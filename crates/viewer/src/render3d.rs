@@ -712,6 +712,34 @@ fn standing_water_fs(v: SpriteOut) -> @location(0) vec4<f32> {
     return vec4<f32>(gamma(rgb), min(clamp(v.colour.a, 0.0, 1.0), g.flags.y));
 }
 
+// `m_trapezoidWaterPixelShader`'s extra stages: `WaterSurfaceBubbles`
+// (stage 1, on the water's own coordinates) and `Noise0000` (stage 2, on
+// the camera-space position taken back to the world, scaled by
+// `NOISE_REPEAT_FACTOR` and moved by the river origin).
+@group(2) @binding(0) var sparkle_texture: texture_2d<f32>;
+@group(2) @binding(1) var sparkle_sampler: sampler;
+@group(3) @binding(0) var noise_texture: texture_2d<f32>;
+@group(3) @binding(1) var noise_sampler: sampler;
+
+// Standing water through `m_trapezoidWaterPixelShader`:
+// `mul r0, v0, t0`, `mad r0.rgb, t1, t2, r0` (the sparkles times the
+// noise added), `mul r0.rgb, r0, t3` (the shroud); each ps.1.1 result
+// saturates. Blended as `standing_water_fs`.
+@fragment
+fn standing_water_sparkle_fs(v: SpriteOut) -> @location(0) vec4<f32> {
+    let t = textureSample(sprite_texture, sprite_sampler, v.uv);
+    let s = textureSample(sparkle_texture, sparkle_sampler, v.uv);
+    let n = textureSample(
+        noise_texture,
+        noise_sampler,
+        v.world.xy * (1.0 / 16.0) + vec2<f32>(g.right.w, g.right.w),
+    );
+    let base = clamp(t.rgb * v.colour.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lit = clamp(s.rgb * n.rgb + base, vec3<f32>(0.0), vec3<f32>(1.0));
+    let rgb = lit * shroud_at(v.world, g.shroud);
+    return vec4<f32>(gamma(rgb), min(clamp(v.colour.a, 0.0, 1.0), g.flags.y));
+}
+
 // The alpha-test sprite shader.
 @fragment
 fn sprite_test_fs(v: SpriteOut) -> @location(0) vec4<f32> {
@@ -948,6 +976,11 @@ pub struct Renderer {
     water_sampler: wgpu::Sampler,
     standing_water: Option<(wgpu::Buffer, u32, Option<u32>)>,
     water_group: Option<wgpu::BindGroup>,
+    /// `m_trapezoidWaterPixelShader`'s pipeline, its sparkle and noise
+    /// textures when set, and their bind groups once both are up.
+    sparkle_water_pipeline: wgpu::RenderPipeline,
+    water_sparkles: Option<[u32; 2]>,
+    sparkle_groups: Option<[wgpu::BindGroup; 2]>,
     /// `WaterRenderObjClass::m_riverVOrigin`.
     river_origin: f32,
     /// The standing water's destination alpha ceiling (`initDestAlphaLUT`).
@@ -1871,6 +1904,48 @@ impl Renderer {
             "standing_water_fs",
             wgpu::BlendState::ALPHA_BLENDING,
         );
+        // The standing water with its sparkles and noise: the water's
+        // texture, then the two extra stages, each its own group.
+        let sparkle_water_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("standing water sparkles"),
+            bind_group_layouts: &[
+                &sprite_globals_layout,
+                &sprite_texture_layout,
+                &sprite_texture_layout,
+                &sprite_texture_layout,
+            ],
+            push_constant_ranges: &[],
+        });
+        let sparkle_water_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("standing water sparkles"),
+                layout: Some(&sparkle_water_layout),
+                vertex: wgpu::VertexState {
+                    module: &sprite_shader,
+                    entry_point: Some("standing_water_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: DECAL_VERTEX_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &decal_attributes,
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &sprite_shader,
+                    entry_point: Some("standing_water_sparkle_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state(false)),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
         let decal_pipelines = [
             decal_pipeline("decals multiply", "sprite_mul_fs", multiply_blend),
             decal_pipeline(
@@ -2102,6 +2177,9 @@ impl Renderer {
             }),
             standing_water: None,
             water_group: None,
+            sparkle_water_pipeline,
+            water_sparkles: None,
+            sparkle_groups: None,
             river_origin: 0.0,
             water_alpha_limit: 1.0,
             decal_buffer,
@@ -2692,9 +2770,28 @@ impl Renderer {
         });
     }
 
+    /// The standing water's sparkle (`WaterSurfaceBubbles`) and noise
+    /// (`Noise0000`) textures, for `m_trapezoidWaterPixelShader`; without
+    /// both the water draws as the fixed-function path does.
+    pub fn set_water_sparkles(&mut self, textures: Option<[u32; 2]>) {
+        self.water_sparkles = textures;
+        self.sparkle_groups = None;
+    }
+
     /// `WaterRenderObjClass::update`'s step of the ripple, once a frame.
     pub fn step_water(&mut self) {
         self.river_origin += 0.002;
+    }
+
+    /// The ripple as `update` leaves it after `frame` drawn frames, one a
+    /// logic frame (retail's 30 drawn frames a second), for a view that
+    /// shows only some frames.
+    pub fn set_water_frame(&mut self, frame: u32) {
+        let mut origin = 0.0f32;
+        for _ in 0..frame {
+            origin += 0.002;
+        }
+        self.river_origin = origin;
     }
 
     /// The map's roads, one decal a road type in drawing order; their
@@ -2963,6 +3060,31 @@ impl Renderer {
                             },
                         ],
                     }));
+            }
+        }
+        if let (None, Some(textures)) = (&self.sparkle_groups, self.water_sparkles) {
+            let views = textures.map(|t| self.textures.get(t as usize).and_then(Option::as_ref));
+            if let [Some(sparkles), Some(noise)] = views {
+                let group = |label: &str, view: &wgpu::TextureView| {
+                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some(label),
+                        layout: &self.sprite_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.water_sampler),
+                            },
+                        ],
+                    })
+                };
+                self.sparkle_groups = Some([
+                    group("water sparkles", sparkles),
+                    group("water noise", noise),
+                ]);
             }
         }
     }
@@ -3572,7 +3694,13 @@ impl Renderer {
                 if let (Some((buffer, count, _)), Some(group)) =
                     (&self.standing_water, &self.water_group)
                 {
-                    pass.set_pipeline(&self.standing_water_pipeline);
+                    if let Some([sparkles, noise]) = &self.sparkle_groups {
+                        pass.set_pipeline(&self.sparkle_water_pipeline);
+                        pass.set_bind_group(2, sparkles, &[]);
+                        pass.set_bind_group(3, noise, &[]);
+                    } else {
+                        pass.set_pipeline(&self.standing_water_pipeline);
+                    }
                     pass.set_bind_group(0, &self.sprite_globals_group, &[]);
                     pass.set_bind_group(1, group, &[]);
                     pass.set_vertex_buffer(0, buffer.slice(..));
