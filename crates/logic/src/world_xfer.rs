@@ -511,8 +511,11 @@ impl Blank for crate::pathfind::OpenRuns {
         Self::default()
     }
 }
+/// The pool's free-list links are rebuilt from the released infos on the
+/// first take after a save or a load.
 impl Sx for crate::pathfind::NextFree {
     fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        self.0.clear();
         Ok(())
     }
 }

@@ -64,16 +64,18 @@ pub struct InfoPool {
     pub released: Vec<CellInfo>,
     /// `s_firstFree`.
     pub first_free: Link,
-    /// The free list's link after its head, read ahead of the next take.
+    /// Each slot's free-list link, apart from the infos.
     pub next_free: NextFree,
 }
 
-/// A free slot and the link its released info holds (`m_pathParent`,
-/// the free list's next), read one take early so the next take need not
-/// wait on the pool's memory. Derived: never saved, and two pools compare
-/// equal whatever it holds.
-#[derive(Clone, Copy, Default)]
-pub struct NextFree(Option<(u32, Link)>);
+/// Each slot's free-list link (its released info's `m_pathParent`), kept
+/// apart from the infos so that a take follows the free list through a
+/// small array, not the infos' scattered memory (port-only). Derived:
+/// rebuilt from the released infos whenever it does not cover them,
+/// emptied by a snapshot's save or load, and two pools compare equal
+/// whatever it holds.
+#[derive(Clone, Default)]
+pub struct NextFree(pub(crate) Vec<Link>);
 
 impl PartialEq for NextFree {
     fn eq(&self, _: &Self) -> bool {
@@ -114,16 +116,15 @@ impl InfoPool {
     pub fn take(&mut self, cell: usize) -> Option<CellInfo> {
         self.ready();
         let slot = self.first_free.get()?;
-        let next = match self.next_free.0 {
-            Some((s, next)) if s as usize == slot => next,
-            _ => self.released[slot].path_parent,
-        };
+        if self.next_free.0.len() != self.released.len() {
+            self.next_free.0 = self.released.iter().map(|i| i.path_parent).collect();
+        }
+        let next = self.next_free.0[slot];
         debug_assert_eq!(
             next, self.released[slot].path_parent,
             "the free list's next"
         );
         self.first_free = next;
-        self.next_free.0 = next.get().map(|n| (n as u32, self.released[n].path_parent));
         self.free[slot] = false;
         self.cell[slot] = Link::to(cell);
         Some(CellInfo {
@@ -137,7 +138,9 @@ impl InfoPool {
     fn give_back(&mut self, mut info: CellInfo) {
         let slot = usize::from(info.slot);
         info.path_parent = self.first_free;
-        self.next_free.0 = Some((slot as u32, info.path_parent));
+        if let Some(link) = self.next_free.0.get_mut(slot) {
+            *link = info.path_parent;
+        }
         self.released[slot] = info;
         self.free[slot] = true;
         self.first_free = Link::to(slot);

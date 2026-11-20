@@ -450,6 +450,55 @@ impl Pathfinder {
         info.closed = false;
     }
 
+    /// Whether this generation's line verdicts may be read for a walk of
+    /// the searcher's ([`MovementMemo::line_usable`]).
+    fn line_memo_usable(&mut self, s: &Searcher) -> bool {
+        let key = LineKey {
+            surfaces: s.surfaces,
+            crusher: s.crusher,
+            is_human: s.is_human,
+            ignore_obstacle: self.ignore_obstacle,
+            fixed: self.failover.use_fixed,
+            passable_epoch: self.movement_memo.passable_epoch,
+        };
+        self.movement_memo.line_usable(key)
+    }
+
+    /// [`examine_cell_on_line`] of a ground walk's step from `from` to
+    /// `at` when the line verdicts may be read: `Some(true)` to stop where
+    /// the cell's verdict is to stop, `Some(false)` to go on where it
+    /// passes and the cell is already on a list at no more than the
+    /// step's cost (its blocked-by-ally mark cleared), and none where the
+    /// step needs the full examination.
+    #[inline]
+    fn line_step_known(&mut self, from: usize, at: usize) -> Option<bool> {
+        let slot = &self.cells[at].movement;
+        if slot.stamp != self.movement_memo.generation {
+            return None;
+        }
+        match slot.line {
+            LINE_STOP => return Some(true),
+            LINE_PASS => {}
+            _ => return None,
+        }
+        if self.start_alias.is_some_and(|(alias, _)| alias == at) {
+            return None;
+        }
+        let from_cost = self.cells[from].info.as_ref()?.cost_so_far;
+        let new_cost = (f32::from(from_cost) + 0.5 * COST_ORTHOGONAL as f32) as u32;
+        let fixed = self.failover.use_fixed;
+        let PathfindCell { info, own, .. } = &mut self.cells[at];
+        let info = info
+            .as_mut()
+            .filter(|i| (i.open || i.closed) && u32::from(i.cost_so_far) <= new_cost)?;
+        if fixed {
+            own.set_blocked_by_ally(false);
+        } else {
+            info.blocked_by_ally = false;
+        }
+        Some(false)
+    }
+
     /// `putOnSortedOpenList`: before the first cell that costs more.
     /// The open list's place for the cell, as the walk finds it.
     fn put_on_sorted_open_list(&mut self, at: usize) {
@@ -3464,9 +3513,33 @@ fn examine_neighboring_cells(
         // The line's cells are visited in order; each is examined as the
         // callback would, the search's lists changing as it goes.
         let mut line = LineWalk::new(from, to);
+        // Whether this generation's line verdicts may be read, asked as
+        // `examine_cell_on_line` would at the first step it reaches the
+        // check, and again after each step it examines in full.
+        let mut memo = None;
         while let Some((prev, cell)) = line.next(&list.pathfinder, LAYER_GROUND) {
             // The walk's handles are the parent layer's when that is the
             // ground's.
+            if parent_layer == LAYER_GROUND && prev.is_some() && !list.pathfinder.is_tunneling {
+                let usable = *memo.get_or_insert_with(|| list.pathfinder.line_memo_usable(s));
+                let from_cell = line.prev_cell.expect("a cell before");
+                let known = usable
+                    .then(|| list.pathfinder.line_step_known(from_cell, line.cell))
+                    .flatten();
+                if let Some(stop) = known {
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        cell_passes_line(list, ctx, s, from_cell, line.cell, cell).0,
+                        !stop,
+                        "a search's line verdict"
+                    );
+                    if stop {
+                        break;
+                    }
+                    continue;
+                }
+                memo = None;
+            }
             let known = (parent_layer == LAYER_GROUND).then_some((line.prev_cell, line.cell));
             if examine_cell_on_line(list, ctx, s, parent_layer, prev, cell, to, known) != 0 {
                 break;
@@ -3491,8 +3564,6 @@ fn examine_neighboring_cells(
             continue;
         };
         let pf = &list.pathfinder;
-        let not_zone_passable =
-            pf.layer_of(new) == LAYER_GROUND && !pf.is_passable(coord[0], coord[1]);
         if s.is_human {
             let [lo, hi] = pf.logical_extent;
             if coord[0] < lo[0] || coord[1] < lo[1] || coord[0] > hi[0] || coord[1] > hi[1] {
@@ -3505,6 +3576,10 @@ fn examine_neighboring_cells(
         if i >= 4 && !neighbor_flags[ADJACENT[i - 4]] && !neighbor_flags[ADJACENT[i - 3]] {
             continue;
         }
+        // Asked of every neighbor in the original; it reads only the zone
+        // blocks, so the cells skipped above need not ask it.
+        let not_zone_passable =
+            pf.layer_of(new) == LAYER_GROUND && !pf.is_passable(coord[0], coord[1]);
         if downhill_only {
             let height = |c: [i32; 2]| {
                 let (x, y) = (
@@ -3673,17 +3748,7 @@ fn examine_cell_on_line(
     // On the ground, both of the walk's cells are ground cells, so the
     // checks below that read nothing of the line before the cell are
     // answered once a search ([`MovementMemo`]).
-    let memo = ground && {
-        let key = LineKey {
-            surfaces: s.surfaces,
-            crusher: s.crusher,
-            is_human: s.is_human,
-            ignore_obstacle: pf.ignore_obstacle,
-            fixed: pf.failover.use_fixed,
-            passable_epoch: pf.movement_memo.passable_epoch,
-        };
-        list.pathfinder.movement_memo.line_usable(key)
-    };
+    let memo = ground && list.pathfinder.line_memo_usable(s);
     let slot = memo.then(|| list.pathfinder.cells[at].movement);
     let known_verdict = slot
         .filter(|slot| slot.stamp == list.pathfinder.movement_memo.generation)
