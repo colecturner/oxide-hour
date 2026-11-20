@@ -760,7 +760,8 @@ fn dead(frame: &LiveFrame<'_, '_>, id: ObjectId) -> bool {
 }
 
 /// All four powers are ready when it comes up. The stomp, with no target,
-/// leaves its quake under the Tectonyx at once: Rangers beside it die, a
+/// plays its action (`FIRING_C`) and leaves its quake under the Tectonyx,
+/// which goes off as the action lands: Rangers beside it die, a
 /// Crusader 100 away is hurt and thrown off the ground, and a second stomp
 /// inside its 15 second reload does nothing.
 #[test]
@@ -773,6 +774,8 @@ fn the_stomp_crushes_infantry_throws_tanks_and_reloads() -> io::Result<()> {
     let (mut rangers, mut crusader) = (Vec::new(), None);
     let (mut quakes, mut ready, mut rangers_dead) = (Vec::new(), Vec::new(), None);
     let (mut crusader_health, mut lift) = (Vec::new(), 0.0f32);
+    let firing_c = iron_dunes_logic::art::condition_bit("FIRING_C");
+    let mut stomping = Vec::new();
     let summary = run_skirmish(&paths, &options(end), |frame| {
         let now = frame.ctx.frame;
         if now == SUMMON {
@@ -799,6 +802,12 @@ fn the_stomp_crushes_infantry_throws_tanks_and_reloads() -> io::Result<()> {
         }
         if now == READY + 20 {
             use_power(frame, b"IronDunes_TectonyxPowerStomp", None);
+        }
+        if now >= READY {
+            let (_, kj) = tectonyxes(frame)[0];
+            if frame.list.objects[kj].module_conditions & firing_c != 0 {
+                stomping.push(now);
+            }
         }
         if now > READY {
             ready.push((now, ready_powers(frame)));
@@ -831,9 +840,18 @@ fn the_stomp_crushes_infantry_throws_tanks_and_reloads() -> io::Result<()> {
     let last = first + rest.iter().position(|&q| q == 0).expect("the quake ends");
     assert!(quakes[..first].iter().all(|&q| q == 0), "{quakes:?}");
     assert!(quakes[last..].iter().all(|&q| q == 0), "{quakes:?}");
+    // The quake goes off as the action lands, half a second in.
     assert!(
-        rangers_dead.is_some_and(|f| f <= READY + 10),
+        rangers_dead.is_some_and(|f| (READY + 14..=READY + 20).contains(&f)),
         "{rangers_dead:?}"
+    );
+    // The action plays for its 40 frames from the use (the frame after the
+    // order is sent), the first stomp's only.
+    assert_eq!(stomping.first(), Some(&(READY + 1)), "{stomping:?}");
+    assert_eq!(stomping.len(), 40, "{stomping:?}");
+    assert!(
+        stomping.windows(2).all(|w| w[1] == w[0] + 1),
+        "{stomping:?}"
     );
     assert!(
         crusader_health.first() > crusader_health.last(),
@@ -856,6 +874,8 @@ fn the_roar_freezes_enemy_infantry_and_rouses_its_side() -> io::Result<()> {
     let end = READY + 400;
     let (mut enemy, mut ally) = (None, None);
     let mut states = Vec::new();
+    let preattack_c = iron_dunes_logic::art::condition_bit("PREATTACK_C");
+    let mut roaring = Vec::new();
     let summary = run_skirmish(&paths, &options(end), |frame| {
         let now = frame.ctx.frame;
         if now == SUMMON {
@@ -871,6 +891,12 @@ fn the_roar_freezes_enemy_infantry_and_rouses_its_side() -> io::Result<()> {
             )?);
             ally = Some(place(frame, b"AmericaInfantryRanger", human, [0.0, -60.0])?);
             use_power(frame, b"IronDunes_TectonyxPowerRoar", None);
+        }
+        if now >= READY {
+            let (_, kj) = tectonyxes(frame)[0];
+            if frame.list.objects[kj].module_conditions & preattack_c != 0 {
+                roaring.push(now);
+            }
         }
         if now > READY {
             let get = |id: Option<ObjectId>| id.and_then(|id| frame.list.find(id));
@@ -888,6 +914,10 @@ fn the_roar_freezes_enemy_infantry_and_rouses_its_side() -> io::Result<()> {
         Ok(now < end)
     })?;
     assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    // The roar's action: two seconds from the frame after the order.
+    assert_eq!(roaring.first(), Some(&(READY + 1)), "{roaring:?}");
+    assert_eq!(roaring.len(), 60, "{roaring:?}");
+    assert!(roaring.windows(2).all(|w| w[1] == w[0] + 1), "{roaring:?}");
     let at = |f: u32| *states.iter().find(|s| s.0 == f).expect("a frame");
     // Frozen at once and roused within the first scan, for the 8 s echo.
     let (_, frozen, _, roars) = at(READY + 2);
@@ -963,10 +993,12 @@ fn the_breath_power_burns_the_spot_it_is_aimed_at() -> io::Result<()> {
 }
 
 /// The burrow: pointed 400 east, the Tectonyx digs in where it stands
-/// (`USER_2`, held, unselectable and masked) for the dig and the time it
-/// takes to travel there, then comes up at the spot as from a summon
-/// (`USER_1`), and the mark it left is gone. Twice with the same seed, the
-/// same CRC every frame.
+/// (`USER_2`, held and masked) for the dig and the time it takes to travel
+/// there, then comes up at the spot as from a summon (`USER_1`), and the
+/// mark it left is gone. It stays in its player's selection all the while,
+/// though a Ranger dies mid-dig (`deselectObject` for every player keeps
+/// only selectable members), so the bar keeps its buttons. Twice with the
+/// same seed, the same CRC every frame.
 #[test]
 fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
     use iron_dunes_logic::kaiju::{DIG_FRAMES, EMERGE_FRAMES};
@@ -977,12 +1009,15 @@ fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
         iron_dunes_logic::art::condition_bit("USER_1"),
         iron_dunes_logic::art::condition_bit("USER_2"),
     );
-    const UNSELECTABLE_MASKED: u128 = (1 << 4) | (1 << 22);
+    const UNSELECTABLE: u128 = 1 << 4;
+    const MASKED: u128 = 1 << 22;
     let travel = 100;
     let end = READY + DIG_FRAMES + travel + EMERGE_FRAMES + 30;
     let mut runs = Vec::new();
     for _ in 0..2 {
         let mut target = None;
+        let mut ranger = None;
+        let mut ranger_died = false;
         let mut states = Vec::new();
         let mut crcs = Vec::new();
         let summary = run_skirmish(&paths, &options(end), |frame| {
@@ -996,17 +1031,53 @@ fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
                 let to = [p[0] + 400.0, p[1], p[2]];
                 target = Some(to);
                 use_power(frame, b"IronDunes_TectonyxPowerBurrow", Some(to));
+                ranger = Some(place(
+                    frame,
+                    b"AmericaInfantryRanger",
+                    frame.computer,
+                    [0.0, 600.0],
+                )?);
+            }
+            if now == READY + 30 {
+                use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
+                use iron_dunes_logic::body::{self, DamageInfo};
+                let r = frame.list.find(ranger.expect("a ranger")).expect("alive");
+                let info = DamageInfo {
+                    damage_type: DAMAGE_TYPE_NAMES
+                        .iter()
+                        .position(|n| *n == "UNRESISTABLE")
+                        .expect("a damage type"),
+                    death_type: DEATH_NAMES
+                        .iter()
+                        .position(|n| *n == "NORMAL")
+                        .expect("a death type"),
+                    source: None,
+                    amount: body::max_health(&frame.list.objects[r]),
+                    kill: true,
+                    status_type: 0,
+                };
+                body::attempt_damage(frame.list, frame.ctx, r, &info)?;
+            }
+            if now == READY + 31 {
+                ranger_died = dead(frame, ranger.expect("a ranger"));
             }
             if now > READY {
                 let (_, kj) = tectonyxes(frame)[0];
                 let o = &frame.list.objects[kj];
+                let id = o.id;
+                let selected = frame
+                    .list
+                    .selections
+                    .current(frame.human)
+                    .is_some_and(|s| s.ids().contains(&id));
                 states.push((
                     now,
                     o.module_conditions & user_2 != 0,
                     o.module_conditions & user_1 != 0,
-                    o.status & UNSELECTABLE_MASKED == UNSELECTABLE_MASKED,
+                    o.status & (UNSELECTABLE | MASKED) == MASKED,
                     o.position,
                     count_of(frame, b"IronDunes_TectonyxBurrowMark"),
+                    selected,
                 ));
             }
             crcs.push(crc(frame.list, frame.ctx));
@@ -1019,16 +1090,18 @@ fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
         let dig = states.iter().position(|s| s.1).expect("it dug");
         assert!(dig <= 2, "{:?}", &states[..4]);
         let up = states.iter().position(|s| s.2).expect("it came up");
+        assert!(ranger_died);
+        assert!(states.iter().all(|s| s.6), "dropped from the selection");
         for s in &states[dig..up] {
             assert!(s.1 && s.3 && s.4 == start && s.5 == 1, "{s:?}");
         }
         // 400 at 4 a frame is 100 frames down after the dig.
         assert_eq!(up - dig, (DIG_FRAMES + travel) as usize);
-        let (_, digging, rising, masked, pos, marks) = states[up];
+        let (_, digging, rising, masked, pos, marks, _) = states[up];
         assert!(!digging && rising && masked && marks == 0);
         let (dx, dy) = (pos[0] - to[0], pos[1] - to[1]);
         assert!((dx * dx + dy * dy).sqrt() < 60.0, "{pos:?} for {to:?}");
-        let (_, digging, rising, masked, _, _) = *states.last().unwrap();
+        let (_, digging, rising, masked, _, _, _) = *states.last().unwrap();
         assert!(!digging && !rising && !masked);
         runs.push(crcs);
     }

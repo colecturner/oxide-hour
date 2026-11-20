@@ -80,6 +80,14 @@ pub const EMERGE_FRAMES: u32 = 91;
 /// moving, not aiming, and a creature need not turn its body to fire, so
 /// without it the breath could start under the ground.
 const EMERGING_STATUS: u128 = (1 << 4) | (1 << 6) | (1 << 22);
+/// A burrow's statuses: [`EMERGING_STATUS`] less `UNSELECTABLE`, so a
+/// selected unit stays selected under the ground. `GameLogic::
+/// deselectObject`, run for every player whenever any object dies or is
+/// sold, rebuilds each selection from its `Object::isSelectable` members
+/// (`getCurrentSelectionAsAIGroup`), so an `UNSELECTABLE` digger would
+/// drop out of its owner's selection at the first death nearby. Masked,
+/// it still cannot be targeted, picked or attack.
+const BURROW_STATUS: u128 = EMERGING_STATUS & !(1 << 4);
 
 /// How far from the clicked spot the unit may appear.
 const SEARCH_RADIUS: f32 = 200.0;
@@ -389,10 +397,19 @@ pub const DIG_FRAMES: u32 = EMERGE_FRAMES;
 const BURROW_SPEED: f32 = 4.0;
 const MAX_TRAVEL_FRAMES: u32 = 150;
 
+/// The powers whose use the unit acts out, each with the model condition
+/// its draw plays the action under (`IDTectonyx_STOM`, `IDTectonyx_ROAR`;
+/// its weapons use slots A and B only, so nothing else sets these) and the
+/// action's length in frames.
+pub const ACTED_POWERS: [(&[u8], &str, u32); 2] = [
+    (b"IronDunes_TectonyxPowerStomp", "FIRING_C", 40),
+    (b"IronDunes_TectonyxPowerRoar", "PREATTACK_C", 60),
+];
+
 /// Not in retail, run each frame after the commands in a game that asked
 /// for the content. A burrow's mark whose unit is gone is removed. A unit
 /// with a mark that is neither digging nor rising forgets its orders and
-/// digs in where it stands (`USER_2`, held, unselectable and masked) for
+/// digs in where it stands (`USER_2`, held and masked, still selected) for
 /// [`DIG_FRAMES`] and the time it takes to travel there; when that hold
 /// ends it comes up at the mark (`USER_1`, as from a summon) and the mark
 /// goes. Each Tectonyx still coming up plays its heaves, and is
@@ -439,7 +456,7 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
                 let travel = ((dx * dx + dy * dy).sqrt() / BURROW_SPEED) as u32;
                 crate::ai_player::ai_idle(list, ctx, k)?;
                 let o = &mut list.objects[k];
-                o.status |= EMERGING_STATUS;
+                o.status |= BURROW_STATUS;
                 o.module_conditions |= digging;
                 let until = now + DIG_FRAMES + travel.min(MAX_TRAVEL_FRAMES);
                 crate::properties::set_disabled_until(list, ctx, k, held, until)?;
@@ -492,5 +509,51 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
             o.status &= !EMERGING_STATUS;
         }
     }
+    act_out_powers(list, ctx, template);
     Ok(())
+}
+
+/// Each Tectonyx plays a power's action ([`ACTED_POWERS`]) for its length
+/// after the power is used. A power's shared timer (every Tectonyx power
+/// is `SharedSyncedTimer`, one unit to a player) is reset to the use frame
+/// plus the reload, so the frames since the use are the reload less the
+/// frames left; a timer never started, or ready, is past the action. A
+/// dead one stops, so its death plays (`DYING`). It reads only saved
+/// state (the player's timers).
+fn act_out_powers(list: &mut ObjectList, ctx: &NewObjectContext<'_>, template: usize) {
+    let now = ctx.frame;
+    let units: Vec<usize> = list
+        .registered
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let o = &list.objects[i];
+            o.template == template && o.status & OBJECT_STATUS_DESTROYED == 0
+        })
+        .collect();
+    for i in units {
+        let alive = !list.objects[i].effectively_dead;
+        let player = crate::client::controlling_player(list, ctx, i);
+        for (power, condition, frames) in ACTED_POWERS {
+            let Some(reload) = ctx.special_powers.find(power).map(|p| p.reload_time) else {
+                continue;
+            };
+            let ready = ctx
+                .players
+                .players
+                .get(player)
+                .and_then(|p| p.special_power_ready_frame(power));
+            let acting = alive
+                && ready.is_some_and(|ready| {
+                    now < ready && reload.wrapping_sub(ready.wrapping_sub(now)) < frames
+                });
+            let bit = crate::art::condition_bit(condition);
+            let o = &mut list.objects[i];
+            if acting {
+                o.module_conditions |= bit;
+            } else {
+                o.module_conditions &= !bit;
+            }
+        }
+    }
 }

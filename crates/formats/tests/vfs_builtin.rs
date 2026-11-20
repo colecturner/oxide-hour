@@ -123,6 +123,8 @@ fn the_builtin_animations_play_on_the_model() {
         ("ATKB", 41),
         ("DIEA", 81),
         ("EMER", 91),
+        ("STOM", 40),
+        ("ROAR", 60),
     ] {
         let file = format!("Art\\W3D\\IDTectonyx_{suffix}.w3d");
         let anims = read_animations(&read(&mut fs, file.as_bytes()).unwrap());
