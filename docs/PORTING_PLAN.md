@@ -1348,6 +1348,19 @@ restarts 800 to 315, no command waits). New `IRON_DUNES_FRAME_PROFILE` and
 corpus replays are unchanged, the matrix has 62 runs without a stop plus the
 known Hovercraft map error. The crafted sweep (200 replays) is unchanged.
 
+c136 (CL73, PERF14; notes 528, 529): the skirmish score screen's Tactical Analysis
+box now shows the academy's advice. `AcademyStats` is ported (`logic/academy.rs`,
+recorded at the retail call sites, no CRC or save change) and one tip is drawn as
+`calculateAcademyAdvice` picks it; LAN keeps the box empty and replays and
+campaigns hide it, as retail. Ground path searches are about 35% cheaper with
+identical results (a fast step along the line to the goal, free-list links in a
+separate array cleared on save and load; 2017 ms to 1315 ms in searches over 3,000
+cells on the twilight FFA8 replay). Gate: 3,554 release tests pass (3,536 debug),
+the 10 corpus replays are unchanged, the matrix has 62 runs without a stop plus the
+known Hovercraft map error. The crafted sweep (200 replays) is unchanged, and
+`save_roundtrip.sh` (reload and load at frames 3000 and 8000 of the Derky 2v2
+replay) is exact.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
