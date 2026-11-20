@@ -13305,6 +13305,37 @@ markers draw retail's models.
        autotests) always use a window. No logic change.
      - Tests: 3 in `display_mode.rs` (precedence, flag stripping, ini rewrite).
 
+527. Busy 8-player ShockWave games: a per-search clear-width cache for ground path
+     searches, and the LAN loop's frame-rate sample counts client plus logic time.
+     Patch: forkPERF13.patch (7dad0010).
+
+     - Skirmish AI `SKIRMISH_MOVE_TO_APPROACH_PATH` (action 249) finds a ground
+       path with diameter 6, and `clearCellForDiameter` was recomputed for the same
+       cells from every neighbour and in the optimiser (40-85 ms in one action). A
+       per-search memo (`ClearMemo` in `MovementMemo`, never saved, compares equal)
+       now keeps each cell's answer, plus a direct-index read for ground squares
+       inside the map. It is valid because a search changes no cell kind, flag,
+       standing unit or object; a debug build asserts every cached answer against
+       a fresh walk. Results are identical: every-frame CRC md5s match on all 10
+       stock corpus replays and ShockWave sw20craft e1-e8. Frames over 33 ms on
+       sw12craft x1-twilight-ffa8 (20000 frames) fell 30 to 15, max 170 to 77 ms,
+       and on sw17craft c4-twilight-ffa8 38 to 17.
+     - Behaviour fix (LAN only): `run_lan_game_with` fed the client callback's time
+       and the logic frame's time into the busy-time average as two samples, so it
+       averaged (L+C)/2 and the display fps reported to the run-ahead round was
+       about twice what the machine could sustain. A peer slowed by busy frames or
+       a slow client never pulled the frame rate down, and the others hit lockstep
+       waits and pacing restarts. Each sample is now client plus logic, as one
+       retail `GameEngine::update` is. Found from an 8-player playtest slowdown.
+       `lan-soak --client-cost P:MS` (new) makes one peer's client spend that long
+       per frame. 2 peers, `--display-fps auto`, `--client-cost 1:45`, 2400
+       frames: before, the rate stayed at 30, peer 0 had 1755 slowed frames, peer
+       1's clock restarted 800 times and commands waited 0.3 s; after, the rate
+       adapts to 22-24, 370 and 48 slowed frames, 315 restarts and no waits.
+     - New profiling aid `IRON_DUNES_FRAME_PROFILE=MS` (per-phase times of slow
+       frames) and `iron-dunes-viewer draw-check` with `IRON_DUNES_CLIENT_PROFILE=1`;
+       both only read the clock. No simulation result changes.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
