@@ -2661,6 +2661,9 @@ impl Laser {
     }
 }
 
+/// A particle uplink cannon's client beams, as start and end points.
+pub(crate) type UplinkBeams = (ObjectId, Vec<([f32; 3], [f32; 3])>);
+
 /// A client-only laser's object id (it has no logic object).
 const INVALID_OBJECT_ID: ObjectId = 0;
 
@@ -3375,6 +3378,12 @@ impl Effects {
             c.nodes = Some(nodes);
         }
         self.remove_uplink_effects(c);
+        // `m_connectorNodePosition` and `m_laserOriginPosition` until
+        // `createConnectorLasers` first caches the bones: the object's
+        // place (`onObjectCreated`). A cannon fired at once (a script, an
+        // instant special power) makes its ground-to-orbit beam first.
+        let here = list.objects[index].position;
+        let up = |c: &UplinkClient| c.up.unwrap_or((here, here));
         use Intensity::*;
         use UplinkStatus::*;
         let grow = d.width_grow_frames;
@@ -3384,25 +3393,25 @@ impl Effects {
             AlmostReady | ReadyToFire => {
                 self.outer_flares(c, d, Medium);
                 self.connector_lasers(list, ctx, fs, library, animator, index, d, c, Medium);
-                self.connector_flare(c, d, Medium);
+                self.connector_flare(c, d, Medium, up(c).0);
                 if status == ReadyToFire {
-                    self.base_flare(c, d, Light);
+                    self.base_flare(c, d, Light, up(c).1);
                 }
             }
             Firing => {
                 let frames = if reveal { 0 } else { grow };
-                self.ground_to_orbit(ctx, fs, library, d, c, frames);
+                self.ground_to_orbit(ctx, fs, library, d, c, frames, up(c).1);
                 self.outer_flares(c, d, Intense);
                 self.connector_lasers(list, ctx, fs, library, animator, index, d, c, Intense);
-                self.connector_flare(c, d, Intense);
-                self.base_flare(c, d, Intense);
+                self.connector_flare(c, d, Intense, up(c).0);
+                self.base_flare(c, d, Intense, up(c).1);
             }
             Postfire => {
                 self.outer_flares(c, d, Medium);
                 self.connector_lasers(list, ctx, fs, library, animator, index, d, c, Medium);
-                self.connector_flare(c, d, Medium);
-                self.base_flare(c, d, Medium);
-                self.ground_to_orbit(ctx, fs, library, d, c, 0);
+                self.connector_flare(c, d, Medium, up(c).0);
+                self.base_flare(c, d, Medium, up(c).1);
+                self.ground_to_orbit(ctx, fs, library, d, c, 0, up(c).1);
                 // `setDecayFrames`: none when revealed this frame.
                 if let (false, true, Some(beam)) = (reveal, grow > 0, c.lasers.last_mut()) {
                     beam.decay = Some((ctx.frame, ctx.frame + grow));
@@ -3429,12 +3438,21 @@ impl Effects {
         let Some(anim) = animator.object(o.id) else {
             return Vec::new();
         };
-        let Some((module, model, Some(state))) =
+        // `getMultiLogicalBonePosition` asks the drawable's modules in
+        // turn (`getPristineBonePositions`): the first model with the
+        // first outer bone.
+        let mut first = d.outer_effect_base_bone_name.clone();
+        first.extend_from_slice(b"01");
+        let Some((module, model, state)) =
             anim.modules
                 .iter()
                 .enumerate()
-                .find_map(|(i, m)| match m.shown {
-                    Shown::Model(model) => Some((i, model, m.state)),
+                .find_map(|(i, m)| match (m.shown, m.state) {
+                    (Shown::Model(model), Some(state))
+                        if library.skeleton(model).bone(&first).is_some() =>
+                    {
+                        Some((i, model, state))
+                    }
                     _ => None,
                 })
         else {
@@ -3456,6 +3474,18 @@ impl Effects {
             }
         }
         self.bones = bones;
+        out
+    }
+
+    /// Each particle uplink cannon's client beams (connectors and the
+    /// ground-to-orbit beam) as start and end points, for the draw checks.
+    pub(crate) fn uplink_lasers(&self) -> Vec<UplinkBeams> {
+        let mut out: Vec<_> = self
+            .uplinks
+            .iter()
+            .map(|(&id, c)| (id, c.lasers.iter().map(|l| (l.start, l.end)).collect()))
+            .collect();
+        out.sort_by_key(|(id, _)| *id);
         out
     }
 
@@ -3502,9 +3532,12 @@ impl Effects {
         intensity: Intensity,
     ) {
         if c.up.is_none() {
-            // `m_laserOriginPosition` starts at the object
-            // (`onObjectCreated`).
-            let mut up = ([0.0; 3], list.objects[index].position);
+            // `m_connectorNodePosition` and `m_laserOriginPosition` start
+            // at the object (`onObjectCreated`), and keep it for a bone the
+            // drawable lacks. At the world origin, as before, every
+            // connector beam ran from the dish across the map to (0, 0).
+            let here = list.objects[index].position;
+            let mut up = (here, here);
             if !d.connector_bone_name.is_empty() {
                 let at = |e: &mut Self, name: &[u8]| {
                     e.posed_bone(list, ctx, library, animator, index, name)
@@ -3538,13 +3571,13 @@ impl Effects {
         c: &mut UplinkClient,
         d: &ParticleUplinkCannonUpdateModuleData,
         intensity: Intensity,
+        at: [f32; 3],
     ) {
         let name = match intensity {
             Intensity::Light => return,
             Intensity::Medium => &d.connector_medium_flare_particle_system_name,
             Intensity::Intense => &d.connector_intense_flare_particle_system_name,
         };
-        let at = c.up.map_or([0.0; 3], |u| u.0);
         self.flare(c, name, at);
     }
 
@@ -3554,13 +3587,13 @@ impl Effects {
         c: &mut UplinkClient,
         d: &ParticleUplinkCannonUpdateModuleData,
         intensity: Intensity,
+        at: [f32; 3],
     ) {
         let name = match intensity {
             Intensity::Light => &d.laser_base_light_flare_particle_system_name,
             Intensity::Medium => &d.laser_base_medium_flare_particle_system_name,
             Intensity::Intense => &d.laser_base_intense_flare_particle_system_name,
         };
-        let at = c.up.map_or([0.0; 3], |u| u.1);
         self.flare(c, name, at);
     }
 
@@ -3574,6 +3607,7 @@ impl Effects {
 
     /// `createGroundToOrbitLaser`: the beam from the fire bone 500 up,
     /// widening over `frames`.
+    #[allow(clippy::too_many_arguments)]
     fn ground_to_orbit(
         &mut self,
         ctx: &NewObjectContext<'_>,
@@ -3582,8 +3616,8 @@ impl Effects {
         d: &ParticleUplinkCannonUpdateModuleData,
         c: &mut UplinkClient,
         frames: u32,
+        origin: [f32; 3],
     ) {
-        let origin = c.up.map_or([0.0; 3], |u| u.1);
         let orbit = [origin[0], origin[1], origin[2] + 500.0];
         let name = &d.particle_beam_laser_name;
         if let Some(mut l) = self.free_laser(ctx, fs, library, name, origin, orbit) {
@@ -3642,11 +3676,15 @@ impl Effects {
     ) -> Option<[f32; 3]> {
         let o = &list.objects[index];
         let anim = animator.object(o.id)?;
+        // `Drawable::getCurrentClientBonePositions`: the first draw module
+        // whose model has the bone.
         for (module, m) in anim.modules.iter().enumerate() {
             let (Shown::Model(model), Some(state)) = (m.shown, m.state) else {
                 continue;
             };
-            let bone = library.skeleton(model).bone(name)?;
+            let Some(bone) = library.skeleton(model).bone(name) else {
+                continue;
+            };
             let root = model_root(list, ctx, library, index, module, state);
             let mut bones = std::mem::take(&mut self.bones);
             pose_module(

@@ -91,7 +91,13 @@ pub(super) struct Coverage {
     pub headlights_drawn: u32,
     /// Riders drawn with the containers that show them.
     pub riders_drawn: u32,
+    /// Particle uplink cannon client beams checked.
+    pub uplink_beams: u64,
 }
+
+/// How far from its cannon an uplink beam's end may lie: the outer nodes
+/// and the connector sit on the dish, well inside its footprint.
+const UPLINK_BEAM_REACH: f32 = 250.0;
 
 impl Coverage {
     #[cfg(test)]
@@ -108,6 +114,7 @@ impl Coverage {
         self.riders_drawn += o.riders_drawn;
         self.disguised_drawn += o.disguised_drawn;
         self.headlights_drawn += o.headlights_drawn;
+        self.uplink_beams += o.uplink_beams;
     }
 }
 
@@ -677,6 +684,28 @@ impl Checker {
                     template,
                     "stream or laser drawn in the fog",
                     String::new(),
+                );
+            }
+        }
+        // A particle uplink cannon's client beams run between its own
+        // bones (outer nodes, connector, fire bone) and straight up from
+        // the fire bone (`createConnectorLasers`, `createGroundToOrbitLaser`):
+        // every end lies within the dish's footprint.
+        for (id, beams) in loaders.scene.uplink_lasers() {
+            let Some(index) = list.find(id) else {
+                continue;
+            };
+            let at = list.objects[index].position;
+            let far = |p: [f32; 3]| (p[0] - at[0]).hypot(p[1] - at[1]) > UPLINK_BEAM_REACH;
+            self.cover.uplink_beams += beams.len() as u64;
+            if let Some((start, end)) = beams.iter().find(|(s, e)| far(*s) || far(*e)) {
+                let template = template_of(list, ctx, id).unwrap_or_default();
+                self.fail(
+                    now,
+                    id,
+                    template,
+                    "uplink beam end far from its cannon",
+                    format!("beam {start:?} -> {end:?}, cannon at {at:?}"),
                 );
             }
         }

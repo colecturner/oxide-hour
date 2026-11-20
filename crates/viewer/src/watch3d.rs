@@ -2770,6 +2770,11 @@ impl PlayScene {
         &self.effects
     }
 
+    /// Each particle uplink cannon's client beams, for the draw checks.
+    pub(crate) fn uplink_lasers(&self) -> Vec<crate::effects::UplinkBeams> {
+        self.effects.uplink_lasers()
+    }
+
     /// Each drawable's terrain tracks, by object and draw module.
     pub(crate) fn tracks(
         &self,
