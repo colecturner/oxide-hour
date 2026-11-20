@@ -110,15 +110,10 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::CustomCursor;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
-#[path = "draw_checks.rs"]
 pub(crate) mod draw_checks;
-#[path = "play_game.rs"]
 mod game;
-#[path = "rally_line.rs"]
 mod rally_line;
-#[path = "ui_dump.rs"]
 mod ui_dump;
-#[path = "world_steps.rs"]
 mod world_steps;
 
 /// `ui-dump` ([`ui_dump::run`]).
@@ -131,19 +126,14 @@ pub(crate) fn ui_dump_run(
     ui_dump::run(replay, slot, out, every)
 }
 #[cfg(test)]
-#[path = "jet_condition_check.rs"]
 mod jet_condition_check;
 #[cfg(test)]
-#[path = "observer_check.rs"]
 mod observer_check;
 #[cfg(test)]
-#[path = "power_plant_check.rs"]
 mod power_plant_check;
 #[cfg(test)]
-#[path = "play_render_check.rs"]
 mod render_check;
 #[cfg(test)]
-#[path = "superweapon_fx_check.rs"]
 mod superweapon_fx_check;
 
 const HFOV_DEGREES: f32 = 50.0;
