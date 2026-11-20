@@ -13073,6 +13073,36 @@ markers draw retail's models.
      - No shipped map has a `WaveGuide1` waypoint, so `WaveGuideUpdate` never runs.
      - Both are reachable only on custom maps, so they are closed without oracle checks.
 
+514. Shoreline waves from the map's `.wak` file draw (W3DWaterTracks).
+     Patch: forkCL68.patch (6a676f85).
+
+     - The port follows `WaterTracksRenderSystem`. `loadTracks` reads the map's `.wak`
+       (last four characters of the map name replaced): records of a start `Vector2`, an
+       end `Vector2` and a `waveType`, then an `Int` count. A record matching a bound track
+       (`findTrack`) is skipped, still counts, and the next record is read in its place
+       (`goto tryagain`). Each primary wave alternates `flipU`; a type with
+       `m_secondWaveTimeOffset` gets a second opposite-flip wave. Types outside 0-4 are
+       skipped (retail would index past `waveTypeInfo`).
+     - `bindTrack` inserts a track before the first of its type (head if none), then every
+       bound track restarts at its offset (`SYNC_WAVES`); draw order follows the list.
+       `init` travels start to end from `m_waveDistance` back, with truncated
+       `m_totalMs` (Ocean 12533 ms, second wave 6267 ms behind).
+     - `render` draws one two-sided quad per track at the water height under the tail plus
+       1.5 (retail leaves `waterHeight` uninitialised off water; the port keeps the last
+       one), white with alpha `REAL_TO_INT(waveAlpha*255)`, alpha shader, `wave256`,
+       shroud-modulated, right after the water. `flush` draws nothing when
+       `TransparentWaterDepth` is 0.
+     - Departure: retail's `update` adds a fixed 33 ms per drawn water frame; the port adds
+       33 ms per logic frame in the client step (and per frame of watch3d), with the
+       restart (elapsed >= total) there too. Identical at 30 drawn frames a second; at a
+       higher display rate retail's waves would speed up and the port's do not.
+     - `TerrainLogic::water_height` became `pub`; visibility only, no CRC moves.
+     - Retail screenshot SSIM s7 12000 (Tournament A beach): 0.859 to 0.927. Open: the
+       waves look fainter than retail's (phase, gamma or the water under them).
+     - Tests: `water_tracks::tests` (cycle and second wave, duplicate-record quirk, list
+       order and quad heights, `.wak` path, Tournament A install test: 340 Ocean records,
+       680 tracks).
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
