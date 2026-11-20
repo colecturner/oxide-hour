@@ -3864,6 +3864,9 @@ pub enum ShellStep {
     /// The tactical view looks at a world point (a game script's camera
     /// move, as a radar click makes it).
     Look(f32, f32),
+    /// The tactical view's height, as the mouse wheel sets it: this many
+    /// notches out (negative: in), within the wheel's limits.
+    Zoom(f32),
     /// A game script's test fixture, which the logic thread applies
     /// ([`world_steps`]); the window passes over it.
     World(world_steps::WorldStep),
@@ -3887,6 +3890,7 @@ fn script_step(words: &[&str], bad: &dyn Fn() -> String) -> Result<ShellStep, St
         Some("up") => ShellStep::Up(xy(2)?, xy(3)?),
         Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
         Some("look") => ShellStep::Look(xy(2)?, xy(3)?),
+        Some("zoom") => ShellStep::Zoom(xy(2)?),
         Some("quit") => ShellStep::Quit,
         _ => return Err(bad()),
     })
@@ -4879,7 +4883,7 @@ impl App {
                     }
                 }
                 // The shell has no tactical view, nor a world.
-                ShellStep::Look(..) | ShellStep::World(_) => {}
+                ShellStep::Look(..) | ShellStep::Zoom(_) | ShellStep::World(_) => {}
                 ShellStep::Quit => {
                     lock(&self.shared.control).quit = true;
                 }
@@ -4999,6 +5003,7 @@ impl App {
                     return;
                 }
                 ShellStep::Look(x, y) => self.radar_look_at([x, y, 0.0]),
+                ShellStep::Zoom(notches) => self.wheel_zoom(-notches),
                 // The logic thread's.
                 ShellStep::World(_) => {}
                 ShellStep::Quit => {
@@ -5316,6 +5321,14 @@ impl App {
     }
 
     /// The tactical view looks at a radar point (`TheTacticalView->lookAt`).
+    /// The mouse wheel's zoom: `notches` in (positive) or out.
+    fn wheel_zoom(&mut self, notches: f32) {
+        if let Some(camera) = &mut self.camera {
+            camera.height = (camera.height / 1.15f32.powf(notches))
+                .clamp(self.defaults[2] * 0.25, self.defaults[3] * 8.0);
+        }
+    }
+
     fn radar_look_at(&mut self, p: Vec3) {
         if let Some(camera) = &mut self.camera {
             camera.target = [p[0], p[1]];
@@ -8128,6 +8141,10 @@ impl App {
     /// The finished game's state, window and shared, goes with it.
     fn reset_game_state(&mut self) {
         *lock(&self.shared.status) = Status::default();
+        // The next game's library numbers its textures and models from 0.
+        if let Some(renderer) = &mut self.renderer {
+            renderer.forget_game_assets();
+        }
         lock(&self.shared.orders).clear();
         lock(&self.shared.clicks).clear();
         *lock(&self.shared.human) = None;
@@ -9051,9 +9068,8 @@ impl ApplicationHandler for App {
                 };
                 if let Some(p) = &mut self.placement {
                     p.angle += notches * 15f32.to_radians();
-                } else if let Some(camera) = &mut self.camera {
-                    camera.height = (camera.height / 1.15f32.powf(notches))
-                        .clamp(self.defaults[2] * 0.25, self.defaults[3] * 8.0);
+                } else {
+                    self.wheel_zoom(notches);
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {

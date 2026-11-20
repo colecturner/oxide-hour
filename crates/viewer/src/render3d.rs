@@ -54,6 +54,75 @@ pub enum DecalBlend {
     Additive,
 }
 
+/// A game's textures on the GPU by the number its model library gave each
+/// (`ModelLibrary::texture`), and the bind groups made for sprites' and
+/// decals' (`None`: untextured). Each game's library numbers its textures
+/// from 0 again, so a number names another picture from one game to the
+/// next: a group holds the texture it was made for and goes when its
+/// number gets another ([`Self::set`]), and a new game starts the table
+/// afresh ([`Self::clear`]).
+#[derive(Debug)]
+pub struct GameTextures<V, G> {
+    views: Vec<Option<V>>,
+    groups: std::collections::HashMap<Option<u32>, G>,
+}
+
+impl<V, G> Default for GameTextures<V, G> {
+    fn default() -> Self {
+        Self {
+            views: Vec::new(),
+            groups: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl<V, G> GameTextures<V, G> {
+    /// Texture `id`, if it has arrived.
+    pub fn view(&self, id: u32) -> Option<&V> {
+        self.views.get(id as usize).and_then(Option::as_ref)
+    }
+
+    /// Texture `id` is `view` from now on; a group made for the texture it
+    /// replaces is made again when next drawn.
+    pub fn set(&mut self, id: u32, view: V) {
+        self.groups.remove(&Some(id));
+        let id = id as usize;
+        if self.views.len() <= id {
+            self.views.resize_with(id + 1, || None);
+        }
+        self.views[id] = Some(view);
+    }
+
+    /// The group for `texture`, made by `make` from its view (`None`:
+    /// untextured) the first time; none for a texture still on its way.
+    pub fn group(
+        &mut self,
+        texture: Option<u32>,
+        make: impl FnOnce(Option<&V>) -> G,
+    ) -> Option<&G> {
+        if !self.groups.contains_key(&texture) {
+            let view = texture.and_then(|t| self.view(t));
+            if texture.is_some() && view.is_none() {
+                return None;
+            }
+            let group = make(view);
+            self.groups.insert(texture, group);
+        }
+        self.groups.get(&texture)
+    }
+
+    /// The group made for `texture`, if any.
+    pub fn made(&self, texture: Option<u32>) -> Option<&G> {
+        self.groups.get(&texture)
+    }
+
+    /// Forgets every texture and group: the next game's arrive afresh.
+    pub fn clear(&mut self) {
+        self.views.clear();
+        self.groups.clear();
+    }
+}
+
 /// One corner of a decal's triangles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DecalVertex {
@@ -928,7 +997,7 @@ pub struct Renderer {
     /// Opaque and alpha-tested, alpha-blended, additive.
     /// Culled, then two-sided.
     model_pipelines: [[wgpu::RenderPipeline; 8]; 2],
-    textures: Vec<Option<wgpu::TextureView>>,
+    textures: GameTextures<wgpu::TextureView, wgpu::BindGroup>,
     models: Vec<Option<Vec<GpuPart>>>,
     model_instances: wgpu::Buffer,
     model_instance_capacity: u64,
@@ -954,7 +1023,6 @@ pub struct Renderer {
     sprite_sampler: wgpu::Sampler,
     /// Alpha-tested, alpha-blended, multiplied, additive.
     sprite_pipelines: [wgpu::RenderPipeline; 4],
-    sprite_groups: std::collections::HashMap<Option<u32>, wgpu::BindGroup>,
     sprites: wgpu::Buffer,
     sprite_capacity: u64,
     /// Each run of sprites with one pipeline and texture.
@@ -2147,7 +2215,6 @@ impl Renderer {
             sprite_texture_layout,
             sprite_sampler,
             sprite_pipelines,
-            sprite_groups: std::collections::HashMap::new(),
             sprites,
             sprite_capacity,
             sprite_draws: Vec::new(),
@@ -2206,7 +2273,7 @@ impl Renderer {
             model_samplers: std::collections::HashMap::new(),
             white,
             model_pipelines,
-            textures: Vec::new(),
+            textures: GameTextures::default(),
             models: Vec::new(),
             model_instances,
             model_instance_capacity,
@@ -2668,31 +2735,25 @@ impl Renderer {
             self.queue.write_buffer(&self.sprites, 0, &bytes);
         }
         for &(_, texture, _) in &self.sprite_draws {
-            if self.sprite_groups.contains_key(&texture) {
-                continue;
-            }
-            let view = texture
-                .and_then(|t| self.textures.get(t as usize))
-                .and_then(Option::as_ref);
+            let (device, layout) = (&self.device, &self.sprite_texture_layout);
+            let (white, sampler) = (&self.white, &self.sprite_sampler);
             // A texture still on its way waits for a later frame.
-            if texture.is_some() && view.is_none() {
-                continue;
-            }
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sprite texture"),
-                layout: &self.sprite_texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view.unwrap_or(&self.white)),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sprite_sampler),
-                    },
-                ],
+            self.textures.group(texture, |view| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("sprite texture"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view.unwrap_or(white)),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ],
+                })
             });
-            self.sprite_groups.insert(texture, group);
         }
     }
 
@@ -2801,10 +2862,7 @@ impl Renderer {
         let mut draws = Vec::new();
         let mut count = 0u32;
         for road in roads {
-            let view = road
-                .texture
-                .and_then(|t| self.textures.get(t as usize))
-                .and_then(Option::as_ref);
+            let view = road.texture.and_then(|t| self.textures.view(t));
             let Some(view) = view else {
                 continue;
             };
@@ -3018,33 +3076,28 @@ impl Renderer {
             .map(|d| d.1)
             .collect();
         for texture in textures {
-            if self.sprite_groups.contains_key(&texture) {
-                continue;
-            }
-            let view = texture
-                .and_then(|t| self.textures.get(t as usize))
-                .and_then(Option::as_ref);
-            if texture.is_some() && view.is_none() {
-                continue;
-            }
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("decal texture"),
-                layout: &self.sprite_texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view.unwrap_or(&self.white)),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sprite_sampler),
-                    },
-                ],
+            let (device, layout) = (&self.device, &self.sprite_texture_layout);
+            let (white, sampler) = (&self.white, &self.sprite_sampler);
+            // A texture still on its way waits for a later frame.
+            self.textures.group(texture, |view| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("decal texture"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view.unwrap_or(white)),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ],
+                })
             });
-            self.sprite_groups.insert(texture, group);
         }
         if let (None, Some((_, _, Some(t)))) = (&self.water_group, &self.standing_water) {
-            if let Some(view) = self.textures.get(*t as usize).and_then(Option::as_ref) {
+            if let Some(view) = self.textures.view(*t) {
                 self.water_group =
                     Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("water texture"),
@@ -3100,7 +3153,7 @@ impl Renderer {
         pass.set_bind_group(0, &self.sprite_globals_group, &[]);
         pass.set_vertex_buffer(0, self.decal_buffer.slice(..));
         for (pipeline, texture, range) in draws {
-            let Some(group) = self.sprite_groups.get(texture) else {
+            let Some(group) = self.textures.made(*texture) else {
                 continue;
             };
             pass.set_pipeline(&self.decal_pipelines[*pipeline]);
@@ -3170,11 +3223,35 @@ impl Renderer {
             w = (w / 2).max(1);
             h = (h / 2).max(1);
         }
-        let id = id as usize;
-        if self.textures.len() <= id {
-            self.textures.resize_with(id + 1, || None);
+        self.set_texture_view(
+            id,
+            texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+    }
+
+    /// The texture at `id` is `view` from now on. A bind group made for
+    /// the texture that held `id` before (an earlier game's: each game's
+    /// model library numbers its textures from 0 again) is dropped, so a
+    /// sprite, decal or the standing water never samples the old one.
+    fn set_texture_view(&mut self, id: u32, view: wgpu::TextureView) {
+        if self
+            .standing_water
+            .as_ref()
+            .is_some_and(|(_, _, t)| *t == Some(id))
+        {
+            self.water_group = None;
         }
-        self.textures[id] = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        self.textures.set(id, view);
+    }
+
+    /// Forgets the textures and models a game uploaded: the next game's
+    /// library numbers its own from 0, and until they arrive nothing may
+    /// draw with the last game's under the same numbers.
+    pub fn forget_game_assets(&mut self) {
+        self.textures.clear();
+        self.models.clear();
+        self.scrolling.clear();
+        self.water_group = None;
     }
 
     /// The models' sampler for a texture's filter: repeating unless a
@@ -3256,13 +3333,11 @@ impl Renderer {
             let [main_sampler, detail_sampler] = part.filters.map(|f| self.model_sampler(f));
             let view = part
                 .texture
-                .and_then(|t| self.textures.get(t as usize))
-                .and_then(Option::as_ref)
+                .and_then(|t| self.textures.view(t))
                 .unwrap_or(&self.white);
             let detail_view = part
                 .detail
-                .and_then(|d| self.textures.get(d.texture as usize))
-                .and_then(Option::as_ref)
+                .and_then(|d| self.textures.view(d.texture))
                 .unwrap_or(&self.white);
             let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("model part"),
@@ -3725,7 +3800,7 @@ impl Renderer {
                     pass.set_bind_group(0, &self.sprite_globals_group, &[]);
                     pass.set_vertex_buffer(0, self.sprites.slice(..));
                     for (pipeline, texture, range) in &self.sprite_draws {
-                        let Some(group) = self.sprite_groups.get(texture) else {
+                        let Some(group) = self.textures.made(*texture) else {
                             continue;
                         };
                         pass.set_pipeline(&self.sprite_pipelines[*pipeline]);
@@ -3989,6 +4064,70 @@ fn cloud_offset(frame: u32) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_game_draws_its_own_textures_under_the_first_games_numbers() {
+        // Two games in one process, as a restart or a new skirmish from the
+        // shell plays them: each game's model library numbers its textures
+        // in the order the game first needs them. The first map blows
+        // something up before its trees cast shadows; the second has trees
+        // in view from the start. The renderer outlives both, as the
+        // window's does.
+        use crate::models::ModelLibrary;
+        let dir = std::env::temp_dir().join(format!("iron-dunes-two-games-{}", std::process::id()));
+        let textures_dir = dir.join("Art").join("Textures");
+        std::fs::create_dir_all(&textures_dir).unwrap();
+        // One pixel each, BGRA: the explosion white, the shadow grey.
+        let tga = |bgra: [u8; 4]| {
+            let mut bytes = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28];
+            bytes.extend(bgra);
+            bytes
+        };
+        const EXPLOSION: [u8; 4] = [255, 255, 255, 255];
+        const SHADOW: [u8; 4] = [128, 128, 128, 255];
+        std::fs::write(textures_dir.join("exfire.tga"), tga(EXPLOSION)).unwrap();
+        std::fs::write(textures_dir.join("shadow.tga"), tga(SHADOW)).unwrap();
+        let mut fs = iron_dunes_formats::vfs::FileSystem::open(&dir, None).unwrap();
+
+        // The window's table, its views each texture's first pixel and its
+        // groups the view they were made from.
+        let mut table: GameTextures<[u8; 4], [u8; 4]> = GameTextures::default();
+        let upload = |table: &mut GameTextures<[u8; 4], [u8; 4]>, library: &mut ModelLibrary| {
+            for (id, data) in library.new_textures.drain(..) {
+                table.set(id, data.levels[0][..4].try_into().unwrap());
+            }
+        };
+        let draw = |table: &mut GameTextures<[u8; 4], [u8; 4]>, id: Option<u32>| {
+            table.group(id, |view| *view.unwrap()).copied()
+        };
+
+        let mut first = ModelLibrary::new();
+        let fire = first.texture(&mut fs, b"exfire.tga");
+        let shadow = first.texture(&mut fs, b"shadow.tga");
+        upload(&mut table, &mut first);
+        assert_eq!(draw(&mut table, fire), Some([255; 4]));
+        assert_eq!(draw(&mut table, shadow), Some([128, 128, 128, 255]));
+
+        // The second game, after the window forgot the first's.
+        table.clear();
+        let mut second = ModelLibrary::new();
+        let shadow = second.texture(&mut fs, b"shadow.tga");
+        let fire = second.texture(&mut fs, b"exfire.tga");
+        assert_eq!(shadow, Some(0), "the first game's explosion number");
+        // Until the uploads arrive, nothing draws with the first game's.
+        assert_eq!(draw(&mut table, shadow), None);
+        upload(&mut table, &mut second);
+        assert_eq!(draw(&mut table, shadow), Some([128, 128, 128, 255]));
+        assert_eq!(draw(&mut table, fire), Some([255; 4]));
+
+        // Without the forgetting, a number's new texture still drops the
+        // group made for its old one.
+        let mut third = ModelLibrary::new();
+        let fire = third.texture(&mut fs, b"exfire.tga");
+        upload(&mut table, &mut third);
+        assert_eq!(draw(&mut table, fire), Some([255; 4]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_eye_comes_back_out_of_a_view_projection() {
