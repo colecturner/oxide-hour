@@ -13336,6 +13336,49 @@ markers draw retail's models.
        frames) and `iron-dunes-viewer draw-check` with `IRON_DUNES_CLIENT_PROFILE=1`;
        both only read the clock. No simulation result changes.
 
+528. The skirmish score screen's Tactical Analysis box shows the academy's advice.
+     Patch: forkCL73.patch (9906663f).
+
+     - `AcademyStats` (EA AcademyStats.cpp/.h) is ported in
+       `crates/logic/src/academy.rs` as `Player::academy`. Its `crc()` is empty and
+       `Player::xfer` does not save it, so CRCs and saves are unchanged.
+     - Each stat is recorded at the retail call sites, and the original's quirks
+       are kept because they decide which tips can come up: the supply centre
+       always costs 1000 for tip 2; `update` runs every frame; income is never
+       hooked because tip 30 ("NoIncome") is always available through the unsigned
+       `m_lastIncomeFrame - now`; tip 31 never comes up (only the neutral player's
+       mines are counted); tips 21 and 32 are never ruled out.
+     - `calculateAcademyAdvice` gives the local player one tip, from tier 1, then 2,
+       then 3, drawing `GameClientRandomValue` from the viewer's own clock-seeded
+       generator (retail's client generator is not deterministic either). The tip
+       is drawn once, as the score screen comes up, in `ListboxWarschoolAdvice`
+       (word-wrapped, white, clipped, `W3DGadgetListBoxDraw`).
+     - It shows only in a skirmish (or internet) game with the local player listed,
+       as `populatePlayerInfo` does. LAN keeps the list empty and replays and
+       campaigns keep it hidden, as retail. User-reported: the box was empty.
+     - Tests: `academy::tests` (selection, fall-through to tier 2, record
+       arithmetic, unsigned random ranges) and `score::tests`.
+
+529. Cheaper ground path searches (port-only, results identical).
+     Patch: forkPERF14.patch (709f09e0).
+
+     - The line walk toward the goal takes a fast step (`line_step_known`) when the
+       generation's verdicts may be read: a STOP verdict ends the walk, and a PASS
+       cell already on a list at no more than the step's cost only has its
+       blocked-by-ally mark cleared, as `examine_cell_on_line` does. The cell-info
+       pool's free-list links move to a separate array (`InfoPool::next_free`,
+       derived data rebuilt when it does not cover the released infos). The
+       neighbour loop reads the zone-block passable flag after the on-list and
+       diagonal checks. Debug builds assert each fast verdict and the free list.
+     - Snapshot: the free-list cache is cleared on save and load. This also fixes a
+       stale cache left by a load into a live pathfinder, where a stale `(slot,
+       next)` matching the loaded head could give a wrong successor.
+     - Numbers: total time in searches over 3,000 cells on x1-twilight-ffa8 to frame
+       6000 fell 2017 ms to 1315 ms (about 0.65), identical CRC md5. Full replays
+       (loaded machine): x1 frames over 33 ms 40 to 38, max 84 to 63 ms; c4 724 to
+       495, max 130 to 100 ms. Every-frame CRC md5s are identical on the 10 stock
+       corpus replays, sw20craft and sw23craft.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
