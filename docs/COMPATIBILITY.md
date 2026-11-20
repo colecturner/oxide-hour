@@ -13379,6 +13379,38 @@ markers draw retail's models.
        495, max 130 to 100 ms. Every-frame CRC md5s are identical on the 10 stock
        corpus replays, sw20craft and sw23craft.
 
+530. The secret unit Tectonyx has its own command set, creature body, cameos,
+     sounds and actions (port-only content; no retail behaviour departs).
+     Patches: forkKAIJU5, forkKAIJU6, forkKAIJU7.
+
+     - Summon: thirty clicks on bare ground, in a skirmish or an all-port LAN game
+       only. The LAN capability moves to `CAP_KAIJU = 1 << 6` (content version 3,
+       bits 4 and 5 retired); every peer must run this build to summon, and a
+       retail peer advertises no capabilities, so it never summons.
+     - Commands (`IronDunes_TectonyxCommandSet`): Atomic Breath (targeted, the full
+       three-shot chain, 45 s), Tectonic Stomp (15 s, a 220/80 CRUSH quake in radius
+       60/130 that spares allies), Roar (25 s, enemy infantry and vehicles frozen,
+       allies enthusiastic and healed for 8 s), Burrow (60 s, digs, travels
+       underground and comes up at the target), plus the stock Attack Move, Guard
+       and Stop. The powers borrow unused Enums so the retail player gates allow
+       them.
+     - Body: a creature, not a vehicle (KindOf SELECTABLE CAN_ATTACK
+       ATTACK_NEEDS_LINE_OF_SIGHT), so hijack, EMP, neutron unmanning, repair and
+       the vehicle path-priority yield do not apply. It still crushes (CrusherLevel
+       3) and is hit by ground and air weapons.
+     - While burrowed it is MASKED and NO_ATTACK but not UNSELECTABLE: it stays in
+       the selection (and the control bar keeps its buttons) and is only
+       untargetable. UNSELECTABLE made the logic squad drop it at the next death
+       anywhere, as retail's `GameLogic::deselectObject` rebuilds selections from
+       selectable members only.
+     - Art and sound: its own cameos (IDTectCameos.tga, IDTectImages.ini), 12
+       generated sounds (`tools/kaiju_sounds.py`, IDTectAudio.ini), and Stomp and
+       Roar animations (`tools/kaiju_actions.py`, played through FIRING_C and
+       PREATTACK_C from the powers' shared timers). Strings come from a port table
+       behind the CSF.
+     - Tests: crates/port-tools/tests/kaiju.rs (13), plus the cameo and sound tests
+       (need the install). Corpus replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
