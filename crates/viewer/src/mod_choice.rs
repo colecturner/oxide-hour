@@ -2,13 +2,13 @@
 // Original Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The main menu's mod choice. Where ShockWave content is at hand (a
-//! ShockWave directory named by `IRON_DUNES_MOD_DIR` next to an
+//! ShockWave directory named by `OXIDE_HOUR_MOD_DIR` next to an
 //! installation, or a content pack holding both the stock game and the mod)
 //! the player picks Stock or ShockWave. The choice is kept in
 //! `IronDunes.ini` beside `Options.ini` (a key of this port's own, which the
 //! original game never reads) and applied at startup when nothing names a
-//! profile: `--profile`, `--mod-dir`, `IRON_DUNES_PROFILE` and
-//! `IRON_DUNES_PACK` always win.
+//! profile: `--profile`, `--mod-dir`, `OXIDE_HOUR_PROFILE` and
+//! `OXIDE_HOUR_PACK` always win.
 //!
 //! The profile is fixed before any file system opens, so a change of mod
 //! saves the choice and restarts the program.
@@ -66,7 +66,7 @@ pub enum Source {
 pub enum Plan {
     /// Leave the environment as it is.
     Leave,
-    /// Set `IRON_DUNES_PROFILE` to this value.
+    /// Set `OXIDE_HOUR_PROFILE` to this value.
     Profile(String),
 }
 
@@ -162,13 +162,15 @@ pub fn write_remembered(path: &Path, choice: Choice) -> std::io::Result<()> {
 }
 
 fn env_set(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|v| !v.is_empty())
+    oxide_hour_core::env::var_os(name).is_some_and(|v| !v.is_empty())
 }
 
 /// Where this run's ShockWave content is.
 pub fn detect_source() -> Source {
-    if env_set("IRON_DUNES_INSTALL") {
-        if let Some(dir) = std::env::var_os("IRON_DUNES_MOD_DIR").filter(|v| !v.is_empty()) {
+    if env_set("OXIDE_HOUR_INSTALL") {
+        if let Some(dir) =
+            oxide_hour_core::env::var_os("OXIDE_HOUR_MOD_DIR").filter(|v| !v.is_empty())
+        {
             if matches!(
                 oxide_hour_formats::vfs::find_loose(Path::new(&dir), SHOCKWAVE_MAP),
                 Ok(Some(_))
@@ -194,11 +196,11 @@ static STARTUP: OnceLock<Decision> = OnceLock::new();
 /// thread starts and after the profile flags are read; `flagged` is whether
 /// `--profile` or `--mod-dir` were given.
 pub fn apply_at_startup(flagged: bool) {
-    let explicit = flagged || env_set("IRON_DUNES_PROFILE") || env_set("IRON_DUNES_PACK");
+    let explicit = flagged || env_set("OXIDE_HOUR_PROFILE") || env_set("OXIDE_HOUR_PACK");
     let remembered = config_path().and_then(|p| read_remembered(&p));
     let mut decision = plan(explicit, &detect_source(), remembered);
     if let Plan::Profile(profile) = &decision.plan {
-        std::env::set_var("IRON_DUNES_PROFILE", profile);
+        std::env::set_var("OXIDE_HOUR_PROFILE", profile);
     }
     if explicit {
         // What actually runs, for the log.
@@ -250,6 +252,7 @@ pub fn switch_to(choice: Choice) -> std::io::Error {
     // The profile this run set from the old choice must not outlive it.
     command
         .args(std::env::args_os().skip(1))
+        .env_remove("OXIDE_HOUR_PROFILE")
         .env_remove("IRON_DUNES_PROFILE");
     #[cfg(unix)]
     {

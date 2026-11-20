@@ -73,43 +73,43 @@ impl InstallPaths {
         self.profile.open(&self.game, self.base.as_deref())
     }
 
-    /// The pair named by `IRON_DUNES_INSTALL` and the optional
-    /// `IRON_DUNES_BASE_INSTALL`, with the profile from [`profile_from_env`].
+    /// The pair named by `OXIDE_HOUR_INSTALL` and the optional
+    /// `OXIDE_HOUR_BASE_INSTALL`, with the profile from [`profile_from_env`].
     /// A content pack needs no installation.
     pub fn from_env() -> io::Result<Self> {
         let profile = profile_from_env()?;
-        let game = match (env_path("IRON_DUNES_INSTALL"), &profile) {
+        let game = match (env_path("OXIDE_HOUR_INSTALL"), &profile) {
             (Some(game), _) => game,
             (None, GameProfile::Pack(_) | GameProfile::PackStock(_)) => PathBuf::new(),
             (None, _) => {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
-                    "IRON_DUNES_INSTALL is not set to a Zero Hour 1.04 directory",
+                    "OXIDE_HOUR_INSTALL is not set to a Zero Hour 1.04 directory",
                 ))
             }
         };
         Ok(Self {
             game,
-            base: env_path("IRON_DUNES_BASE_INSTALL"),
+            base: env_path("OXIDE_HOUR_BASE_INSTALL"),
             profile,
         })
     }
 }
 
 /// The content set to run, first match wins:
-/// 1. `IRON_DUNES_PACK=<file>`: a content pack;
-/// 2. `IRON_DUNES_PROFILE` (`stock`, `mod`, `shockwave`,
-///    `shockwave+classic`, `pack:<file>`) over `IRON_DUNES_MOD_DIR`;
-/// 3. `IRON_DUNES_MOD_DIR` alone: ShockWave when it holds its launcher's
+/// 1. `OXIDE_HOUR_PACK=<file>`: a content pack;
+/// 2. `OXIDE_HOUR_PROFILE` (`stock`, `mod`, `shockwave`,
+///    `shockwave+classic`, `pack:<file>`) over `OXIDE_HOUR_MOD_DIR`;
+/// 3. `OXIDE_HOUR_MOD_DIR` alone: ShockWave when it holds its launcher's
 ///    file map, otherwise a plain mod;
 /// 4. [`executable_pack`]: a pack beside or inside the running program;
 /// 5. stock.
 pub fn profile_from_env() -> io::Result<GameProfile> {
-    if let Some(pack) = env_path("IRON_DUNES_PACK") {
+    if let Some(pack) = env_path("OXIDE_HOUR_PACK") {
         return Ok(GameProfile::Pack(pack));
     }
-    let mod_dir = env_path("IRON_DUNES_MOD_DIR");
-    if let Some(name) = std::env::var("IRON_DUNES_PROFILE")
+    let mod_dir = env_path("OXIDE_HOUR_MOD_DIR");
+    if let Some(name) = oxide_hour_core::env::var("OXIDE_HOUR_PROFILE")
         .ok()
         .filter(|v| !v.is_empty())
     {
@@ -154,7 +154,7 @@ pub fn executable_pack_truncated(exe: &Path) -> Option<oxide_hour_formats::vfs::
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
+    oxide_hour_core::env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
@@ -163,7 +163,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
 fn requested_map(requested: Option<&str>) -> (String, Option<String>) {
     match requested {
         Some(name) => (name.to_owned(), None),
-        None => match std::env::var("IRON_DUNES_MAP") {
+        None => match oxide_hour_core::env::var("OXIDE_HOUR_MAP") {
             Ok(name) => (name.clone(), Some(name)),
             Err(_) => ("Tournament Desert".to_owned(), None),
         },
@@ -291,7 +291,7 @@ pub fn stock_maps(paths: &InstallPaths) -> io::Result<Vec<String>> {
 
 /// The first `.map` whose name contains `requested` case-insensitively.
 ///
-/// `None` uses `IRON_DUNES_MAP`, or `Tournament Desert` when that is unset.
+/// `None` uses `OXIDE_HOUR_MAP`, or `Tournament Desert` when that is unset.
 /// Archives are searched in engine load order: the game directory's, then the
 /// base game's. The returned name is the archive's display spelling and the
 /// bytes are the decompressed chunk file.
@@ -349,7 +349,7 @@ fn find_pack_map(paths: &InstallPaths, requested: Option<&str>) -> io::Result<(S
     }
     let mut message = format!("no stock map matching {wanted_name:?} in the content pack");
     if let Some(from_env) = from_env {
-        message.push_str(&format!(" (IRON_DUNES_MAP={from_env})"));
+        message.push_str(&format!(" (OXIDE_HOUR_MAP={from_env})"));
     }
     Err(io::Error::new(io::ErrorKind::NotFound, message))
 }
@@ -391,7 +391,7 @@ pub fn find_stock_map_in(
         search_root.display()
     );
     if let Some(from_env) = from_env {
-        message.push_str(&format!(" (IRON_DUNES_MAP={from_env})"));
+        message.push_str(&format!(" (OXIDE_HOUR_MAP={from_env})"));
     }
     Err(io::Error::new(io::ErrorKind::NotFound, message))
 }
@@ -1756,14 +1756,14 @@ pub struct SinglePlayerOptions {
     /// hard). `GameEngine::init` sends `DIFFICULTY_NORMAL`, which None
     /// keeps; the shell's campaign start sends the chosen one
     /// (`MainMenu.cpp:330-342`), and `tools/mission_oracle.sh` patches the
-    /// oracle to send it with `IRON_DUNES_MISSION_DIFFICULTY`.
+    /// oracle to send it with `OXIDE_HOUR_MISSION_DIFFICULTY`.
     pub map_file_difficulty: Option<i32>,
     /// A `-file` start with ChallengeMenu's `setGeneralCampaign(general)`
     /// done first (`ChallengeMenu.cpp:180-197`, `:661-694`): the general's
     /// challenge campaign is current, at the mission whose map this is, and
     /// the challenge game info's one slot is the general's. The oracle gets
     /// the same from `tools/mission_oracle.sh`'s
-    /// `IRON_DUNES_CHALLENGE_GENERAL`.
+    /// `OXIDE_HOUR_CHALLENGE_GENERAL`.
     pub map_file_general: Option<usize>,
 }
 

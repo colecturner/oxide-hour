@@ -224,7 +224,7 @@ impl Renderer {
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: if std::env::var_os("IRON_DUNES_FRAME_STATS").is_some() {
+            present_mode: if oxide_hour_core::env::var_os("OXIDE_HOUR_FRAME_STATS").is_some() {
                 if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
                     wgpu::PresentMode::Immediate
                 } else {

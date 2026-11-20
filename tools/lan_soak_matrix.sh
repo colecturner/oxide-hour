@@ -1,7 +1,8 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # The LAN soak matrix: lan-soak for each peer count (2, 3, 4, 8) and link
 # (lan, vpn, bad), each without and with a peer killed at a third of the game
-# (it rejoins 3 s later), plus ShockWave runs when IRON_DUNES_SW_DIR names a
+# (it rejoins 3 s later), plus ShockWave runs when OXIDE_HOUR_SW_DIR names a
 # ShockWave directory, and rows where one pair of peers cannot reach each
 # other straight.
 #
@@ -10,17 +11,17 @@
 # FRAMES defaults to 9000 (5 minutes at 30 fps; the soaks run on a real-time
 # clock, so each takes about that long), PARALLEL to 4. Each run writes
 # OUT_DIR/<name>.txt; OUT_DIR/summary.txt collects the SOAK lines and ends
-# with MATRIX DONE. Needs IRON_DUNES_INSTALL (and IRON_DUNES_BASE_INSTALL)
-# and IRON_DUNES_TOOLS (default target/release/oxide-hour-tools). A run's
+# with MATRIX DONE. Needs OXIDE_HOUR_INSTALL (and OXIDE_HOUR_BASE_INSTALL)
+# and OXIDE_HOUR_TOOLS (default target/release/oxide-hour-tools). A run's
 # exit status is in its file's last line. Runs use loopback addresses
-# 127.0.N.x from N = IRON_DUNES_SOAK_IP_BASE (default 70) up, one N per run,
+# 127.0.N.x from N = OXIDE_HOUR_SOAK_IP_BASE (default 70) up, one N per run,
 # so two matrices side by side need bases at least 40 apart. Each run's seed
 # depends on its place in the list only, so matrices compare run for run.
 set -u
 OUT=${1:?usage: tools/lan_soak_matrix.sh OUT_DIR [FRAMES] [PARALLEL]}
 FRAMES=${2:-9000}
 PARALLEL=${3:-4}
-TOOLS=${IRON_DUNES_TOOLS:-target/release/oxide-hour-tools}
+TOOLS=${OXIDE_HOUR_TOOLS:-target/release/oxide-hour-tools}
 mkdir -p "$OUT"
 KILL=$((FRAMES / 3))
 
@@ -42,9 +43,9 @@ runs+=("p2-lan-hiccup-router|--peers 2 --profile lan --hiccup 0@$HICCUP:1000")
 runs+=("p4-lan-hiccup-router|--peers 4 --profile lan --hiccup 0@$HICCUP:1000")
 runs+=("p4-lan-hiccup-peer|--peers 4 --profile lan --hiccup 2@$HICCUP:1000")
 runs+=("p4-vpn-hiccup-router|--peers 4 --profile vpn --hiccup 0@$HICCUP:1000")
-if [ -n "${IRON_DUNES_SW_DIR:-}" ]; then
-  runs+=("sw-p2-vpn|--peers 2 --profile vpn --mod-dir $IRON_DUNES_SW_DIR")
-  runs+=("sw-p4-bad-kill|--peers 4 --profile bad --kill 1@$KILL --mod-dir $IRON_DUNES_SW_DIR")
+if [ -n "${OXIDE_HOUR_SW_DIR:-}" ]; then
+  runs+=("sw-p2-vpn|--peers 2 --profile vpn --mod-dir $OXIDE_HOUR_SW_DIR")
+  runs+=("sw-p4-bad-kill|--peers 4 --profile bad --kill 1@$KILL --mod-dir $OXIDE_HOUR_SW_DIR")
 fi
 # Asymmetric reachability (Enhanced mesh): one peer's packets to another are
 # dropped from 20 s on, so that pair must go through the packet router; with
@@ -53,7 +54,7 @@ runs+=("p3-lan-blocked|--peers 3 --profile lan --block 2>1@20")
 runs+=("p4-vpn-blocked-killrouter|--peers 4 --profile vpn --block 2>3@20 --kill 0@$KILL")
 runs+=("p3-lan-blocked-quit|--peers 3 --profile lan --block 2>1@20 --leave 2@$((FRAMES / 2)):quit")
 
-base=${IRON_DUNES_SOAK_IP_BASE:-70}
+base=${OXIDE_HOUR_SOAK_IP_BASE:-70}
 seed=70
 for run in "${runs[@]}"; do
   name=${run%%|*}

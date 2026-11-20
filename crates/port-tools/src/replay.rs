@@ -327,14 +327,14 @@ pub fn crc_debug_frame_text(debug: &CrcDebug) -> String {
 /// Save round-trip diagnostics, read from the environment
 /// (`tools/save_roundtrip.sh` drives them):
 ///
-/// - `IRON_DUNES_REPLAY_RELOAD_AT=F1,F2,...`: before each listed frame
+/// - `OXIDE_HOUR_REPLAY_RELOAD_AT=F1,F2,...`: before each listed frame
 ///   runs, the logic is saved and loaded back into the same game, which
 ///   then runs on. The load clears every object and makes the saved ones
 ///   again, so state the save misses goes back to its constructor's.
-/// - `IRON_DUNES_REPLAY_SAVE_AT=F:PATH[,F:PATH...]`: before each frame
+/// - `OXIDE_HOUR_REPLAY_SAVE_AT=F:PATH[,F:PATH...]`: before each frame
 ///   `F` runs, the logic's snapshot is written to its `PATH`, and the run
 ///   goes on, so one run can write several checkpoints.
-/// - `IRON_DUNES_REPLAY_LOAD=PATH`: the snapshot is loaded into the
+/// - `OXIDE_HOUR_REPLAY_LOAD=PATH`: the snapshot is loaded into the
 ///   freshly started game before its first frame, so a new process carries
 ///   on from the saved frame; the recorded commands before it are dropped.
 ///
@@ -350,29 +350,29 @@ struct RoundTrip {
 impl RoundTrip {
     fn from_env() -> io::Result<Self> {
         let mut round_trip = RoundTrip::default();
-        if let Ok(list) = std::env::var("IRON_DUNES_REPLAY_RELOAD_AT") {
+        if let Ok(list) = oxide_hour_core::env::var("OXIDE_HOUR_REPLAY_RELOAD_AT") {
             for item in list.split(',').filter(|item| !item.is_empty()) {
                 round_trip.reload_at.push(
                     item.trim()
                         .parse()
-                        .map_err(|_| invalid(format!("IRON_DUNES_REPLAY_RELOAD_AT: {item}")))?,
+                        .map_err(|_| invalid(format!("OXIDE_HOUR_REPLAY_RELOAD_AT: {item}")))?,
                 );
             }
             round_trip.reload_at.sort_unstable();
         }
-        if let Ok(list) = std::env::var("IRON_DUNES_REPLAY_SAVE_AT") {
+        if let Ok(list) = oxide_hour_core::env::var("OXIDE_HOUR_REPLAY_SAVE_AT") {
             for spec in list.split(',').filter(|spec| !spec.is_empty()) {
                 let (frame, path) = spec.split_once(':').ok_or_else(|| {
-                    invalid("IRON_DUNES_REPLAY_SAVE_AT is FRAME:PATH[,FRAME:PATH...]")
+                    invalid("OXIDE_HOUR_REPLAY_SAVE_AT is FRAME:PATH[,FRAME:PATH...]")
                 })?;
                 let frame = frame
                     .trim()
                     .parse()
-                    .map_err(|_| invalid(format!("IRON_DUNES_REPLAY_SAVE_AT: {frame}")))?;
+                    .map_err(|_| invalid(format!("OXIDE_HOUR_REPLAY_SAVE_AT: {frame}")))?;
                 round_trip.save_at.push((frame, PathBuf::from(path)));
             }
         }
-        round_trip.load = std::env::var_os("IRON_DUNES_REPLAY_LOAD").map(PathBuf::from);
+        round_trip.load = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_LOAD").map(PathBuf::from);
         Ok(round_trip)
     }
 }
@@ -398,8 +398,8 @@ fn snapshot_of<'s, 'c>(
 }
 
 /// The frame interval [`LogicCrc`] computes on: the replay's own interval,
-/// or 1 for the `IRON_DUNES_REPLAY_CRC_EVERY_FRAME` diagnostic. A
-/// `stride` (`IRON_DUNES_REPLAY_CRC_STRIDE`) samples more often than the
+/// or 1 for the `OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME` diagnostic. A
+/// `stride` (`OXIDE_HOUR_REPLAY_CRC_STRIDE`) samples more often than the
 /// interval without leaving its frames: the CRC is computed every
 /// `gcd(interval, stride)` frames, so the recorded checks still find
 /// theirs (a stride of 25 on a `C=100` replay computes every 25 frames).
@@ -504,7 +504,7 @@ pub fn run_replay_file(
     )
     .or_else(|| replay.header.game_info.clone())
     .ok_or_else(|| invalid("the replay header has no parsed GameInfo"))?;
-    if let Some(path) = std::env::var_os("IRON_DUNES_NAME_KEY_LOG") {
+    if let Some(path) = oxide_hour_core::env::var_os("OXIDE_HOUR_NAME_KEY_LOG") {
         data.name_keys
             .write_key_sequence(&mut std::fs::File::create(path)?)?;
     }
@@ -794,7 +794,7 @@ pub fn run_replay_file(
             .saturating_add(1)
     });
 
-    if let Some(path) = std::env::var_os("IRON_DUNES_NAME_KEY_LOG_FINAL") {
+    if let Some(path) = oxide_hour_core::env::var_os("OXIDE_HOUR_NAME_KEY_LOG_FINAL") {
         ctx.name_keys
             .write_key_sequence(&mut std::fs::File::create(path)?)?;
     }
@@ -804,7 +804,7 @@ pub fn run_replay_file(
     let mut scheduled: VecDeque<ScheduledCommand> =
         replay.commands.iter().map(scheduled_command).collect();
     let round_trip = RoundTrip::from_env()?;
-    // `IRON_DUNES_REPLAY_LOAD`: carry on from a saved frame in this fresh
+    // `OXIDE_HOUR_REPLAY_LOAD`: carry on from a saved frame in this fresh
     // game. What ran before it is the save's, so its commands and CRC
     // intervals are skipped.
     let mut loaded_frame = 0u32;
@@ -843,21 +843,21 @@ pub fn run_replay_file(
     // lines) on every frame, as a replay whose GameInfo `C=` is 1 makes the
     // retail build do. The recorded CRC groups are still compared on the
     // replay's own interval.
-    let every_frame = std::env::var_os("IRON_DUNES_REPLAY_CRC_EVERY_FRAME").is_some();
-    // Diagnostic: with `IRON_DUNES_REPLAY_DUMP_FROM=N` the every-frame CRC
+    let every_frame = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME").is_some();
+    // Diagnostic: with `OXIDE_HOUR_REPLAY_DUMP_FROM=N` the every-frame CRC
     // and the `--crc-dump` files start at frame N, so a window deep in a
     // long replay costs neither the time nor the disk of the frames before.
-    let dump_from: u32 = std::env::var("IRON_DUNES_REPLAY_DUMP_FROM")
+    let dump_from: u32 = oxide_hour_core::env::var("OXIDE_HOUR_REPLAY_DUMP_FROM")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
     // Diagnostic: print each logic CRC as it is computed ("crc N VALUE" on
     // stderr), to compare with the oracle log's "Appended Playback CRC" lines.
-    let print_crcs = std::env::var_os("IRON_DUNES_REPLAY_PRINT_CRCS").is_some();
+    let print_crcs = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_PRINT_CRCS").is_some();
     // Diagnostic: the wall time of each logic frame ("ft N MICROSECONDS"
     // on stderr), to find the frames a busy game spends over its 33 ms.
-    let frame_times = std::env::var_os("IRON_DUNES_REPLAY_FRAME_TIMES").is_some();
-    if std::env::var_os("IRON_DUNES_REPLAY_PRINT_COMMANDS").is_some() {
+    let frame_times = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_FRAME_TIMES").is_some();
+    if oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_PRINT_COMMANDS").is_some() {
         // A development aid: every recorded command, in file order.
         for command in &replay.commands {
             eprintln!(
@@ -867,12 +867,12 @@ pub fn run_replay_file(
         }
     }
     let mut printed = 0usize;
-    // Diagnostic: with `IRON_DUNES_REPLAY_CRC_STRIDE=N` the full CRC is also
+    // Diagnostic: with `OXIDE_HOUR_REPLAY_CRC_STRIDE=N` the full CRC is also
     // sampled between the replay's own CRC frames (see
     // [`logic_crc_interval`]): a crafted-replay sweep needs the first
     // divergence only to within N frames, at a fraction of the cost of
     // every frame. The every-frame diagnostic overrides it.
-    let stride: Option<u32> = std::env::var("IRON_DUNES_REPLAY_CRC_STRIDE")
+    let stride: Option<u32> = oxide_hour_core::env::var("OXIDE_HOUR_REPLAY_CRC_STRIDE")
         .ok()
         .and_then(|value| value.parse().ok());
     let mut crc_hook = LogicCrc::new(logic_crc_interval(
@@ -1093,7 +1093,7 @@ pub fn run_replay_file(
         // per-object dumps can be compared while debugging.
         if summary.crc_mismatch.is_some()
             && !options.continue_on_mismatch
-            && std::env::var_os("IRON_DUNES_REPLAY_CONTINUE_ON_CRC_MISMATCH").is_none()
+            && oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CONTINUE_ON_CRC_MISMATCH").is_none()
         {
             break;
         }
@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     fn game_info_limits_are_the_loaded_store_sizes() {
         let Ok(paths) = InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL");
             return;
         };
         let stock = paths
@@ -1151,7 +1151,8 @@ mod tests {
         let mut fs = stock.open_file_system().expect("the game");
         let data = load_game_data(&mut fs).expect("the game data");
         assert_eq!(game_info_limits(&data), GameInfoLimits::default());
-        let Some(shockwave) = std::env::var_os("IRON_DUNES_SHOCKWAVE").filter(|v| !v.is_empty())
+        let Some(shockwave) =
+            oxide_hour_core::env::var_os("OXIDE_HOUR_SHOCKWAVE").filter(|v| !v.is_empty())
         else {
             return;
         };
@@ -1204,16 +1205,16 @@ SC=10000;O=N;S=HBot,1A000001,8088,TT,0,8,0,-1,1:CH,1,16,1,-1:X:X:X:X:X:X:;";
         std::fs::remove_dir_all(&dir).expect("remove the dump directory");
     }
 
-    /// Opt-in corpus run: `IRON_DUNES_INSTALL` (and the corpus checkout)
+    /// Opt-in corpus run: `OXIDE_HOUR_INSTALL` (and the corpus checkout)
     /// must exist, otherwise this is a skip. The first target is the small
     /// Kana 2v2 replay.
     #[test]
     fn retail_kana_replay_crcs_match() {
-        let Some(install) = std::env::var_os("IRON_DUNES_INSTALL") else {
-            eprintln!("skipped: IRON_DUNES_INSTALL is not set");
+        let Some(install) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+            eprintln!("skipped: OXIDE_HOUR_INSTALL is not set");
             return;
         };
-        let root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+        let root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 PathBuf::from(concat!(

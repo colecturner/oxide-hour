@@ -25,14 +25,19 @@ tools/ci_local.sh
 `tools/gates.sh TAG` runs the full pre-push gate: `tools/ci_local.sh`,
 `tools/replay_progress.sh` and `tools/skirmish_matrix.sh` at once, with the
 results in `target/gates/`. The replay and matrix runs need
-`IRON_DUNES_INSTALL`, `IRON_DUNES_BASE_INSTALL` and `IRON_DUNES_REPLAY_CORPUS`,
-set in the environment or in a local env file (`IRON_DUNES_ENV`, default
+`OXIDE_HOUR_INSTALL`, `OXIDE_HOUR_BASE_INSTALL` and `OXIDE_HOUR_REPLAY_CORPUS`,
+set in the environment or in a local env file (`OXIDE_HOUR_ENV`, default
 `target/tmp/env.sh`).
+
+Settings were named `IRON_DUNES_*` up to 1.0.0. The programs still read an
+old name when the new `OXIDE_HOUR_*` one is unset, and the tools'
+`tools/env_compat.sh` copies old names to new ones, so older env files keep
+working.
 
 To also run the tests that read your own installation (read-only):
 
 ```sh
-IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
+OXIDE_HOUR_INSTALL=path/to/ZeroHour OXIDE_HOUR_BASE_INSTALL=path/to/Generals \
   cargo test --workspace -- --nocapture
 ```
 
@@ -42,16 +47,16 @@ The logic tests live in `crates/logic/tests/`, grouped into topic binaries
 with `cargo test -p oxide-hour-logic --release --test <topic>`, or the tests of
 one file with `--test <topic> <file>::`. `skirmish_headless_gate` stays its own
 binary because `tools/skirmish_matrix.sh` runs it. Tests that need the game
-installation read `IRON_DUNES_INSTALL` and skip without it. The LAN tests in
-`crates/net/tests/lan.rs` read `IRON_DUNES_REPLAY_CORPUS`, the folder that holds
+installation read `OXIDE_HOUR_INSTALL` and skip without it. The LAN tests in
+`crates/net/tests/lan.rs` read `OXIDE_HOUR_REPLAY_CORPUS`, the folder that holds
 the `.rep` files (it defaults to the pinned corpus under `reference/checkouts/`,
 and the tests skip when that folder is missing).
 
 A crafted replay is compared with its retail oracle by printing the port's
-logic CRCs (`IRON_DUNES_REPLAY_PRINT_CRCS=1`) and passing them to
-`tools/craft_compare.py`. `IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1` computes the
+logic CRCs (`OXIDE_HOUR_REPLAY_PRINT_CRCS=1`) and passing them to
+`tools/craft_compare.py`. `OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME=1` computes the
 CRC on every frame and finds the exact first divergence. For sweeps,
-`IRON_DUNES_REPLAY_CRC_STRIDE=N` samples less often. It computes the CRC every
+`OXIDE_HOUR_REPLAY_CRC_STRIDE=N` samples less often. It computes the CRC every
 gcd(N, interval) frames, where interval is the replay's own CRC interval, so
 the recorded checks still run. Use a divisor of 100, such as 25, for the
 crafted replays. The compare
@@ -65,7 +70,7 @@ cargo run -p oxide-hour-tools
 
 A divergence hunt late in a long replay need not replay the whole game each
 time. Save a checkpoint once, then rerun only the window from it with the
-usual `--crc-dump`, `--until`, `IRON_DUNES_REPLAY_*` and trace options:
+usual `--crc-dump`, `--until`, `OXIDE_HOUR_REPLAY_*` and trace options:
 
 ```sh
 oxide-hour-tools replay game.rep --save-at 70000:target/tmp/game-70000.sav
@@ -99,7 +104,7 @@ with `PROTON`), in a prefix of their own under `target/windows`:
 
 ```sh
 tools/windows/wine_prefix.sh       # once: Proton's vkd3d DLLs for d3dcompiler_47
-. tools/windows/wine_env.sh        # maps IRON_DUNES_INSTALL to wine's Z: drive
+. tools/windows/wine_env.sh        # maps OXIDE_HOUR_INSTALL to wine's Z: drive
 wine "$WIN_RELEASE/oxide-hour-viewer.exe" play
 ```
 
@@ -151,9 +156,9 @@ frame and camera in the retail oracle and in the viewer, on a private headless
 display (`tools/headless_display.sh`, which needs gamescope), and scores each
 pair by SSIM. With `PARTICLES=1` the retail run also logs retail's live
 particle count every hundred frames, which the viewer (watch3d or play)
-prints for the same replay with `IRON_DUNES_PARTICLE_COUNTS=1`; with `2` on
+prints for the same replay with `OXIDE_HOUR_PARTICLE_COUNTS=1`; with `2` on
 both sides each priority's count is logged every frame, and on the frames
-listed in `PDUMP` (retail) or `IRON_DUNES_PARTICLE_DUMP` (viewer) every
+listed in `PDUMP` (retail) or `OXIDE_HOUR_PARTICLE_DUMP` (viewer) every
 particle system's share, by template. `oxide-hour-viewer asset-sweep [OUT]`
 walks every object template's draw modules through every condition and
 transition state and lists, tab separated, what the drawing names but the
@@ -162,7 +167,7 @@ particle bones, hidden or shown sub-objects, and the particle systems and FX
 lists INI files name but none defines. Each finding is classed as one retail
 also fails on (`retail`), one only the port's case-blind particle lookup
 resolves (`case`), or a port bug (`port`). The release tests compare stock and
-ShockWave (`IRON_DUNES_SHOCKWAVE`) with the known lists in
+ShockWave (`OXIDE_HOUR_SHOCKWAVE`) with the known lists in
 `crates/viewer/src/asset_sweep/`. With `SELECT_CLIENT=1` both sides
 put the local player's recorded selections on screen (retail through a
 `selectObject` cave, the viewer through `play --replay-selects`), so the
@@ -211,11 +216,11 @@ projectiles as yellow dots, trees as small dark dots). It reads the
 simulation only; frames go to `ffmpeg` as an H.264 video, or to PPM files.
 
 ```sh
-export IRON_DUNES_INSTALL=".../Command & Conquer Generals - Zero Hour"
-export IRON_DUNES_BASE_INSTALL="$IRON_DUNES_INSTALL/ZH_Generals"
-export IRON_DUNES_REPLAY_CORPUS=.../GeneralsReplays-src/GeneralsZH/1.04
+export OXIDE_HOUR_INSTALL=".../Command & Conquer Generals - Zero Hour"
+export OXIDE_HOUR_BASE_INSTALL="$OXIDE_HOUR_INSTALL/ZH_Generals"
+export OXIDE_HOUR_REPLAY_CORPUS=.../GeneralsReplays-src/GeneralsZH/1.04
 cargo run --release -p oxide-hour-viewer -- replay \
-  "$IRON_DUNES_REPLAY_CORPUS/Replays/11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep" \
+  "$OXIDE_HOUR_REPLAY_CORPUS/Replays/11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep" \
   --out target/viewer/kana.mp4 --until 3000
 ```
 
@@ -249,8 +254,8 @@ out.png` saves the picture at frame F and exits.
 A whole profile also packs into one file, read in place of the installation
 with the same results: `oxide-hour-tools pack <game dir> <out.idpk> [base game
 dir]` (honouring the mod settings above) writes it, `pack-check` compares it
-with the directories byte for byte, and `IRON_DUNES_PACK=<file>` (or
-`IRON_DUNES_PROFILE=pack:<file>`) mounts it. `embed-pack <program> <pack>
+with the directories byte for byte, and `OXIDE_HOUR_PACK=<file>` (or
+`OXIDE_HOUR_PROFILE=pack:<file>`) mounts it. `embed-pack <program> <pack>
 <out>` appends a pack to a program; with no other setting the program then
 runs from `<program>.idpk` beside it, else from the pack inside it. The format
 is described in `crates/formats/src/vfs/pack.rs`. A pack holds the game's
@@ -263,15 +268,15 @@ with the pack appended, plus `SHA256SUMS`. (`iron-dunes-linux` and
 `iron-dunes.exe` link to the newest pair.) The version is the workspace
 version and the commit, and the programs print it for `--version`. The builds
 are reproducible. `--no-pack` builds the asset-free programs that may be
-shared: with no `IRON_DUNES_INSTALL` they find an owned installation in the
+shared: with no `OXIDE_HOUR_INSTALL` they find an owned installation in the
 Steam libraries, on Windows the retail registry key, or the retail installer's
 default folder (also in Wine and Lutris prefixes on Linux), and when they find
-none the window says where they looked (`IRON_DUNES_NO_DISCOVERY=1` turns this
+none the window says where they looked (`OXIDE_HOUR_NO_DISCOVERY=1` turns this
 off). `play` warns on the console when the stock game's data is not 1.04's
 (its INI CRC checkpoints). See [RELEASING.md](../RELEASING.md). A pack of a
 mod also holds the stock game as a second view (sharing every payload, so it
 costs only the archives the mod replaces;
-`IRON_DUNES_PROFILE=packstock:<file>` mounts it). Packs written before the
+`OXIDE_HOUR_PROFILE=packstock:<file>` mounts it). Packs written before the
 stock view existed are rebuilt to offer it.
 
 [RELEASING.md](../RELEASING.md) lists the steps and checks for a release.

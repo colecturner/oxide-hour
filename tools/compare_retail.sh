@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # compare_retail.sh [--play] <replay.rep> <out dir> FRAME...
 #
 # Render each FRAME of a replay in the port as a retail replay shows it
@@ -16,7 +17,7 @@
 # With SELECT_CLIENT=1 (as for the retail shots) the recorded selections
 # select on screen too (play --replay-selects).
 #
-# Environment: IRON_DUNES_INSTALL (and the corpus variables) as for the
+# Environment: OXIDE_HOUR_INSTALL (and the corpus variables) as for the
 # viewer; VIEWER names the viewer binary (default
 # $CARGO_TARGET_DIR/release/oxide-hour-viewer, else target/release's).
 # AT="X,Y" has the watch3d camera look at that point, as a radar click

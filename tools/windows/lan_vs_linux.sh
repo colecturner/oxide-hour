@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/../env_compat.sh"
 # The Windows viewer under Proton's wine plays a LAN 1v1 over loopback
 # against the Linux viewer, as tools/lan_two_viewers.sh does for two Linux
 # viewers: main menu, LAN lobby, game options, start, the host played by
@@ -12,7 +13,7 @@
 # Environment:
 #   LAN_WINE_ROLE (default join): the role the wine viewer plays (join or
 #   host); the Linux viewer plays the other one.
-#   IRON_DUNES_INSTALL, IRON_DUNES_BASE_INSTALL, IRON_DUNES_TOOLCHAIN as in
+#   OXIDE_HOUR_INSTALL, OXIDE_HOUR_BASE_INSTALL, OXIDE_HOUR_TOOLCHAIN as in
 #   tools/lan_two_viewers.sh. CARGO_TARGET_DIR (default target/lan-viewers)
 #   for the Linux build; WIN_TARGET_DIR (default target/windows) for the
 #   Windows one. LAN_VIEWER_BIN / LAN_WIN_SKIP_BUILD=1 skip the builds.
@@ -36,11 +37,11 @@ case "$WINE_ROLE" in host) LINUX_ROLE=join ;; join) LINUX_ROLE=host ;;
   *) echo "LAN_WINE_ROLE must be host or join"; exit 2 ;; esac
 mkdir -p "$OUT" target/tmp
 OUT=$(cd "$OUT" && pwd)
-: "${IRON_DUNES_INSTALL:?set IRON_DUNES_INSTALL to the Zero Hour installation}"
-export IRON_DUNES_BASE_INSTALL=${IRON_DUNES_BASE_INSTALL:-$IRON_DUNES_INSTALL/ZH_Generals}
-if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
-  export CARGO_HOME=$IRON_DUNES_TOOLCHAIN/cargo RUSTUP_HOME=$IRON_DUNES_TOOLCHAIN/rustup
-  export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
+: "${OXIDE_HOUR_INSTALL:?set OXIDE_HOUR_INSTALL to the Zero Hour installation}"
+export OXIDE_HOUR_BASE_INSTALL=${OXIDE_HOUR_BASE_INSTALL:-$OXIDE_HOUR_INSTALL/ZH_Generals}
+if [ -n "${OXIDE_HOUR_TOOLCHAIN:-}" ]; then
+  export CARGO_HOME=$OXIDE_HOUR_TOOLCHAIN/cargo RUSTUP_HOME=$OXIDE_HOUR_TOOLCHAIN/rustup
+  export PATH=$OXIDE_HOUR_TOOLCHAIN/cargo/bin:$PATH
 fi
 export TMPDIR=${TMPDIR:-$ROOT/target/tmp}
 LINUX_TARGET=${CARGO_TARGET_DIR:-$ROOT/target/lan-viewers}

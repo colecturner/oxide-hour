@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/../env_compat.sh"
 # Source this to run the Windows build under Proton's wine:
 #
 #   . tools/windows/wine_env.sh
@@ -12,7 +13,7 @@
 #                     never the oracle's.
 #   CARGO_TARGET_DIR  as for build.sh (default target/windows).
 #   WINEDEBUG         default -all.
-# IRON_DUNES_INSTALL and IRON_DUNES_BASE_INSTALL, when set to unix paths,
+# OXIDE_HOUR_INSTALL and OXIDE_HOUR_BASE_INSTALL, when set to unix paths,
 # are rewritten to wine's Z: drive so the Windows executables can open them.
 _wine_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 PROTON=${PROTON:-$HOME/.local/share/Steam/steamapps/common/Proton 11.0}
@@ -30,7 +31,7 @@ winpath() {
   local p=$1
   echo "Z:${p//\//\\}"
 }
-for _wine_var in IRON_DUNES_INSTALL IRON_DUNES_BASE_INSTALL IRON_DUNES_REPLAY_CORPUS; do
+for _wine_var in OXIDE_HOUR_INSTALL OXIDE_HOUR_BASE_INSTALL OXIDE_HOUR_REPLAY_CORPUS; do
   if [[ ${!_wine_var:-} == /* ]]; then
     export "$_wine_var=$(winpath "${!_wine_var}")"
   fi

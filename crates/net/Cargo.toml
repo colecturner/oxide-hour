@@ -11,5 +11,9 @@ publish.workspace = true
 [dependencies]
 oxide-hour-formats = { path = "../formats" }
 
+# The tests read OXIDE_HOUR_* settings through the core crate's fallback.
+[dev-dependencies]
+oxide-hour-core = { path = "../engine-core" }
+
 [lints]
 workspace = true

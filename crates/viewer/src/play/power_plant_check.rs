@@ -20,11 +20,11 @@ const UNTIL: u32 = 4_000;
 fn extended_rods_turn_upgrading_then_upgraded_after_their_extend_time() {
     let (Ok(paths), Some(corpus)) = (
         InstallPaths::from_env(),
-        std::env::var_os("IRON_DUNES_REPLAY_CORPUS"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS"),
     ) else {
         eprintln!(
-            "skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory and \
-             IRON_DUNES_REPLAY_CORPUS to the 1.04 replay corpus"
+            "skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory and \
+             OXIDE_HOUR_REPLAY_CORPUS to the 1.04 replay corpus"
         );
         return;
     };

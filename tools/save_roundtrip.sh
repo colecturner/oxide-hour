@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # Copyright 2026 Iron Dunes contributors. GPL v3 or later with additional
 # terms; see LICENSE.md.
 #
@@ -6,19 +7,19 @@
 #
 # Checks that saving and loading the logic changes nothing. BIN is
 # oxide-hour-tools; the environment is the replay command's
-# (IRON_DUNES_INSTALL, IRON_DUNES_REPLAY_CORPUS, IRON_DUNES_MOD_DIR, ...).
+# (OXIDE_HOUR_INSTALL, OXIDE_HOUR_REPLAY_CORPUS, OXIDE_HOUR_MOD_DIR, ...).
 #
 # 1. A reference run prints the logic CRC of every frame and, on the way,
 #    writes the logic before each of F1, F2, ... to a file
-#    (IRON_DUNES_REPLAY_SAVE_AT). With ORACLE=FILE ("FRAME CRC" lines, such
+#    (OXIDE_HOUR_REPLAY_SAVE_AT). With ORACLE=FILE ("FRAME CRC" lines, such
 #    as a crafted replay's retail CRCs) the reference run is skipped: the
 #    saves come from a run that stops after the last F, and the loads are
 #    compared with ORACLE.
 # 2. A reload run saves and loads the logic back into the same game before
-#    each F (IRON_DUNES_REPLAY_RELOAD_AT). Its CRCs must equal the
+#    each F (OXIDE_HOUR_REPLAY_RELOAD_AT). Its CRCs must equal the
 #    reference's on every frame. RELOAD=0 skips it.
 # 3. For each F, a new process starts the replay's game, loads that frame's
-#    file (IRON_DUNES_REPLAY_LOAD) and runs on. Its CRCs from F on must equal
+#    file (OXIDE_HOUR_REPLAY_LOAD) and runs on. Its CRCs from F on must equal
 #    the reference's.
 #
 # UNTIL=N compares frames before N only (a replay that diverges from retail
@@ -30,8 +31,8 @@ set -u
 BIN=$1 REPLAY=$2 OUT=$3
 shift 3
 mkdir -p "$OUT"
-export IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1 IRON_DUNES_REPLAY_PRINT_CRCS=1
-export IRON_DUNES_REPLAY_CONTINUE_ON_CRC_MISMATCH=1
+export OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME=1 OXIDE_HOUR_REPLAY_PRINT_CRCS=1
+export OXIDE_HOUR_REPLAY_CONTINUE_ON_CRC_MISMATCH=1
 JOBS=${JOBS:-3} UNTIL=${UNTIL:-} ORACLE=${ORACLE:-} RELOAD=${RELOAD:-1}
 
 crcs() { # crcs LOG: the "crc FRAME VALUE" lines as "FRAME VALUE"
@@ -59,13 +60,13 @@ saves=$(for f in "$@"; do printf '%s:%s,' "$f" "$OUT/save-$f.bin"; done)
 last=$(printf '%s\n' "$@" | sort -n | tail -1)
 if [ -n "$ORACLE" ]; then
   # The saves only: the run stops after the last one.
-  env -u IRON_DUNES_REPLAY_CRC_EVERY_FRAME -u IRON_DUNES_REPLAY_PRINT_CRCS \
-    IRON_DUNES_REPLAY_SAVE_AT=$saves IRON_DUNES_REPLAY_FRAMES=$((last + 1)) \
+  env -u OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME -u OXIDE_HOUR_REPLAY_PRINT_CRCS \
+    OXIDE_HOUR_REPLAY_SAVE_AT=$saves OXIDE_HOUR_REPLAY_FRAMES=$((last + 1)) \
     "$BIN" replay "$REPLAY" > /dev/null 2> "$OUT/save.log"
   ref=$ORACLE
   echo "reference: $ORACLE"
 else
-  IRON_DUNES_REPLAY_SAVE_AT=$saves "$BIN" replay "$REPLAY" > "$OUT/ref.out" 2> "$OUT/ref.log"
+  OXIDE_HOUR_REPLAY_SAVE_AT=$saves "$BIN" replay "$REPLAY" > "$OUT/ref.out" 2> "$OUT/ref.log"
   crcs "$OUT/ref.log" > "$OUT/ref.crc"
   ref=$OUT/ref.crc
   echo "reference: $(wc -l < "$ref") frames to $(tail -1 "$ref" | cut -d' ' -f1)"
@@ -76,7 +77,7 @@ fi
 reload() {
   local frames
   frames=$(IFS=,; echo "$*")
-  IRON_DUNES_REPLAY_RELOAD_AT=$frames "$BIN" replay "$REPLAY" > "$OUT/reload.out" 2> "$OUT/reload.log"
+  OXIDE_HOUR_REPLAY_RELOAD_AT=$frames "$BIN" replay "$REPLAY" > "$OUT/reload.out" 2> "$OUT/reload.log"
   crcs "$OUT/reload.log" > "$OUT/reload.crc"
   { grep -m1 -E "^(save|load|snapshot|reload).*(fail|error|without)" "$OUT/reload.log"
     echo "reload at $frames: $(first_diff "$ref" "$OUT/reload.crc" 0)"; } > "$OUT/result-0reload"
@@ -86,14 +87,14 @@ load() {
   if [ ! -s "$save" ]; then
     echo "load at $f: no save written" > "$OUT/result-load-$f"; return
   fi
-  IRON_DUNES_REPLAY_LOAD=$save "$BIN" replay "$REPLAY" > "$OUT/load-$f.out" 2> "$OUT/load-$f.log"
+  OXIDE_HOUR_REPLAY_LOAD=$save "$BIN" replay "$REPLAY" > "$OUT/load-$f.out" 2> "$OUT/load-$f.log"
   crcs "$OUT/load-$f.log" > "$OUT/load-$f.crc"
   { grep -m1 -E "^load: [0-9]+ module" "$OUT/load-$f.log"
     echo "load at $f ($(stat -c %s "$save") bytes): $(first_diff "$ref" "$OUT/load-$f.crc" "$f")"; } \
     > "$OUT/result-load-$f"
 }
 rm -f "$OUT"/result-*
-[ -z "$UNTIL" ] || export IRON_DUNES_REPLAY_FRAMES=$UNTIL
+[ -z "$UNTIL" ] || export OXIDE_HOUR_REPLAY_FRAMES=$UNTIL
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 2; done; }
 [ "$RELOAD" = 0 ] || { reload "$@" & }
 for f in "$@"; do throttle; load "$f" & done

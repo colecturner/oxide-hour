@@ -7,7 +7,7 @@
 //!
 //! 1. `-win` or `--windowed` on the command line (retail's flag), or
 //!    `--fullscreen` for the opposite;
-//! 2. `IRON_DUNES_WINDOWED` (`1`/`yes`/`true` windowed, `0`/`no`/`false`
+//! 2. `OXIDE_HOUR_WINDOWED` (`1`/`yes`/`true` windowed, `0`/`no`/`false`
 //!    fullscreen);
 //! 3. the last choice made with Alt+Enter, kept as `Windowed` in the
 //!    port's own `IronDunes.ini` beside `Options.ini`.
@@ -18,7 +18,7 @@
 use std::path::Path;
 
 /// The environment variable [`windowed_at_startup`] reads; the flags set it.
-pub const ENV: &str = "IRON_DUNES_WINDOWED";
+pub const ENV: &str = "OXIDE_HOUR_WINDOWED";
 const KEY: &str = "Windowed";
 
 /// Remove `-win`/`--windowed`/`--fullscreen` from `args`, exporting the
@@ -52,7 +52,7 @@ pub fn decide(env: Option<&str>, remembered: Option<bool>) -> bool {
 
 /// [`decide`] for this run.
 pub fn windowed_at_startup() -> bool {
-    let env = std::env::var(ENV).ok();
+    let env = oxide_hour_core::env::var(ENV).ok();
     let remembered = crate::mod_choice::config_path().and_then(|p| read_remembered(&p));
     decide(env.as_deref(), remembered)
 }
@@ -110,6 +110,9 @@ pub fn write_remembered(path: &Path, windowed: bool) -> std::io::Result<()> {
 /// variable is cleared so a later decision in this process sees it too.
 pub fn remember(windowed: bool) {
     std::env::remove_var(ENV);
+    if let Some(old) = oxide_hour_core::env::old_name(ENV) {
+        std::env::remove_var(old);
+    }
     if let Some(path) = crate::mod_choice::config_path() {
         if let Err(e) = write_remembered(&path, windowed) {
             eprintln!("display: could not save the display mode: {e}");
@@ -146,10 +149,10 @@ mod tests {
             "x".into(),
         ]);
         assert_eq!(kept, ["play", "--map", "x"]);
-        assert_eq!(std::env::var(ENV).as_deref(), Ok("1"));
+        assert_eq!(oxide_hour_core::env::var(ENV).as_deref(), Ok("1"));
         let kept = strip(vec!["--fullscreen".into()]);
         assert!(kept.is_empty());
-        assert_eq!(std::env::var(ENV).as_deref(), Ok("0"));
+        assert_eq!(oxide_hour_core::env::var(ENV).as_deref(), Ok("0"));
         std::env::remove_var(ENV);
     }
 

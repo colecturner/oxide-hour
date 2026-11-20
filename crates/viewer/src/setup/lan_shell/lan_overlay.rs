@@ -12,8 +12,8 @@
 //!
 //! The logic thread's frame callback takes a snapshot on every call, idle
 //! calls included ([`observe`]); the window draws the latest one
-//! ([`draw`]). `IRON_DUNES_NET_OVERLAY=1` shows the panel from the start
-//! of each game; `IRON_DUNES_NET_OVERLAY_SHOT=<frame>:<path>` also saves a
+//! ([`draw`]). `OXIDE_HOUR_NET_OVERLAY=1` shows the panel from the start
+//! of each game; `OXIDE_HOUR_NET_OVERLAY_SHOT=<frame>:<path>` also saves a
 //! screenshot once the logic reaches that frame (for
 //! `tools/lan_two_viewers.sh`).
 //!
@@ -35,9 +35,9 @@ use winit::keyboard::KeyCode;
 /// The key that shows and hides the panel.
 pub const TOGGLE_KEY: KeyCode = KeyCode::F11;
 /// Shows the panel from the start of a game when set (to anything but 0).
-pub const SHOW_ENV: &str = "IRON_DUNES_NET_OVERLAY";
+pub const SHOW_ENV: &str = "OXIDE_HOUR_NET_OVERLAY";
 /// `<frame>:<path>`: a screenshot once the logic reaches the frame.
-pub const SHOT_ENV: &str = "IRON_DUNES_NET_OVERLAY_SHOT";
+pub const SHOT_ENV: &str = "OXIDE_HOUR_NET_OVERLAY_SHOT";
 
 struct Overlay {
     shown: bool,
@@ -81,8 +81,10 @@ fn parse_shot(value: &str) -> Option<(u32, PathBuf)> {
 /// A LAN game starts: no snapshot yet, no stalls, and the environment's
 /// panel and screenshot.
 pub(super) fn begin_game() {
-    let show = std::env::var(SHOW_ENV).is_ok_and(|v| !v.is_empty() && v != "0");
-    let shot = std::env::var(SHOT_ENV).ok().and_then(|v| parse_shot(&v));
+    let show = oxide_hour_core::env::var(SHOW_ENV).is_ok_and(|v| !v.is_empty() && v != "0");
+    let shot = oxide_hour_core::env::var(SHOT_ENV)
+        .ok()
+        .and_then(|v| parse_shot(&v));
     overlay(|o| {
         o.shown |= show || shot.is_some();
         o.stats = None;

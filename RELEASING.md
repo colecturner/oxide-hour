@@ -20,23 +20,23 @@ Windows, built by `tools/package.sh` from one commit.
    This writes `target/dist/iron-dunes-<version>-linux-nopack`,
    `target/dist/iron-dunes-<version>-windows-nopack.exe` and
    `target/dist/SHA256SUMS`. The version is the workspace version and the
-   commit (`1.0.0+3ac07271`), or `IRON_DUNES_VERSION` when set; each program
+   commit (`1.0.0+3ac07271`), or `OXIDE_HOUR_VERSION` when set; each program
    prints it for `--version`. These programs hold none of the game's files.
    They find an owned Zero Hour 1.04 installation through
-   `IRON_DUNES_INSTALL`, else the Steam libraries (`libraryfolders.vdf`),
+   `OXIDE_HOUR_INSTALL`, else the Steam libraries (`libraryfolders.vdf`),
    on Windows the retail installer's registry key, and the retail
    installer's default folder (`EA Games` under Program Files, on Linux in
    `WINEPREFIX`, `~/.wine` and Lutris's `~/Games` prefixes). With none
    found, the window says where they looked.
 4. For your own machines, `tools/package.sh` (no flag, with
-   `IRON_DUNES_INSTALL` set) also packs the installation plus
+   `OXIDE_HOUR_INSTALL` set) also packs the installation plus
    `assets/shockwave` into each program (`iron-dunes-<version>-linux` and
    `-windows.exe`), so they run with no installation present. **Those hold
    the game's proprietary assets: never publish or share them.**
 5. Check the programs: `--version`, `context-test` on Linux, and the Windows
    program under Wine (`tools/windows/wine_env.sh`), with a headless
    screenshot run and one corpus replay whose CRCs match the Linux build's.
-   `IRON_DUNES_TEST_CRASH=1` must write a crash report (`crashes/` in the
+   `OXIDE_HOUR_TEST_CRASH=1` must write a crash report (`crashes/` in the
    configuration directory: `~/.config/iron-dunes`, or `%APPDATA%\iron-dunes`
    on Windows) and print its path.
 6. Record the version and the `SHA256SUMS` lines in the release notes

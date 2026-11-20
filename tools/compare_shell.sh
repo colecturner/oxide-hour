@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # compare_shell.sh <script> <out dir>
 #
 # Walk the port's shell through a script (`oxide-hour-viewer play
@@ -10,7 +11,7 @@
 #
 # Environment: VIEWER (default $CARGO_TARGET_DIR/release/oxide-hour-viewer)
 # and SIZE (default the retail shots' size). SKIRMISH_INI: a Skirmish.ini
-# copied into the config dir (IRON_DUNES_CONFIG_DIR, which must then be
+# copied into the config dir (OXIDE_HOUR_CONFIG_DIR, which must then be
 # set) before the run, as tools/retail_shell_screenshots.sh copies it into
 # retail's profile.
 set -euo pipefail
@@ -24,9 +25,9 @@ OUT=$(realpath -m "$2")
 VIEWER=${VIEWER:-${CARGO_TARGET_DIR:-$ROOT/target}/release/oxide-hour-viewer}
 mkdir -p "$OUT"
 if [ -n "${SKIRMISH_INI:-}" ]; then
-  : "${IRON_DUNES_CONFIG_DIR:?SKIRMISH_INI needs IRON_DUNES_CONFIG_DIR}"
-  mkdir -p "$IRON_DUNES_CONFIG_DIR"
-  tr -d '\r' < "$SKIRMISH_INI" > "$IRON_DUNES_CONFIG_DIR/Skirmish.ini"
+  : "${OXIDE_HOUR_CONFIG_DIR:?SKIRMISH_INI needs OXIDE_HOUR_CONFIG_DIR}"
+  mkdir -p "$OXIDE_HOUR_CONFIG_DIR"
+  tr -d '\r' < "$SKIRMISH_INI" > "$OXIDE_HOUR_CONFIG_DIR/Skirmish.ini"
 fi
 mapfile -t NAMES < <(sed 's/#.*//' "$SCRIPT" | awk '$2 == "shot" { print $3 }')
 first=$OUT/retail-${NAMES[0]}.png

@@ -471,7 +471,7 @@ pub fn lan_checksums(paths: &InstallPaths) -> io::Result<(u32, u32)> {
 
 /// The string [`lan_checksums`]' `exe_crc` covers: `"iron-dunes <version>
 /// sim<SIM_PROTOCOL_VERSION> simsrc-<hash>"`, where the hash is
-/// `build.rs`'s `IRON_DUNES_SIM_SOURCE`, a hash of the source files of
+/// `build.rs`'s `OXIDE_HOUR_SIM_SOURCE`, a hash of the source files of
 /// every crate the simulation is built from. A build of the same source
 /// on any machine or platform has the same identity; any change to the
 /// simulation's source changes it, committed or not.
@@ -480,23 +480,23 @@ pub fn sim_identity() -> String {
         "iron-dunes {} sim{} {}",
         env!("CARGO_PKG_VERSION"),
         SIM_PROTOCOL_VERSION,
-        env!("IRON_DUNES_SIM_SOURCE")
+        env!("OXIDE_HOUR_SIM_SOURCE")
     )
 }
 
 /// The build as people read it: `"iron-dunes <version> <commit>
 /// sim<SIM_PROTOCOL_VERSION> simsrc-<hash>"`, where `<commit>` is what
 /// `build.rs` sets: the `HEAD` commit, with `-dirty-<crc>` of the
-/// uncommitted source changes, or `IRON_DUNES_BUILD_COMMIT` from the
+/// uncommitted source changes, or `OXIDE_HOUR_BUILD_COMMIT` from the
 /// build environment (`unknown` without git). The commit is shown only;
 /// [`sim_identity`], without it, is what the lobby compares.
 pub fn build_identity() -> String {
     format!(
         "iron-dunes {} {} sim{} {}",
         env!("CARGO_PKG_VERSION"),
-        option_env!("IRON_DUNES_BUILD_COMMIT").unwrap_or("unknown"),
+        option_env!("OXIDE_HOUR_BUILD_COMMIT").unwrap_or("unknown"),
         SIM_PROTOCOL_VERSION,
-        env!("IRON_DUNES_SIM_SOURCE")
+        env!("OXIDE_HOUR_SIM_SOURCE")
     )
 }
 

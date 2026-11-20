@@ -37,7 +37,7 @@ Usage:
   oxide-hour-tools pack-check <game dir> <pack.idpk> [base game dir]
   oxide-hour-tools embed-pack <program> <pack.idpk> <out program>
   oxide-hour-tools glb-to-w3d <model.glb> <out dir> [name] [scale] [max texture side]
-  (IRON_DUNES_INSTALL names the game; --until is inclusive)
+  (OXIDE_HOUR_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
 vfs-find reports which loose file or archive entry the original would open.
@@ -101,9 +101,9 @@ interfaces, the address the lobby advertises, UDP 8086 and 8088, a broadcast
 probe and a short lobby that lists every other lobby it hears (default 3 s),
 and prints a firewall hint; it fails when a port is taken or no address
 is found. Run it with no lobby or game open.
-pack writes the profile (IRON_DUNES_PROFILE / IRON_DUNES_MOD_DIR over the
-install) as one content pack; IRON_DUNES_PACK=<file> or
-IRON_DUNES_PROFILE=pack:<file> then runs every tool from it alone.
+pack writes the profile (OXIDE_HOUR_PROFILE / OXIDE_HOUR_MOD_DIR over the
+install) as one content pack; OXIDE_HOUR_PACK=<file> or
+OXIDE_HOUR_PROFILE=pack:<file> then runs every tool from it alone.
 pack-check proves each name reads the same bytes from both. embed-pack
 appends a pack to a program, which then mounts it at startup unless
 <program>.idpk sits beside it.
@@ -115,7 +115,7 @@ committed; nothing converts at build or run time.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
-    // IRON_DUNES_PROFILE / IRON_DUNES_MOD_DIR lay a mod over the named install.
+    // OXIDE_HOUR_PROFILE / OXIDE_HOUR_MOD_DIR lay a mod over the named install.
     let profile = oxide_hour_tools::headless::profile_from_env()?;
     let system = profile.open(std::path::Path::new(&args[1]), base)?;
     for (path, error) in system.skipped() {
@@ -265,10 +265,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("replay") if args.len() >= 2 => {
             let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
-            let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+            let user_data_root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
                 .map(std::path::PathBuf::from)
                 .filter(|root| root.join("Maps").is_dir());
-            let mut frames = std::env::var("IRON_DUNES_REPLAY_FRAMES")
+            let mut frames = oxide_hour_core::env::var("OXIDE_HOUR_REPLAY_FRAMES")
                 .ok()
                 .and_then(|value| value.parse().ok());
             let mut crc_dump = None;
@@ -306,14 +306,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let (frame, _) =
                             spec.split_once(':').ok_or("--save-at needs FRAME:FILE")?;
                         frames = Some(frame.parse::<u32>()?.saturating_add(1));
-                        std::env::set_var("IRON_DUNES_REPLAY_SAVE_AT", spec);
+                        std::env::set_var("OXIDE_HOUR_REPLAY_SAVE_AT", spec);
                     }
                     // Carry on from a checkpoint `--save-at` wrote for this
                     // replay, with the usual CRC, dump and trace options.
                     Some("--resume-from") => {
                         index += 1;
                         let file = args.get(index).ok_or("--resume-from needs a file")?;
-                        std::env::set_var("IRON_DUNES_REPLAY_LOAD", file);
+                        std::env::set_var("OXIDE_HOUR_REPLAY_LOAD", file);
                     }
                     _ => return Err(USAGE.into()),
                 }
@@ -380,11 +380,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // The oracle's static LOD is below High, so removable fluff is
             // client-only; --high-lod keeps it as logic objects.
             // --difficulty easy|normal|hard is MSG_NEW_GAME's difficulty, as
-            // the oracle's IRON_DUNES_MISSION_DIFFICULTY patches it.
+            // the oracle's OXIDE_HOUR_MISSION_DIFFICULTY patches it.
             let mut high_lod = false;
             let mut difficulty = None;
             // --general N is ChallengeMenu's setGeneralCampaign(N), as the
-            // oracle's IRON_DUNES_CHALLENGE_GENERAL patches it in.
+            // oracle's OXIDE_HOUR_CHALLENGE_GENERAL patches it in.
             let mut general = None;
             let mut rest = args[3..].iter().map(|a| a.to_str());
             while let Some(arg) = rest.next() {
@@ -417,10 +417,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             let paths = oxide_hour_tools::headless::InstallPaths::from_env()?;
             oxide_hour_logic::dispatch::misc::reset_crc_info(0);
-            // IRON_DUNES_MISSION_DUMP=dir:from:until writes the community
+            // OXIDE_HOUR_MISSION_DUMP=dir:from:until writes the community
             // build's DebugFrame_%06d.txt object CRC lines for those frames,
             // as `replay --crc-dump` does.
-            let dump = std::env::var("IRON_DUNES_MISSION_DUMP")
+            let dump = oxide_hour_core::env::var("OXIDE_HOUR_MISSION_DUMP")
                 .ok()
                 .and_then(|spec| {
                     let mut parts = spec.rsplitn(3, ':');
@@ -431,9 +431,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((dir, _, _)) = &dump {
                 std::fs::create_dir_all(dir)?;
             }
-            // IRON_DUNES_MISSION_RNG_LOG=file writes every game-logic random
+            // OXIDE_HOUR_MISSION_RNG_LOG=file writes every game-logic random
             // draw, as `replay --rng-log` does, from the start of the game.
-            if let Some(path) = std::env::var_os("IRON_DUNES_MISSION_RNG_LOG") {
+            if let Some(path) = oxide_hour_core::env::var_os("OXIDE_HOUR_MISSION_RNG_LOG") {
                 oxide_hour_core::random::install_logic_rng_log(std::fs::File::create(path)?);
                 oxide_hour_core::random::set_logic_rng_frame(0);
             }
@@ -657,7 +657,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             std::time::Duration::from_secs_f64(rest.next().ok_or(USAGE)?.parse()?)
                     }
                     "--mod-dir" => {
-                        std::env::set_var("IRON_DUNES_MOD_DIR", rest.next().ok_or(USAGE)?)
+                        std::env::set_var("OXIDE_HOUR_MOD_DIR", rest.next().ok_or(USAGE)?)
                     }
                     "--map" => {
                         let name = rest.next().ok_or(USAGE)?;

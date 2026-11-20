@@ -119,10 +119,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 /// The release this program is: `tools/package.sh` sets
-/// `IRON_DUNES_VERSION` for a packaged build, otherwise the workspace version.
-const VERSION: &str = match option_env!("IRON_DUNES_VERSION") {
+/// `OXIDE_HOUR_VERSION` for a packaged build, otherwise the workspace version.
+const VERSION: &str = match option_env!("OXIDE_HOUR_VERSION") {
     Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
+    // The 1.0.0 name, for build scripts that still set it.
+    None => match option_env!("IRON_DUNES_VERSION") {
+        Some(version) => version,
+        None => env!("CARGO_PKG_VERSION"),
+    },
 };
 
 const USAGE: &str = "\
@@ -133,24 +137,24 @@ Usage:
   A crash writes a report (the release, the build, the panic and its
   backtrace) to crashes/ in the configuration directory
   ($XDG_CONFIG_HOME/iron-dunes or ~/.config/iron-dunes; on Windows
-  %APPDATA%\\iron-dunes; IRON_DUNES_CONFIG_DIR overrides it) and says where;
-  IRON_DUNES_TEST_CRASH=1 crashes on purpose to check it.
+  %APPDATA%\\iron-dunes; OXIDE_HOUR_CONFIG_DIR overrides it) and says where;
+  OXIDE_HOUR_TEST_CRASH=1 crashes on purpose to check it.
 
-  With no IRON_DUNES_INSTALL, a program holding no content pack (or run with
+  With no OXIDE_HOUR_INSTALL, a program holding no content pack (or run with
   --profile stock) looks for Zero Hour in the Steam libraries and, on
-  Windows, the retail installer's registry key; IRON_DUNES_NO_DISCOVERY=1
+  Windows, the retail installer's registry key; OXIDE_HOUR_NO_DISCOVERY=1
   turns the search off.
 
   Every mode takes --profile <stock|mod|shockwave|shockwave+classic> and
-  --mod-dir <dir> (or IRON_DUNES_PROFILE and IRON_DUNES_MOD_DIR): the mod's
+  --mod-dir <dir> (or OXIDE_HOUR_PROFILE and OXIDE_HOUR_MOD_DIR): the mod's
   archives (.big or .gib) are read in place in retail load order. A mod
   directory alone is ShockWave when it holds Shockwave_Lnchr.dat.
 
   oxide-hour-viewer replay <replay.rep> [--out <video.mp4>] [--ppm-dir <dir>]
       [--from <frame>] [--until <frame>] [--every <n>] [--speed <x>] [--scale <px per cell>]
 
-Plays the replay headless (IRON_DUNES_INSTALL names the game,
-IRON_DUNES_REPLAY_CORPUS the user-map root) and draws every <n>th logic
+Plays the replay headless (OXIDE_HOUR_INSTALL names the game,
+OXIDE_HOUR_REPLAY_CORPUS the user-map root) and draws every <n>th logic
 frame (default 2) from above: the shaded terrain, water in blue, and each
 live object in its player's colour (structures as outlined squares, units
 as discs, projectiles as dots). --out pipes the frames to ffmpeg as an
@@ -278,14 +282,14 @@ retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1). --replay-selects
 puts the local player's recorded selections on screen too, as the clicks
 that made them did (retail_screenshots.sh's SELECT_CLIENT=1).
 The game starts in borderless fullscreen on its monitor, as retail does,
-unless -win (or --windowed, or IRON_DUNES_WINDOWED=1) asks for a window;
+unless -win (or --windowed, or OXIDE_HOUR_WINDOWED=1) asks for a window;
 Alt+Enter switches between the two and the choice is kept in IronDunes.ini
 for the next start. Scripted and --size runs always use a window.
 The window redraws at the display's rate and blends the posed models
 between the last two logic frames (at most one frame behind the newest);
---no-interpolate, or IRON_DUNES_INTERPOLATE=0, draws each logic frame's
+--no-interpolate, or OXIDE_HOUR_INTERPOLATE=0, draws each logic frame's
 exact pose as retail does. Scripted and screenshot runs draw exact poses
-unless IRON_DUNES_INTERPOLATE=1.
+unless OXIDE_HOUR_INTERPOLATE=1.
 --replay-observer sees the replay as retail plays one back, as its
 ReplayObserver: the map revealed, the radar on and the observer's control
 bar, whose player buttons show a player's counts and money. A game whose
@@ -310,7 +314,7 @@ In a skirmish it also takes world steps, test fixtures that change the
 game (a replay played with them desyncs): `FRAME place LABEL TEMPLATE X Y
 [HEIGHT] [enemy]`, `FRAME fire LABEL POWER X Y`, `FRAME move LABEL X Y`,
 `FRAME kill LABEL` and `FRAME bases` (the command centers, on stderr).
-IRON_DUNES_FX_TRACE=1 prints each FX list the client plays.
+OXIDE_HOUR_FX_TRACE=1 prints each FX list the client plays.
 --campaign plays a single player mission of Campaign.ini (the first,
 or the 0-based <mission>) with its map's scripts; a Generals' Challenge
 campaign (CHALLENGE_0..) plays as --general <n> (0-based in
@@ -365,8 +369,8 @@ Headless: plays the replay as the player of --player's slot (default the
 recording's local one) as a live client sees it, and writes the interface
 state every n frames (default 30): selection, command bar, money, radar,
 shroud, superweapon timers, player lists and the draw checks' violations.
-`play` writes the same with IRON_DUNES_UI_DUMP=<file>
-(IRON_DUNES_UI_DUMP_EVERY=<n>); tools/lan_ui_compare.sh compares a LAN
+`play` writes the same with OXIDE_HOUR_UI_DUMP=<file>
+(OXIDE_HOUR_UI_DUMP_EVERY=<n>); tools/lan_ui_compare.sh compares a LAN
 game's clients with each other and with this.";
 
 struct Args {
@@ -996,7 +1000,7 @@ impl Sink {
 
 fn run(args: &Args) -> io::Result<()> {
     let paths = InstallPaths::from_env()?;
-    let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let user_data_root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .filter(|root| Path::new(root).join("Maps").is_dir());
     let options = ReplayOptions {
@@ -1080,8 +1084,8 @@ fn main() -> std::process::ExitCode {
 /// The program's run: `Err` holds the exit status of a failure.
 fn run_main() -> Result<(), u8> {
     // A check of the crash report, for testers and the release checks.
-    if std::env::var_os("IRON_DUNES_TEST_CRASH").is_some_and(|v| v == "1") {
-        panic!("IRON_DUNES_TEST_CRASH=1: a deliberate crash to check the crash report");
+    if oxide_hour_core::env::var_os("OXIDE_HOUR_TEST_CRASH").is_some_and(|v| v == "1") {
+        panic!("OXIDE_HOUR_TEST_CRASH=1: a deliberate crash to check the crash report");
     }
     let result = match parse_args() {
         Ok(Mode::Replay(args)) => run(&args),

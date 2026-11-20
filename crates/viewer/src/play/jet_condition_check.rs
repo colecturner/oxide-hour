@@ -19,11 +19,11 @@ const UNTIL: u32 = 8_000;
 fn a_flying_jet_has_its_exhaust_and_a_parked_one_none() {
     let (Ok(paths), Some(corpus)) = (
         InstallPaths::from_env(),
-        std::env::var_os("IRON_DUNES_REPLAY_CORPUS"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS"),
     ) else {
         eprintln!(
-            "skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory and \
-             IRON_DUNES_REPLAY_CORPUS to the 1.04 replay corpus"
+            "skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory and \
+             OXIDE_HOUR_REPLAY_CORPUS to the 1.04 replay corpus"
         );
         return;
     };

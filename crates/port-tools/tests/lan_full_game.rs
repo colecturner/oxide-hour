@@ -18,11 +18,11 @@ use oxide_hour_tools::headless::InstallPaths;
 use oxide_hour_tools::lan_game::{run_selftest, selftest_report, SelfTestOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return None;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     Some(InstallPaths::new(PathBuf::from(game), base))
 }
 

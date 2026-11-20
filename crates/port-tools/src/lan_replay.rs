@@ -79,11 +79,11 @@ const DESYNC_OFFSET: u64 = FRAMES_OFFSET + 4;
 const DISCON_OFFSET: u64 = DESYNC_OFFSET + 2;
 
 /// The port's user-data directory (retail's `getPath_UserData`): the
-/// directory the viewer keeps `Options.ini` in. `IRON_DUNES_CONFIG_DIR`,
+/// directory the viewer keeps `Options.ini` in. `OXIDE_HOUR_CONFIG_DIR`,
 /// else `$XDG_CONFIG_HOME/iron-dunes`, else `%APPDATA%\iron-dunes` on
 /// Windows and `~/.config/iron-dunes` elsewhere.
 pub fn user_data_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("IRON_DUNES_CONFIG_DIR") {
+    if let Some(dir) = oxide_hour_core::env::var_os("OXIDE_HOUR_CONFIG_DIR") {
         return Some(PathBuf::from(dir));
     }
     if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {

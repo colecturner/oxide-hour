@@ -1024,8 +1024,8 @@ mod tests {
         );
     }
 
-    /// End to end in ShockWave (opt-in: `IRON_DUNES_INSTALL` and
-    /// `IRON_DUNES_MOD_DIR` naming the mod): a selected Sentry Drone in
+    /// End to end in ShockWave (opt-in: `OXIDE_HOUR_INSTALL` and
+    /// `OXIDE_HOUR_MOD_DIR` naming the mod): a selected Sentry Drone in
     /// its scanner's target mode, a click on bare ground, and the logic
     /// fires the scanner there (its trail projectile appears).
     #[test]
@@ -1036,13 +1036,14 @@ mod tests {
             profile_from_env, run_skirmish, InstallPaths, ScenarioOptions, SkirmishOptions,
         };
         let (Some(game), true) = (
-            std::env::var_os("IRON_DUNES_INSTALL"),
-            std::env::var_os("IRON_DUNES_MOD_DIR").is_some(),
+            oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL"),
+            oxide_hour_core::env::var_os("OXIDE_HOUR_MOD_DIR").is_some(),
         ) else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR (ShockWave)");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL and OXIDE_HOUR_MOD_DIR (ShockWave)");
             return Ok(());
         };
-        let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(std::path::PathBuf::from);
+        let base =
+            oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(std::path::PathBuf::from);
         let paths = InstallPaths::new(game, base).with_profile(profile_from_env()?);
         let options = SkirmishOptions {
             scenario: ScenarioOptions {

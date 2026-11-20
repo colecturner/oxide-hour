@@ -2,7 +2,7 @@
 //!
 //! Emits two values:
 //!
-//! - `IRON_DUNES_SIM_SOURCE`: `simsrc-<16 hex digits>`, an FNV-1a 64 hash of
+//! - `OXIDE_HOUR_SIM_SOURCE`: `simsrc-<16 hex digits>`, an FNV-1a 64 hash of
 //!   the source of every crate the simulation is built from: this crate and
 //!   its path dependencies, found by following `path = "..."` entries in
 //!   their `Cargo.toml`s (each crate's `Cargo.toml`, `build.rs` and every
@@ -14,11 +14,11 @@
 //!   order, and CRLF line ends in `.rs` and `.toml` files count as LF, so a
 //!   Windows checkout with `core.autocrlf` hashes as a Linux one does. This
 //!   is what the lobby's `exe_crc` covers (`lan_game::sim_identity`).
-//! - `IRON_DUNES_BUILD_COMMIT`, for people: the `HEAD` commit, plus
+//! - `OXIDE_HOUR_BUILD_COMMIT`, for people: the `HEAD` commit, plus
 //!   `-dirty-<crc>` when the sources differ from it, where `<crc>` covers
 //!   `git diff HEAD` and the untracked files. Only the paths that go into
 //!   the executables count (`crates/`, `Cargo.toml`, `Cargo.lock`).
-//!   `IRON_DUNES_BUILD_COMMIT` in the build environment wins over git;
+//!   `OXIDE_HOUR_BUILD_COMMIT` in the build environment wins over git;
 //!   without git it is `unknown`. The commit is shown, not compared: the
 //!   source hash already splits any two builds whose simulation differs,
 //!   and comparing commits too would refuse a git build against a packaged
@@ -201,7 +201,7 @@ fn relative(path: &Path, base: &Path) -> String {
         .join("/")
 }
 
-/// `IRON_DUNES_SIM_SOURCE`: the hash of the simulation's source.
+/// `OXIDE_HOUR_SIM_SOURCE`: the hash of the simulation's source.
 fn sim_source_hash(manifest_dir: &Path, root: &Path) -> u64 {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut files = Vec::new();
@@ -258,10 +258,14 @@ fn strip_cr(bytes: &[u8]) -> Vec<u8> {
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let source = sim_source_hash(&manifest, &manifest.join("../.."));
-    println!("cargo:rustc-env=IRON_DUNES_SIM_SOURCE=simsrc-{source:016x}");
+    println!("cargo:rustc-env=OXIDE_HOUR_SIM_SOURCE=simsrc-{source:016x}");
 
+    println!("cargo:rerun-if-env-changed=OXIDE_HOUR_BUILD_COMMIT");
     println!("cargo:rerun-if-env-changed=IRON_DUNES_BUILD_COMMIT");
-    let commit = match std::env::var("IRON_DUNES_BUILD_COMMIT") {
+    // The 1.0.0 name is still read when the new one is unset.
+    let commit = match std::env::var("OXIDE_HOUR_BUILD_COMMIT")
+        .or_else(|_| std::env::var("IRON_DUNES_BUILD_COMMIT"))
+    {
         Ok(value) if !value.trim().is_empty() => value,
         _ => {
             let manifest =
@@ -273,5 +277,5 @@ fn main() {
             })
         }
     };
-    println!("cargo:rustc-env=IRON_DUNES_BUILD_COMMIT={commit}");
+    println!("cargo:rustc-env=OXIDE_HOUR_BUILD_COMMIT={commit}");
 }

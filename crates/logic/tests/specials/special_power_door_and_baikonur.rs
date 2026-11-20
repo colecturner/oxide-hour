@@ -298,18 +298,18 @@ where
     f(&mut list, &mut ctx, human);
 }
 
-/// Opt-in: `IRON_DUNES_INSTALL=<Zero Hour dir>`
-/// [`IRON_DUNES_BASE_INSTALL=<Generals dir>`]. The engine's startup INIs,
+/// Opt-in: `OXIDE_HOUR_INSTALL=<Zero Hour dir>`
+/// [`OXIDE_HOUR_BASE_INSTALL=<Generals dir>`]. The engine's startup INIs,
 /// as the headless gate loads them, so the stock objects can be made.
 fn with_stock_installation<F>(f: F) -> std::io::Result<()>
 where
     F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize),
 {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new))?;
     let mut data = GameData::default();
     for name in engine_ini_crc(&mut fs)?.files {

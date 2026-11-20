@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 const KANA: &str = "11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep";
 
 fn corpus_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let dir = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(

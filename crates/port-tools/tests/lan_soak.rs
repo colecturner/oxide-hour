@@ -7,7 +7,7 @@
 //! long for CI, so ignored; run it with
 //! `cargo test --release -p oxide-hour-tools --test lan_soak -- --ignored`
 //! or `oxide-hour-tools lan-soak`. The report goes to stderr and to
-//! `IRON_DUNES_SOAK_REPORT` (default `lan_soak_report.txt` in the test's
+//! `OXIDE_HOUR_SOAK_REPORT` (default `lan_soak_report.txt` in the test's
 //! temporary directory).
 
 use std::path::PathBuf;
@@ -18,11 +18,11 @@ use oxide_hour_tools::lan_game::{run_soak, soak_options, soak_options_with, HOME
 use oxide_hour_tools::lan_soak::{self, SoakOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return None;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     Some(InstallPaths::new(PathBuf::from(game), base))
 }
 
@@ -32,7 +32,7 @@ fn soak_both_profiles() {
     let Some(paths) = opt_in_install() else {
         return;
     };
-    let frames = std::env::var("IRON_DUNES_SOAK_FRAMES")
+    let frames = oxide_hour_core::env::var("OXIDE_HOUR_SOAK_FRAMES")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(30_000);
@@ -45,7 +45,7 @@ fn soak_both_profiles() {
         report.push_str(if result.ok { "ok\n\n" } else { "FAILED\n\n" });
         ok &= result.ok;
     }
-    let path = std::env::var_os("IRON_DUNES_SOAK_REPORT")
+    let path = oxide_hour_core::env::var_os("OXIDE_HOUR_SOAK_REPORT")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lan_soak_report.txt"));
     std::fs::write(&path, &report).expect("write the report");
@@ -54,19 +54,19 @@ fn soak_both_profiles() {
 }
 
 /// Two humans on home WiFi (`HOME_WIFI_LINK`) under the enhanced profile:
-/// in sync, and no stall reaches two seconds. `IRON_DUNES_SOAK_FRAMES`
-/// (default 60 000) and `IRON_DUNES_SOAK_SEED` (default 0) vary the run.
+/// in sync, and no stall reaches two seconds. `OXIDE_HOUR_SOAK_FRAMES`
+/// (default 60 000) and `OXIDE_HOUR_SOAK_SEED` (default 0) vary the run.
 #[test]
 #[ignore = "a 60 000-frame soak; minutes of wall time"]
 fn soak_home_wifi() {
     let Some(paths) = opt_in_install() else {
         return;
     };
-    let frames = std::env::var("IRON_DUNES_SOAK_FRAMES")
+    let frames = oxide_hour_core::env::var("OXIDE_HOUR_SOAK_FRAMES")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(60_000);
-    let seed = std::env::var("IRON_DUNES_SOAK_SEED")
+    let seed = oxide_hour_core::env::var("OXIDE_HOUR_SOAK_SEED")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(0);

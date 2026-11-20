@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # mission_oracle.sh <map path in the game, e.g. 'Maps\MD_USA01\MD_USA01.map'> <out dir> <frames>
 #
 # Run a campaign or challenge map in the retail oracle with no player input,
@@ -15,12 +16,12 @@
 # computes the CRC every REPLAY_CRC_INTERVAL frames inside the
 # -DebugCRCFromFrame window (GameLogic.cpp:3762-3789); the interval is 1.
 #
-# IRON_DUNES_MISSION_DIFFICULTY (easy, normal or hard; default normal)
+# OXIDE_HOUR_MISSION_DIFFICULTY (easy, normal or hard; default normal)
 # starts the game at that difficulty instead, as the shell's campaign start
 # sends it in MSG_NEW_GAME (MainMenu.cpp:330-342); compare with
 # `mission-crcs --difficulty` at the same one.
 #
-# IRON_DUNES_CHALLENGE_GENERAL=N with IRON_DUNES_CHALLENGE_MISSION=K (stock
+# OXIDE_HOUR_CHALLENGE_GENERAL=N with OXIDE_HOUR_CHALLENGE_MISSION=K (stock
 # generalszh-rng.exe only) starts a General's Challenge game instead, as the
 # challenge menu's play button does: general N's challenge campaign is
 # current at its mission K, whose map must be <map>, and the challenge game
@@ -28,8 +29,8 @@
 # Its load screen skips the Bink movie, which crashes a headless run
 # (client-only; see mkmission.py). Compare with `mission-crcs --general N`.
 #
-# IRON_DUNES_TRACE_ROOT names the oracle tree (default target/zh-trace-np).
-# IRON_DUNES_MOD_DIR, when set, is the ShockWave oracle tree's game dir
+# OXIDE_HOUR_TRACE_ROOT names the oracle tree (default target/zh-trace-np).
+# OXIDE_HOUR_MOD_DIR, when set, is the ShockWave oracle tree's game dir
 # (tools/shockwave_oracle_tree.sh). Nothing is written to the installation.
 #
 # Output: <out dir>/oracle-crcs.txt, one "frame CRC" line per frame.
@@ -44,25 +45,25 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MAP=$1
 OUT=$(realpath -m "$2")
 END=$3
-Z=${IRON_DUNES_TRACE_ROOT:-$ROOT/target/zh-trace-np}
-GAME=${IRON_DUNES_ORACLE_GAME:-$Z/game}
-SRC=${IRON_DUNES_ORACLE_EXE:-generalszh-rng.exe}
+Z=${OXIDE_HOUR_TRACE_ROOT:-$ROOT/target/zh-trace-np}
+GAME=${OXIDE_HOUR_ORACLE_GAME:-$Z/game}
+SRC=${OXIDE_HOUR_ORACLE_EXE:-generalszh-rng.exe}
 mkdir -p "$OUT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 PEXE=generalszh-mission.exe
-case "${IRON_DUNES_MISSION_DIFFICULTY:-normal}" in
+case "${OXIDE_HOUR_MISSION_DIFFICULTY:-normal}" in
   easy) DIFF=0 ;;
   normal) DIFF=1 ;;
   hard) DIFF=2 ;;
   *)
-    echo "IRON_DUNES_MISSION_DIFFICULTY must be easy, normal or hard" >&2
+    echo "OXIDE_HOUR_MISSION_DIFFICULTY must be easy, normal or hard" >&2
     exit 2
     ;;
 esac
 CHALLENGE=()
-if [ -n "${IRON_DUNES_CHALLENGE_GENERAL:-}" ]; then
-  CHALLENGE=("$IRON_DUNES_CHALLENGE_GENERAL" "${IRON_DUNES_CHALLENGE_MISSION:?IRON_DUNES_CHALLENGE_MISSION is needed with a general}")
+if [ -n "${OXIDE_HOUR_CHALLENGE_GENERAL:-}" ]; then
+  CHALLENGE=("$OXIDE_HOUR_CHALLENGE_GENERAL" "${OXIDE_HOUR_CHALLENGE_MISSION:?OXIDE_HOUR_CHALLENGE_MISSION is needed with a general}")
 fi
 python3 -I "$ROOT/tools/mission_oracle/mkmission.py" "$GAME/$SRC" "$GAME/$PEXE" "$DIFF" "${CHALLENGE[@]}" > /dev/null
 P="${PROTON:-$HOME/.local/share/Steam/steamapps/common/Proton 11.0}/files"
@@ -71,7 +72,7 @@ export PATH="$P/bin:$PATH" WINEDLLPATH="$P/lib/wine:$P/lib64/wine"
 export LD_LIBRARY_PATH="$P/lib:$P/lib64:${LD_LIBRARY_PATH:-}"
 cd "$GAME"
 rm -rf DebugLogFile_Instance0*.txt crcdump-mission
-LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-3600}
+LIMIT=${OXIDE_HOUR_ORACLE_TIMEOUT:-3600}
 (
   t=0
   # The debug log flushes late while object CRCs are logged, so a dump
@@ -86,8 +87,8 @@ LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-3600}
     grep -aohE 'Appended CRC on frame [0-9]+' DebugLogFile_Instance0*.txt 2>/dev/null |
       awk '{n = $5 + 0; if (n > m) m = n} END {print m + 0}' || true
   }
-  until [ -n "${IRON_DUNES_ORACLE_DUMP:-}" ] && [ -s "$LAST" ] ||
-    { [ -z "${IRON_DUNES_ORACLE_DUMP:-}" ] && [ "$(reached)" -ge "$END" ]; } ||
+  until [ -n "${OXIDE_HOUR_ORACLE_DUMP:-}" ] && [ -s "$LAST" ] ||
+    { [ -z "${OXIDE_HOUR_ORACLE_DUMP:-}" ] && [ "$(reached)" -ge "$END" ]; } ||
     [ $t -ge "$LIMIT" ]; do
     sleep 5
     t=$((t + 5))
@@ -97,12 +98,12 @@ LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-3600}
 ) &
 WATCH=$!
 START=$(date +%s)
-# IRON_DUNES_ORACLE_DUMP=FROM: also write the object CRC dumps
+# OXIDE_HOUR_ORACLE_DUMP=FROM: also write the object CRC dumps
 # (DebugFrame_%06d.txt) from frame FROM to <frames> into <out dir>/dump.
 FROM=1
 DUMP=()
-if [ -n "${IRON_DUNES_ORACLE_DUMP:-}" ]; then
-  FROM=$IRON_DUNES_ORACLE_DUMP
+if [ -n "${OXIDE_HOUR_ORACLE_DUMP:-}" ]; then
+  FROM=$OXIDE_HOUR_ORACLE_DUMP
   rm -rf crcdump-mission
   DUMP=(-SaveDebugCRCPerFrame crcdump-mission -LogObjectCRCs)
 fi

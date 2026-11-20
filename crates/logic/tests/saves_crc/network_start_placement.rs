@@ -489,11 +489,11 @@ fn an_edge_rally_rejects_off_map_starting_unit_candidates() {
 
 #[test]
 fn a_real_installation_starts_the_america_slot() -> std::io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let base = base.as_deref().map(Path::new);
     let mut fs = FileSystem::open(Path::new(&game), base)?;
 

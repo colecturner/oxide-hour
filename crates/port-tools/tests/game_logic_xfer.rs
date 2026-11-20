@@ -27,11 +27,11 @@ use std::io;
 use std::path::PathBuf;
 
 fn opt_in_install() -> Option<InstallPaths> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return None;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     Some(InstallPaths::new(PathBuf::from(game), base))
 }
 
@@ -566,10 +566,10 @@ fn first_difference(a: &[(u32, u32)], b: &[(u32, u32)]) -> Option<(u32, u32, u32
 const SAVE: u32 = 3000;
 const FRAMES: u32 = SAVE + 3100;
 
-/// `IRON_DUNES_XFER_SKIRMISH` as `human,computer,seed` (for example
+/// `OXIDE_HOUR_XFER_SKIRMISH` as `human,computer,seed` (for example
 /// `FactionChina,FactionAmericaAirForceGeneral,5`) picks other armies.
 fn skirmish_seats() -> (String, String, u32) {
-    let spec = std::env::var("IRON_DUNES_XFER_SKIRMISH").unwrap_or_default();
+    let spec = oxide_hour_core::env::var("OXIDE_HOUR_XFER_SKIRMISH").unwrap_or_default();
     let mut parts = spec.split(',').map(str::trim);
     let human = parts
         .next()
@@ -643,7 +643,7 @@ fn a_corpus_replay_reloads_its_game_logic_block() -> io::Result<()> {
     };
     // The corpus root holding `Replays\` and `Maps\`, as `user_maps.rs`
     // takes it.
-    let corpus = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let corpus = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(

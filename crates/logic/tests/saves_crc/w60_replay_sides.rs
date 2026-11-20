@@ -214,12 +214,12 @@ fn a_caller_can_supply_localized_slot_labels() {
 
 #[test]
 fn the_stock_installation_locks_the_boss_general() {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: IRON_DUNES_INSTALL is absent");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: OXIDE_HOUR_INSTALL is absent");
         return;
     };
     let game = PathBuf::from(game);
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     let mut fs = FileSystem::open(&game, base.as_deref()).expect("installation");
     let mut data = GameData::default();
     for name in [

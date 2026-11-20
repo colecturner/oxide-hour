@@ -21,11 +21,11 @@ const PICK: u32 = 250;
 fn a_replay_observer_lists_the_players_and_can_see_as_one() {
     let (Ok(paths), Some(corpus)) = (
         InstallPaths::from_env(),
-        std::env::var_os("IRON_DUNES_REPLAY_CORPUS"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS"),
     ) else {
         eprintln!(
-            "skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory and \
-             IRON_DUNES_REPLAY_CORPUS to the 1.04 replay corpus"
+            "skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory and \
+             OXIDE_HOUR_REPLAY_CORPUS to the 1.04 replay corpus"
         );
         return;
     };

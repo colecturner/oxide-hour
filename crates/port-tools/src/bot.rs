@@ -192,7 +192,7 @@ pub struct Bot {
     wave: Vec<ObjectId>,
     /// Each harvester's dock.
     harvesting: HashMap<ObjectId, ObjectId>,
-    /// A builder traced each think (`IRON_DUNES_BOT_TRACE=5`).
+    /// A builder traced each think (`OXIDE_HOUR_BOT_TRACE=5`).
     watch: Option<ObjectId>,
     /// Each unfinished structure's last progress and its frame.
     progress: HashMap<ObjectId, (f32, u32)>,
@@ -203,22 +203,22 @@ pub struct Bot {
     capturing: HashMap<ObjectId, (ObjectId, u32, u32)>,
     /// Plans that could not be placed, with the frame, to try later.
     unplaceable: HashMap<usize, u32>,
-    /// Units use their own abilities too (`IRON_DUNES_BOT_ABILITIES`).
+    /// Units use their own abilities too (`OXIDE_HOUR_BOT_ABILITIES`).
     abilities: bool,
     /// Each located power is also sent at its target object first
-    /// (`IRON_DUNES_BOT_PROBE_AT_OBJECT`), a message retail refuses.
+    /// (`OXIDE_HOUR_BOT_PROBE_AT_OBJECT`), a message retail refuses.
     probe_at_object: bool,
     /// Infantry garrison buildings and ride transports, which empty
-    /// now and then (`IRON_DUNES_BOT_OCCUPY`).
+    /// now and then (`OXIDE_HOUR_BOT_OCCUPY`).
     occupy: bool,
-    /// One superweapon once the base stands (`IRON_DUNES_BOT_SUPERWEAPON`).
+    /// One superweapon once the base stands (`OXIDE_HOUR_BOT_SUPERWEAPON`).
     superweapon: bool,
     /// Units preferred over the usual army, by the end of their template
-    /// names (`IRON_DUNES_BOT_ARMY=ChinaTankOverlord,AmericaJetAurora`);
+    /// names (`OXIDE_HOUR_BOT_ARMY=ChinaTankOverlord,AmericaJetAurora`);
     /// aircraft among them are built too.
     army_extra: Vec<String>,
     /// Structures of these `KindOf`s, one each once a war factory stands
-    /// (`IRON_DUNES_BOT_STRUCTURES=FS_AIRFIELD,FS_STRATEGY_CENTER`).
+    /// (`OXIDE_HOUR_BOT_STRUCTURES=FS_AIRFIELD,FS_STRATEGY_CENTER`).
     structures_extra: Vec<&'static str>,
     pub stats: BotStats,
 }
@@ -340,9 +340,9 @@ enum Want {
 
 impl Bot {
     pub fn new(config: BotConfig) -> Self {
-        let on = |name: &str| std::env::var_os(name).is_some_and(|v| v != "0");
+        let on = |name: &str| oxide_hour_core::env::var_os(name).is_some_and(|v| v != "0");
         let list = |name: &str| -> Vec<String> {
-            std::env::var(name)
+            oxide_hour_core::env::var(name)
                 .unwrap_or_default()
                 .split(',')
                 .map(str::trim)
@@ -350,18 +350,18 @@ impl Bot {
                 .map(String::from)
                 .collect()
         };
-        let structures_extra = list("IRON_DUNES_BOT_STRUCTURES")
+        let structures_extra = list("OXIDE_HOUR_BOT_STRUCTURES")
             .into_iter()
             .filter(|k| KIND_OF_NAMES.contains(&k.as_str()))
             .map(|k| &*Box::leak(k.into_boxed_str()))
             .collect();
         Self {
             config,
-            abilities: on("IRON_DUNES_BOT_ABILITIES"),
-            probe_at_object: on("IRON_DUNES_BOT_PROBE_AT_OBJECT"),
-            occupy: on("IRON_DUNES_BOT_OCCUPY"),
-            superweapon: on("IRON_DUNES_BOT_SUPERWEAPON"),
-            army_extra: list("IRON_DUNES_BOT_ARMY"),
+            abilities: on("OXIDE_HOUR_BOT_ABILITIES"),
+            probe_at_object: on("OXIDE_HOUR_BOT_PROBE_AT_OBJECT"),
+            occupy: on("OXIDE_HOUR_BOT_OCCUPY"),
+            superweapon: on("OXIDE_HOUR_BOT_SUPERWEAPON"),
+            army_extra: list("OXIDE_HOUR_BOT_ARMY"),
             structures_extra,
             ..Self::default()
         }
@@ -503,8 +503,8 @@ impl Bot {
         }
         // A construction order in frame 0 places the structure but its
         // dozer never builds it (see the forkAT5 note), so the bot waits a
-        // second; `IRON_DUNES_BOT_START=0` reproduces that.
-        let start = std::env::var("IRON_DUNES_BOT_START")
+        // second; `OXIDE_HOUR_BOT_START=0` reproduces that.
+        let start = oxide_hour_core::env::var("OXIDE_HOUR_BOT_START")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(30);
@@ -539,7 +539,8 @@ impl Bot {
                 self.occupy(frame, &mine)?;
             }
         }
-        if std::env::var_os("IRON_DUNES_BOT_TRACE").is_some() && now.is_multiple_of(900) {
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_BOT_TRACE").is_some() && now.is_multiple_of(900)
+        {
             let p = &frame.ctx.players.players[frame.human];
             let count = |objects: &[Seen]| {
                 let mut counts: HashMap<String, usize> = HashMap::new();
@@ -916,7 +917,7 @@ impl Bot {
         m.append_location_argument(pos);
         m.append_real_argument(angle);
         frame.commands.append(m);
-        if std::env::var("IRON_DUNES_BOT_TRACE").is_ok_and(|v| v == "5") {
+        if oxide_hour_core::env::var("OXIDE_HOUR_BOT_TRACE").is_ok_and(|v| v == "5") {
             eprintln!(
                 "bot: frame {now} construct {kind} at {:.0},{:.0} by {builder_id:?} {}",
                 pos[0],
@@ -1225,7 +1226,8 @@ impl Bot {
         let assault = victim
             .filter(|o| o.is("STRUCTURE") && !fight)
             .map(|o| (o.id, o.position));
-        if std::env::var_os("IRON_DUNES_BOT_TRACE").is_some() && frame.ctx.frame.is_multiple_of(900)
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_BOT_TRACE").is_some()
+            && frame.ctx.frame.is_multiple_of(900)
         {
             eprintln!(
                 "bot: wave {} at {:.0},{:.0} target {:.0},{:.0} home {} threats {}",
@@ -1486,7 +1488,9 @@ impl Bot {
             if ordered != 0 && now < ordered + 900 {
                 continue;
             }
-            if std::env::var_os("IRON_DUNES_BOT_TRACE").is_some() && now.is_multiple_of(900) {
+            if oxide_hour_core::env::var_os("OXIDE_HOUR_BOT_TRACE").is_some()
+                && now.is_multiple_of(900)
+            {
                 eprintln!(
                     "bot: capture {target:?} by {:?} power {} ready {:?} can {} at {:.0}",
                     unit.id,
@@ -1683,7 +1687,7 @@ impl Bot {
                     continue;
                 }
                 // A unit's own ability (not on the shortcut bar) is used
-                // with the bot's abilities on (`IRON_DUNES_BOT_ABILITIES`),
+                // with the bot's abilities on (`OXIDE_HOUR_BOT_ABILITIES`),
                 // at enemies near it.
                 let ability = !power.shortcut_power;
                 if ability && !self.abilities {
@@ -1776,7 +1780,7 @@ impl Bot {
                     msg = Some(g);
                 }
                 if let Some(g) = msg {
-                    if std::env::var_os("IRON_DUNES_BOT_TRACE").is_some() {
+                    if oxide_hour_core::env::var_os("OXIDE_HOUR_BOT_TRACE").is_some() {
                         eprintln!(
                             "bot: frame {} power {}",
                             ctx.frame,

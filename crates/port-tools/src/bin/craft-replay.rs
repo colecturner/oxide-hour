@@ -381,7 +381,7 @@ fn craft(args: &Args) -> Result<String, String> {
     };
     let options = ReplayOptions {
         frames: Some(args.frames + 1),
-        user_data_root: std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+        user_data_root: oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
             .map(PathBuf::from)
             .filter(|root| root.join("Maps").is_dir()),
         crc_dump: None,

@@ -1,11 +1,12 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # Local CI gate: the same checks as .github/workflows/check.yml, run on this
 # machine. Stops at the first failing step and prints its errors.
 #
 #   tools/ci_local.sh [logdir]          (default: target/ci-logs)
 #
 # Environment:
-#   IRON_DUNES_TOOLCHAIN  optional directory holding cargo/ and rustup/
+#   OXIDE_HOUR_TOOLCHAIN  optional directory holding cargo/ and rustup/
 #                         (e.g. target/agent-toolchain); otherwise the cargo
 #                         on PATH is used.
 #   CARGO_BUILD_JOBS      build parallelism (default 6).
@@ -15,9 +16,9 @@ set -u
 cd "$(dirname "$0")/.."
 L=${1:-$PWD/target/ci-logs}
 mkdir -p "$L" target/tmp
-if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
-  export CARGO_HOME=$IRON_DUNES_TOOLCHAIN/cargo RUSTUP_HOME=$IRON_DUNES_TOOLCHAIN/rustup
-  export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
+if [ -n "${OXIDE_HOUR_TOOLCHAIN:-}" ]; then
+  export CARGO_HOME=$OXIDE_HOUR_TOOLCHAIN/cargo RUSTUP_HOME=$OXIDE_HOUR_TOOLCHAIN/rustup
+  export PATH=$OXIDE_HOUR_TOOLCHAIN/cargo/bin:$PATH
 fi
 export CARGO_TARGET_DIR=$PWD/target/ci TMPDIR=$PWD/target/tmp
 # One run at a time per target dir: a second run's `rm -rf debug` below would

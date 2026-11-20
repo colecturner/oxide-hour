@@ -180,7 +180,7 @@ pub(super) fn player_shroud(list: &ObjectList, player: usize, levels: [u8; 3], o
     }));
 }
 
-/// `IRON_DUNES_DRAWN_DUMP=FRAME` or `FIRST-LAST`: the logic frames whose
+/// `OXIDE_HOUR_DRAWN_DUMP=FRAME` or `FIRST-LAST`: the logic frames whose
 /// drawn objects are listed on stderr ("Drawn F id template x y z models
 /// N opacity O angle A turrets T0 T1 rotation R condition C [module model
 /// frame]...").
@@ -188,7 +188,7 @@ pub(super) fn drawn_dump(frame: u32) -> bool {
     static RANGE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
     RANGE
         .get_or_init(|| {
-            let v = std::env::var("IRON_DUNES_DRAWN_DUMP").ok()?;
+            let v = oxide_hour_core::env::var("OXIDE_HOUR_DRAWN_DUMP").ok()?;
             let (a, b) = v.split_once('-').unwrap_or((&v, &v));
             Some((a.parse().ok()?, b.parse().ok()?))
         })

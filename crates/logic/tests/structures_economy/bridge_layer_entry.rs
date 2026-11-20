@@ -171,11 +171,11 @@ fn load_game(fs: &mut FileSystem) -> io::Result<GameData> {
 
 #[test]
 fn a_ground_path_crosses_every_winding_river_bridge() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let base = base.as_deref().map(Path::new);
     let mut fs = FileSystem::open(Path::new(&game), base)?;
     let mut data = load_game(&mut fs)?;

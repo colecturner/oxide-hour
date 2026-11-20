@@ -67,7 +67,7 @@ prefixes, and with none found the window lists the places it
 looked. A stock install whose INI CRC checkpoints are not 1.04's
 gets a warning; the check is skipped with a mod. A panic hook
 writes <config dir>/crashes/crash-<secs>-<pid>.txt with the
-version, platform, command line, IRON_DUNES_* settings, location,
+version, platform, command line, OXIDE_HOUR_* settings, location,
 message and backtrace. None of this touches the simulation.
 docs/TESTING.md is the tester checklist.
 
@@ -258,7 +258,7 @@ port's own). Patch: forkPKG1.patch (abb42bd4).
   whose image is followed (past up to 4 KiB of zero padding) by `IDPK`: where
   the pack starts, the file's length and, when the header survived, the least
   length a whole copy has.
-- With no pack found and no profile, mod directory or `IRON_DUNES_INSTALL`
+- With no pack found and no profile, mod directory or `OXIDE_HOUR_INSTALL`
   named, the viewer prints and shows "THIS PROGRAM'S GAME CONTENT IS
   INCOMPLETE" with the sizes, and does not search for an installation.
   `-nopack` programs are unchanged. docs/TESTING.md says to compare size or
@@ -337,7 +337,7 @@ forkCL78.patch (27a04e29).
   Options resolution with no run-time toggle. The port uses winit borderless
   fullscreen on the current monitor, rendering at its size. The choice is
   the first that applies of: `-win`/`--windowed` (exported as
-  IRON_DUNES_WINDOWED), IRON_DUNES_WINDOWED, the `Windowed = Yes|No` line of
+  OXIDE_HOUR_WINDOWED), OXIDE_HOUR_WINDOWED, the `Windowed = Yes|No` line of
   the port's `IronDunes.ini`. While fullscreen and focused the mouse is
   confined to the window, as retail clips the cursor.
 - Scripted and fixed-size runs (`--size`, `--shell-script`, `--game-script`,
@@ -386,7 +386,7 @@ crash or misbehave).
   or rare player combinations.
 - A logic error in a game being played now writes
   `crashes/stop-<time>-<pid>.txt` (version, build, platform, command line,
-  `IRON_DUNES_*` settings, frame, error and the replay's location) and shows
+  `OXIDE_HOUR_*` settings, frame, error and the replay's location) and shows
   a red "THE GAME HAS STOPPED" banner with the reason, the report path and a
   request to send it with the replay. Esc closes the program, since the quit
   menu cannot end a game whose logic is gone. A panic keeps its crash report.

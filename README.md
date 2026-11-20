@@ -33,7 +33,7 @@ You need Zero Hour patched to 1.04 (the Steam release already is).
    game files and may be passed on), or build it yourself (below).
 2. Run it with no arguments. It finds the installation in the Steam
    libraries, the retail registry key or installer folder, or a Wine or
-   Lutris prefix. If it does not, set `IRON_DUNES_INSTALL` to the folder that
+   Lutris prefix. If it does not, set `OXIDE_HOUR_INSTALL` to the folder that
    holds `INIZH.big`.
 3. For LAN games, every player needs the same build (`--version` prints it)
    and UDP ports 8086 and 8088 open.

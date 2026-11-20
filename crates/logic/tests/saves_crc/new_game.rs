@@ -379,16 +379,16 @@ fn read(fs: &mut FileSystem, name: &[u8]) -> Vec<u8> {
     data
 }
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// Starts a campaign-style new game on every stock map, after the game
 /// data files the players need. Reads only.
 #[test]
 fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new))?;
     let mut data = GameData::default();
     for name in [

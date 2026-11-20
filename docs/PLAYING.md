@@ -9,8 +9,8 @@ and [RELEASE_NOTES.md](RELEASE_NOTES.md) lists the known issues.
 Run the program with no arguments (or double-click it): that is `play`, the
 full game with its main menu. It finds a Zero Hour 1.04 installation by
 itself (Steam libraries, the retail registry key or installer folder, Wine
-and Lutris prefixes); set `IRON_DUNES_INSTALL` to the folder holding
-`INIZH.big`, and `IRON_DUNES_BASE_INSTALL` to the base Generals folder
+and Lutris prefixes); set `OXIDE_HOUR_INSTALL` to the folder holding
+`INIZH.big`, and `OXIDE_HOUR_BASE_INSTALL` to the base Generals folder
 (`ZH_Generals` inside it), if it does not. A crash writes a report to
 `crashes/` in the configuration directory and prints its path.
 
@@ -82,7 +82,7 @@ Sound (weapon fire, deaths, unit responses, EVA voices and the game's music
 playlist) is mixed by the viewer and played through `pw-cat` or `pacat`,
 whichever is installed; without either, nothing is heard. The sounds of a
 replay can be mixed and played the same way with `watch3d --audio` and
-`audio-render`. With `IRON_DUNES_AUDIO_EVENTS` set, `audio-render` prints
+`audio-render`. With `OXIDE_HOUR_AUDIO_EVENTS` set, `audio-render` prints
 each sound it asks for (`AU frame event owner at X Y`) to stderr. That
 output can be compared with a retail build hooked at `addAudioEvent`.
 The logic's own `addAudioEvent` sites reach the client as client-only events
@@ -108,9 +108,9 @@ and animations move smoothly at 60 or 144 Hz. The picture is at most one
 logic frame behind the newest; orders reach the logic as before, and the
 simulation, its CRCs and the LAN lockstep never see the blend. When the
 next frame is late (a LAN stall, a pause) the picture holds the newest
-pose. `--no-interpolate` (or `IRON_DUNES_INTERPOLATE=0`) draws each logic
+pose. `--no-interpolate` (or `OXIDE_HOUR_INTERPOLATE=0`) draws each logic
 frame's exact pose as retail does; scripted and screenshot runs draw exact
-poses unless `IRON_DUNES_INTERPOLATE=1`.
+poses unless `OXIDE_HOUR_INTERPOLATE=1`.
 
 Save and load: the quit menu's Save and Load, and the main menu's LOAD >
 Load Game list (`SaveLoad.wnd`, load only), use retail's save-game block
@@ -133,21 +133,21 @@ oxide-hour-viewer --mod-dir PATH/TO/ShockWave play
 
 A directory holding `Shockwave_Lnchr.dat` is recognised as ShockWave, and
 `--profile shockwave+classic` adds the Classic Cameos archives. Every viewer
-mode and tool takes the same options (or `IRON_DUNES_MOD_DIR` and
-`IRON_DUNES_PROFILE`); without them the stock game loads exactly as before.
+mode and tool takes the same options (or `OXIDE_HOUR_MOD_DIR` and
+`OXIDE_HOUR_PROFILE`); without them the stock game loads exactly as before.
 
-`IRON_DUNES_MOD_DIR=.../ShockWave` (or `--mod-dir`) lays the mod's
+`OXIDE_HOUR_MOD_DIR=.../ShockWave` (or `--mod-dir`) lays the mod's
 `.big`/`.gib` archives over the game in retail load order.
-`IRON_DUNES_PROFILE` (`--profile`) picks `stock`, `mod`, `shockwave` or
+`OXIDE_HOUR_PROFILE` (`--profile`) picks `stock`, `mod`, `shockwave` or
 `shockwave+classic`.
 
-Where ShockWave is at hand (`IRON_DUNES_MOD_DIR` on a ShockWave directory next
-to `IRON_DUNES_INSTALL`, or a pack with both views) the main menu's Options
+Where ShockWave is at hand (`OXIDE_HOUR_MOD_DIR` on a ShockWave directory next
+to `OXIDE_HOUR_INSTALL`, or a pack with both views) the main menu's Options
 screen shows a `Mod: Stock` or `Mod: ShockWave` button (the keyboard options
 slot); clicking it flips the pick, and accepting the options saves it as
 `Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts the viewer
 with it (Back drops the pick). `play` applies the saved choice at startup unless
-`--profile`, `--mod-dir`, `IRON_DUNES_PROFILE` or `IRON_DUNES_PACK` name a
+`--profile`, `--mod-dir`, `OXIDE_HOUR_PROFILE` or `OXIDE_HOUR_PACK` name a
 profile.
 
 ## LAN play
@@ -226,19 +226,19 @@ Two players on one home network, each on Linux or Windows, in any mix.
      `target/windows/x86_64-pc-windows-gnu/release/`.
 2. **Use the same game data.** Each player needs their own Zero Hour 1.04
    installation, with the same mod (or none) on both. The viewer reads it
-   in place and never writes to it. Point `IRON_DUNES_INSTALL` at it and
-   `IRON_DUNES_BASE_INSTALL` at the base Generals directory (`ZH_Generals`
+   in place and never writes to it. Point `OXIDE_HOUR_INSTALL` at it and
+   `OXIDE_HOUR_BASE_INSTALL` at the base Generals directory (`ZH_Generals`
    inside a combined install), as in [Watching a replay](DEVELOPING.md#watching-a-replay):
 
    ```sh
-   export IRON_DUNES_INSTALL=".../Command & Conquer Generals - Zero Hour"   # Linux
-   export IRON_DUNES_BASE_INSTALL="$IRON_DUNES_INSTALL/ZH_Generals"
+   export OXIDE_HOUR_INSTALL=".../Command & Conquer Generals - Zero Hour"   # Linux
+   export OXIDE_HOUR_BASE_INSTALL="$OXIDE_HOUR_INSTALL/ZH_Generals"
    ```
 
    ```bat
    rem Windows (cmd)
-   set IRON_DUNES_INSTALL=C:\Games\Command and Conquer Generals Zero Hour
-   set IRON_DUNES_BASE_INSTALL=%IRON_DUNES_INSTALL%\ZH_Generals
+   set OXIDE_HOUR_INSTALL=C:\Games\Command and Conquer Generals Zero Hour
+   set OXIDE_HOUR_BASE_INSTALL=%OXIDE_HOUR_INSTALL%\ZH_Generals
    ```
 
    A joiner the host refuses sees the reason in the lobby, for example
@@ -283,7 +283,7 @@ Two players on one home network, each on Linux or Windows, in any mix.
 The viewer remembers the name, the last Direct Connect addresses, your
 faction and colour, and the host's map, cash, superweapon limit and computer
 players in `Network.ini`, beside `Options.ini`. That is `~/.config/iron-dunes`
-on Linux and `%APPDATA%\iron-dunes` on Windows; `IRON_DUNES_CONFIG_DIR`
+on Linux and `%APPDATA%\iron-dunes` on Windows; `OXIDE_HOUR_CONFIG_DIR`
 overrides the location. Command-line flags win over saved values.
 
 In the lobby, `/profile retail` makes this viewer offer only retail's

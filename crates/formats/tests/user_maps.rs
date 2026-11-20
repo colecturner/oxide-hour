@@ -10,7 +10,7 @@ use oxide_hour_formats::vfs::{
 use std::path::PathBuf;
 
 fn corpus() -> Option<PathBuf> {
-    let root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(

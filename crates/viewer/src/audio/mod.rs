@@ -232,7 +232,7 @@ pub struct AudioEngine {
     pub refused: usize,
     pub not_local: usize,
     pub shrouded: usize,
-    /// With `IRON_DUNES_AUDIO_EVENTS` set, the logic frame of the sounds
+    /// With `OXIDE_HOUR_AUDIO_EVENTS` set, the logic frame of the sounds
     /// being asked for: each request is printed as `AU frame event owner`
     /// (and the sound's position, `at X Y`) on stderr, where retail's
     /// `addAudioEvent` takes it (after its empty and `NoSound` test,
@@ -594,7 +594,7 @@ impl AudioEngine {
         voice.handle = self.next_handle;
         let mut result = Err(mixer::Refused::NoChannel);
         self.with_mixers(|m| result = m.add(voice.clone()));
-        if std::env::var_os("IRON_DUNES_AUDIO_TRACE").is_some() {
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_AUDIO_TRACE").is_some() {
             eprintln!(
                 "audio: {} at {:?}: {:?}",
                 String::from_utf8_lossy(&event),
@@ -725,7 +725,7 @@ impl AudioEngine {
     ) -> FrameSounds {
         self.take_camera();
         self.update_volumes();
-        if std::env::var_os("IRON_DUNES_AUDIO_EVENTS").is_some() {
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_AUDIO_EVENTS").is_some() {
             self.trace_frame = Some(ctx.frame);
         }
         if self.damage_fxs.is_none() {

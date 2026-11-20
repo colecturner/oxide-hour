@@ -945,10 +945,10 @@ mod series_tests {
 
     /// Stopping at the first negligible term gives the full series' bits,
     /// for the arguments `atan2` and `sin`/`cos` reduce theirs to.
-    /// `IRON_DUNES_SERIES_SAMPLES` raises the random sample count.
+    /// `OXIDE_HOUR_SERIES_SAMPLES` raises the random sample count.
     #[test]
     fn the_series_stop_keeps_every_bit() {
-        let n = std::env::var("IRON_DUNES_SERIES_SAMPLES")
+        let n = crate::env::var("OXIDE_HOUR_SERIES_SAMPLES")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(200_000);
@@ -1045,7 +1045,7 @@ mod approx_tests {
     }
 
     fn angles() -> Vec<f32> {
-        let n = std::env::var("IRON_DUNES_SERIES_SAMPLES")
+        let n = crate::env::var("OXIDE_HOUR_SERIES_SAMPLES")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(300_000);

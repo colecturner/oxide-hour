@@ -1642,12 +1642,12 @@ mod tests {
     /// Every purchase-science button of every general's three command
     /// sets shows its science's name and description in its tooltip, as
     /// `populateBuildTooltipLayout` takes them from `ScienceStore`, had or
-    /// not. Run with `IRON_DUNES_MOD_DIR` set for ShockWave's.
+    /// not. Run with `OXIDE_HOUR_MOD_DIR` set for ShockWave's.
     #[test]
     fn each_promotion_button_names_and_describes_its_science() {
         use oxide_hour_tools::headless::{load_game_data, InstallPaths};
         let Ok(paths) = InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
         let mut fs = paths.open_file_system().expect("file system");

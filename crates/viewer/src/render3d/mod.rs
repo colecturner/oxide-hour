@@ -212,7 +212,7 @@ pub struct Renderer {
     overlay: Option<Box<dyn Overlay>>,
     /// The view's screen filter, between the scene and the HUD.
     filter: crate::screen_filter::FilterPass,
-    /// `IRON_DUNES_FRAME_STATS`: the frame times, reported now and then.
+    /// `OXIDE_HOUR_FRAME_STATS`: the frame times, reported now and then.
     stats: Option<FrameStats>,
 }
 

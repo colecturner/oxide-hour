@@ -1,8 +1,8 @@
 //! The MP3 decoder on a real game track, when an install is present
-//! (IRON_DUNES_INSTALL). With IRON_DUNES_MP3_REFERENCE naming ffmpeg's
+//! (OXIDE_HOUR_INSTALL). With OXIDE_HOUR_MP3_REFERENCE naming ffmpeg's
 //! decode of the same track (`ffmpeg -i C_Chix01.mp3 -f s16le -acodec
 //! pcm_s16le ref.raw`), the decode must match it to within 1 LSB RMS.
-//! IRON_DUNES_MP3_LSF and IRON_DUNES_MP3_LSF_REFERENCE do the same for an
+//! OXIDE_HOUR_MP3_LSF and OXIDE_HOUR_MP3_LSF_REFERENCE do the same for an
 //! MPEG-2 or 2.5 stream (`lame --resample 22.05 ...`) and its decode.
 
 use oxide_hour_formats::mp3::decode_mp3;
@@ -13,11 +13,11 @@ const TRACK: &[u8] = b"Data\\Audio\\Tracks\\C_Chix01.mp3";
 
 #[test]
 fn decodes_a_game_track() {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL").map(PathBuf::from) else {
-        eprintln!("IRON_DUNES_INSTALL unset; skipped");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL").map(PathBuf::from) else {
+        eprintln!("OXIDE_HOUR_INSTALL unset; skipped");
         return;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     let mut fs = FileSystem::open(&game, base.as_deref()).unwrap();
     let mut bytes = Vec::new();
     if !matches!(fs.copy(TRACK, &mut bytes), Ok(Some(_))) {
@@ -45,7 +45,7 @@ fn decodes_a_game_track() {
     eprintln!("decoded {seconds:.2} s, RMS {rms:.1}, peak {peak}");
     assert!(rms > 300.0, "{rms}");
 
-    let Some(reference) = std::env::var_os("IRON_DUNES_MP3_REFERENCE") else {
+    let Some(reference) = oxide_hour_core::env::var_os("OXIDE_HOUR_MP3_REFERENCE") else {
         return;
     };
     compare(&pcm.samples, pcm.channels as usize, &reference);
@@ -55,10 +55,10 @@ fn decodes_a_game_track() {
 /// MPEG-2 silence.
 #[test]
 fn decodes_the_silent_track() {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL").map(PathBuf::from) else {
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL").map(PathBuf::from) else {
         return;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     let mut fs = FileSystem::open(&game, base.as_deref()).unwrap();
     let mut bytes = Vec::new();
     if !matches!(
@@ -80,8 +80,8 @@ fn decodes_the_silent_track() {
 #[test]
 fn decodes_a_low_rate_stream() {
     let (Some(file), Some(reference)) = (
-        std::env::var_os("IRON_DUNES_MP3_LSF"),
-        std::env::var_os("IRON_DUNES_MP3_LSF_REFERENCE"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_MP3_LSF"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_MP3_LSF_REFERENCE"),
     ) else {
         return;
     };

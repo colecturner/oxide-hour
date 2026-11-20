@@ -1,7 +1,7 @@
 // Iron Dunes frame profiler: a diagnostic of where a slow logic frame's
 // time goes. Original Rust implementation, 2026. GPL v3 or later with
 // additional terms. See LICENSE.md.
-//! With `IRON_DUNES_FRAME_PROFILE=MS` set, every logic frame that takes at
+//! With `OXIDE_HOUR_FRAME_PROFILE=MS` set, every logic frame that takes at
 //! least MS milliseconds prints its phases and its costliest update modules
 //! ("fp FRAME TOTAL_US phase=US ... | module=US xCOUNT ...") on stderr. It
 //! only reads the clock; the simulation is unchanged.
@@ -14,7 +14,7 @@ use std::time::Instant;
 fn threshold_us() -> Option<u128> {
     static T: OnceLock<Option<u128>> = OnceLock::new();
     *T.get_or_init(|| {
-        std::env::var("IRON_DUNES_FRAME_PROFILE")
+        oxide_hour_core::env::var("OXIDE_HOUR_FRAME_PROFILE")
             .ok()
             .and_then(|v| v.parse::<f64>().ok())
             .map(|ms| (ms * 1000.0) as u128)

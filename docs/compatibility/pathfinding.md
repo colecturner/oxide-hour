@@ -342,8 +342,8 @@ Patch: forkPERF13.patch (7dad0010).
   frames: before, the rate stayed at 30, peer 0 had 1755 slowed frames, peer
   1's clock restarted 800 times and commands waited 0.3 s; after, the rate
   adapts to 22-24, 370 and 48 slowed frames, 315 restarts and no waits.
-- New profiling aid `IRON_DUNES_FRAME_PROFILE=MS` (per-phase times of slow
-  frames) and `oxide-hour-viewer draw-check` with `IRON_DUNES_CLIENT_PROFILE=1`;
+- New profiling aid `OXIDE_HOUR_FRAME_PROFILE=MS` (per-phase times of slow
+  frames) and `oxide-hour-viewer draw-check` with `OXIDE_HOUR_CLIENT_PROFILE=1`;
   both only read the clock. No simulation result changes.
 
 ### Note 529

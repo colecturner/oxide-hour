@@ -1795,12 +1795,12 @@ port observations, not a retail trace.
     above.
 
 The opt-in `crates/logic/tests/skirmish_headless_gate.rs` gate loads a real
-stock skirmish map (default `Tournament Desert`; `IRON_DUNES_MAP`), runs the
+stock skirmish map (default `Tournament Desert`; `OXIDE_HOUR_MAP`), runs the
 skirmish start order with the supplied human and AI factions (default
-`FactionAmerica`; `IRON_DUNES_HUMAN_FACTION`, `IRON_DUNES_AI_FACTION` and
-`IRON_DUNES_AI_FACTIONS`, a comma list of up to seven factions giving one
+`FactionAmerica`; `OXIDE_HOUR_HUMAN_FACTION`, `OXIDE_HOUR_AI_FACTION` and
+`OXIDE_HOUR_AI_FACTIONS`, a comma list of up to seven factions giving one
 mutually hostile computer slot per entry after the human slot), and advances
-`IRON_DUNES_FRAMES` frames (default 900) without an unsupported stop. These
+`OXIDE_HOUR_FRAMES` frames (default 900) without an unsupported stop. These
 are headless port observations, not a retail trace comparison. At 12,000 frames the default America run reports `_LAUNCH_ATTACK1` at 5457, first AI attack at 9165, the human command center destroyed at 9651 and end frame 9650; Golden Oasis at 36,000 frames ends at 8052. The gate asserts no stop, frame
 progress, starting buildings and dozer, build-list growth, an
 `AISkirmishPlayer` for every occupied computer slot and the per-map civilian
@@ -2939,11 +2939,11 @@ killed (PENALTY, EXTRA_4) once its delay passes without riders, checked
 every half second. A real death marks itself so and is the base's.
 
 An opt-in stock-map gate, `crates/logic/tests/skirmish_headless_gate.rs`
-(`IRON_DUNES_INSTALL`; optional `IRON_DUNES_HUMAN_FACTION` and
-`IRON_DUNES_AI_FACTION`, both default `FactionAmerica`;
-`IRON_DUNES_AI_FACTIONS`, a comma list of up to seven factions giving one
-computer slot per entry after the human slot; optional `IRON_DUNES_MAP` and
-`IRON_DUNES_FRAMES`, default `Tournament Desert` and 900), assembles a
+(`OXIDE_HOUR_INSTALL`; optional `OXIDE_HOUR_HUMAN_FACTION` and
+`OXIDE_HOUR_AI_FACTION`, both default `FactionAmerica`;
+`OXIDE_HOUR_AI_FACTIONS`, a comma list of up to seven factions giving one
+computer slot per entry after the human slot; optional `OXIDE_HOUR_MAP` and
+`OXIDE_HOUR_FRAMES`, default `Tournament Desert` and 900), assembles a
 skirmish through `prepare_skirmish_game_sides`, adds the replay observer,
 sets
 `VICTORY_NOBUILDINGS` at `startNewGame`'s point, places the map objects, runs
@@ -2953,7 +2953,7 @@ without hard-coding them. Every occupied slot is skirmish-marked
 (`reference/ea-GameLogic.cpp:1425-1427`); every occupied computer slot gets an
 `AISkirmishPlayer`, while the human gets none; `ForceSkirmishAI` stays false
 (`reference/ea-AI.cpp:927`), so the map's civilians keep their own types
-(`reference/ea-Player.cpp:768-787`). `IRON_DUNES_AI_FACTIONS` makes the slots
+(`reference/ea-Player.cpp:768-787`). `OXIDE_HOUR_AI_FACTIONS` makes the slots
 mutual enemies in their own free-for-all teams
 (`reference/ea-GameLogic.cpp:1356-1392`); the first two slots keep fixed start
 positions 0 and 1, and each later slot takes the free map-cache start spot
@@ -2969,9 +2969,9 @@ skip. A four-player free-for-all with US, China and GLA AIs runs 20,000 frames
 with no stop on Golden Oasis, Fallen Empire and Homeland Alliance.
 
 An opt-in stock campaign gate, `crates/logic/tests/scripts/campaign_headless_gate.rs`
-(`IRON_DUNES_INSTALL`; optional `IRON_DUNES_CAMPAIGN_MAP` default `MD_USA01`,
-`IRON_DUNES_FRAMES` default 900, `IRON_DUNES_DIFFICULTY` `easy`, `normal` or
-`hard` (or 0, 1 and 2) default `normal`, and `IRON_DUNES_CHALLENGE_GENERAL`
+(`OXIDE_HOUR_INSTALL`; optional `OXIDE_HOUR_CAMPAIGN_MAP` default `MD_USA01`,
+`OXIDE_HOUR_FRAMES` default 900, `OXIDE_HOUR_DIFFICULTY` `easy`, `normal` or
+`hard` (or 0, 1 and 2) default `normal`, and `OXIDE_HOUR_CHALLENGE_GENERAL`
 for a `GC_` map), loads a campaign or General's Challenge `.map` from the
 archives and runs `game_logic::start_campaign_game`, or
 `start_challenge_game` for a `GC_` map: the observer side and
@@ -3018,7 +3018,7 @@ immediately before each `frame::update_objects`, returns a callback error
 unchanged, and records the first partition, `ai_player::new_map` or
 object-update error in `ScenarioSummary.stop`. `stock_maps` lists sorted
 unique `.map` archive names and `find_stock_map` selects the first
-case-insensitive substring match, defaulting to `IRON_DUNES_MAP` and then
+case-insensitive substring match, defaulting to `OXIDE_HOUR_MAP` and then
 `Tournament Desert` when no map is named. Both search the Zero Hour
 directory's archives in `_stricmp` order before the base game's, with the
 first archive winning, matching the engine's mount order; the tool never

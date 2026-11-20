@@ -1486,6 +1486,7 @@ dependencies = [
 name = "oxide-hour-net"
 version = "1.0.0"
 dependencies = [
+ "oxide-hour-core",
  "oxide-hour-formats",
 ]
 

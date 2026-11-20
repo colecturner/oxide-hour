@@ -13,18 +13,18 @@
 // general sides stay as loaded; only `player0` is added before the observer.
 // The script engine's challenge aliases (`ThePlayer`/`teamThePlayer`) and
 // `apply_challenge_relationships` follow (`reference/ea-GameLogic.cpp:
-// :1313-1498`, `:2097-2144`). `IRON_DUNES_CHALLENGE_GENERAL` chooses the
+// :1313-1498`, `:2097-2144`). `OXIDE_HOUR_CHALLENGE_GENERAL` chooses the
 // player general (a campaign, bio name, player-template name or persona
 // index); it defaults to the first challenge persona.
 //
-// `IRON_DUNES_CAMPAIGN_MAP` names the map (matched like `find_map`, default
-// `MD_USA01`), `IRON_DUNES_FRAMES` the number of logic frames (default 900),
-// and `IRON_DUNES_DIFFICULTY` the campaign difficulty (`easy`, `normal` or
+// `OXIDE_HOUR_CAMPAIGN_MAP` names the map (matched like `find_map`, default
+// `MD_USA01`), `OXIDE_HOUR_FRAMES` the number of logic frames (default 900),
+// and `OXIDE_HOUR_DIFFICULTY` the campaign difficulty (`easy`, `normal` or
 // `hard`, default `normal`).
 //
 // The run prints one `campaign outcome` line, a local-defeat diagnostic when
 // the local player dies, and then fails on the first stop, reporting its frame
-// and error. Without `IRON_DUNES_INSTALL` it prints `skipped` and passes. The
+// and error. Without `OXIDE_HOUR_INSTALL` it prints `skipped` and passes. The
 // first stop is a porting target, not something this gate works around; a stop
 // is never accepted as a passing run.
 use oxide_hour_core::dict::{Dict, DictValue};
@@ -84,7 +84,7 @@ fn set_text(keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: &[
 }
 
 /// The archive entry of the stock campaign map named by `requested` (the
-/// caller passes `IRON_DUNES_CAMPAIGN_MAP`), or the first `.map` whose
+/// caller passes `OXIDE_HOUR_CAMPAIGN_MAP`), or the first `.map` whose
 /// archive name contains `MD_USA01`.
 fn find_map(
     game: &Path,
@@ -118,15 +118,15 @@ fn find_map(
     }
     let mut message = format!("no stock map matching {wanted:?} in {}", game.display());
     if let Some(wanted) = requested {
-        message.push_str(&format!(" (IRON_DUNES_CAMPAIGN_MAP={wanted})"));
+        message.push_str(&format!(" (OXIDE_HOUR_CAMPAIGN_MAP={wanted})"));
     }
     Err(io::Error::new(io::ErrorKind::NotFound, message))
 }
 
-/// `IRON_DUNES_DIFFICULTY`, defaulting to normal as
+/// `OXIDE_HOUR_DIFFICULTY`, defaulting to normal as
 /// `CampaignManager::init` does (`reference/ea-CampaignManager.cpp:228`).
 fn campaign_difficulty() -> GameDifficulty {
-    match std::env::var("IRON_DUNES_DIFFICULTY")
+    match oxide_hour_core::env::var("OXIDE_HOUR_DIFFICULTY")
         .unwrap_or_else(|_| "normal".to_string())
         .to_ascii_lowercase()
         .as_str()
@@ -134,7 +134,7 @@ fn campaign_difficulty() -> GameDifficulty {
         "easy" | "0" => GameDifficulty::Easy,
         "hard" | "2" => GameDifficulty::Hard,
         "normal" | "1" => GameDifficulty::Normal,
-        other => panic!("IRON_DUNES_DIFFICULTY={other:?} is not easy, normal or hard"),
+        other => panic!("OXIDE_HOUR_DIFFICULTY={other:?} is not easy, normal or hard"),
     }
 }
 
@@ -164,7 +164,7 @@ fn is_challenge_map(data: &GameData, map_name: &str) -> bool {
     })
 }
 
-/// `IRON_DUNES_CHALLENGE_GENERAL` or the first challenge persona. The stock
+/// `OXIDE_HOUR_CHALLENGE_GENERAL` or the first challenge persona. The stock
 /// file enables the first nine (the player-selectable generals) and leaves
 /// the last three as `unimplemented` placeholders
 /// (`docs/COMPATIBILITY.md` item 45).
@@ -182,7 +182,7 @@ fn select_challenge_general<'a>(
                     io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!(
-                            "IRON_DUNES_CHALLENGE_GENERAL={requested:?} is not a challenge persona"
+                            "OXIDE_HOUR_CHALLENGE_GENERAL={requested:?} is not a challenge persona"
                         ),
                     )
                 });
@@ -207,7 +207,7 @@ fn select_challenge_general<'a>(
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "IRON_DUNES_CHALLENGE_GENERAL={requested:?} is not a campaign, bio name, player template or index; available: {}",
+                        "OXIDE_HOUR_CHALLENGE_GENERAL={requested:?} is not a campaign, bio name, player template or index; available: {}",
                         available.join(", ")
                     ),
                 )
@@ -471,14 +471,14 @@ fn script_totals(list: &ObjectList) -> (usize, usize, usize) {
 }
 
 /// Run the stock campaign setup for `requested_map` (or
-/// `IRON_DUNES_CAMPAIGN_MAP`). `None` means the installation is absent, so
+/// `OXIDE_HOUR_CAMPAIGN_MAP`). `None` means the installation is absent, so
 /// the caller should skip.
 pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let base = base.as_deref().map(Path::new);
     let mut fs = FileSystem::open(Path::new(&game), base)?;
 
@@ -544,7 +544,7 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
 
     let requested_map = match requested_map {
         Some(map) => Some(map.to_string()),
-        None => std::env::var("IRON_DUNES_CAMPAIGN_MAP").ok(),
+        None => oxide_hour_core::env::var("OXIDE_HOUR_CAMPAIGN_MAP").ok(),
     };
     let (archive_name, bytes) = find_map(Path::new(&game), base, requested_map.as_deref())?;
     let map_name = archive_name.replace("\\\\", "\\");
@@ -571,7 +571,7 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
     // general; the campaign is the persona's campaign, so the script
     // engine's challenge aliases are meaningful.
     let challenge = if is_challenge_map(&data, &map_name) {
-        let requested = std::env::var("IRON_DUNES_CHALLENGE_GENERAL").ok();
+        let requested = oxide_hour_core::env::var("OXIDE_HOUR_CHALLENGE_GENERAL").ok();
         let persona = select_challenge_general(&data.challenge_generals, requested.as_deref())?;
         let general = persona.bio_name.clone();
         let campaign_name = persona.campaign.clone();
@@ -934,7 +934,7 @@ pub fn run_campaign(requested_map: Option<&str>) -> io::Result<()> {
             .apply_challenge_relationships(ctx.teams, local, the_player, civilian_key);
     }
 
-    let requested_frames: u32 = std::env::var("IRON_DUNES_FRAMES")
+    let requested_frames: u32 = oxide_hour_core::env::var("OXIDE_HOUR_FRAMES")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(900);

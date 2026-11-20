@@ -94,7 +94,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The worker: run the replay, pacing and drawing as the window asks.
 fn run_logic(args: &WatchArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io::Result<String> {
     let paths = InstallPaths::from_env()?;
-    let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let user_data_root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .filter(|root| Path::new(root).join("Maps").is_dir());
     let options = ReplayOptions {

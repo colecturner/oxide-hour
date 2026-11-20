@@ -335,8 +335,8 @@ member); setTeamTargetObject, which returns at once on EASY
 (ea-Team.cpp:1503-1515); checkForSupplyCenter's gatherer count from
 the easy, normal or hard entry (ea-AIPlayer.cpp:195-215); and team
 production conditions, which use the owner's difficulty. Oracle
-tooling: mission_oracle.sh gains IRON_DUNES_MISSION_DIFFICULTY and
-a stock-build-only IRON_DUNES_CHALLENGE_GENERAL cave; its oracle
+tooling: mission_oracle.sh gains OXIDE_HOUR_MISSION_DIFFICULTY and
+a stock-build-only OXIDE_HOUR_CHALLENGE_GENERAL cave; its oracle
 runs since 467, and the eight challenge maps match through 3002 in
 that context. The shell
 menu's TheChallengeGenerals difficulty and the client FPS argument

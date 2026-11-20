@@ -222,11 +222,11 @@ fn find_map(game: &Path, base: Option<&Path>) -> io::Result<(String, Vec<u8>)> {
 
 #[test]
 fn attack_wave_flag_is_set_and_the_ai_attacks_on_winding_river() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let base = base.as_deref().map(Path::new);
     let mut fs = FileSystem::open(Path::new(&game), base)?;
 

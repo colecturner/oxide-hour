@@ -15,7 +15,7 @@ retail build does, `(correctionA + correctionB) + base`
 `-0.0` keep `setOrientation`'s `+0.0` off-diagonal terms. These fix the
 remaining one-ULP static map-object transforms on the corpus except the
 terrain-slope-aligned `GLATrap`s and one bridge. `replay` with
-`IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1` computes the logic CRC on every
+`OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME=1` computes the logic CRC on every
 frame; patching a replay copy's `C=` interval to 1 makes the oracle build
 log per-frame object CRCs to compare against it.
 

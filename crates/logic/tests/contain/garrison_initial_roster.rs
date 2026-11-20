@@ -379,16 +379,16 @@ fn a_controlling_player_without_a_default_team_makes_nothing() {
     });
 }
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// `Data\INI\Object\civilianunit.ini`'s `CabooseFullOfTerrorists` carries
 /// `ContainMax = 10` and `InitialRoster = GLAInfantryTerrorist 10`.
 #[test]
 fn a_stock_caboose_starts_with_its_ten_terrorists() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new))?;
     let mut data = GameData::default();
     for name in engine_ini_crc(&mut fs)?.files {

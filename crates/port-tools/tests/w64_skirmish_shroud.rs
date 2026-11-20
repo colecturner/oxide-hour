@@ -12,8 +12,8 @@
 //! The one-time reveal leaves every unseen cell fogged (level 0); without it
 //! the passive shroud (level 1) remains, and sight only ever lowers a cell.
 //! This test therefore tells the two apart by the presence of fogged cells.
-//! Opt-in: set `IRON_DUNES_INSTALL` (and optionally
-//! `IRON_DUNES_BASE_INSTALL`); otherwise it is a skip.
+//! Opt-in: set `OXIDE_HOUR_INSTALL` (and optionally
+//! `OXIDE_HOUR_BASE_INSTALL`); otherwise it is a skip.
 use oxide_hour_formats::vfs::FileSystem;
 use oxide_hour_logic::partition::CellShroudStatus;
 use oxide_hour_tools::headless::{load_game_data, run_scenario, InstallPaths, ScenarioOptions};
@@ -21,11 +21,11 @@ use std::io;
 use std::path::PathBuf;
 
 fn opt_in_install() -> Option<InstallPaths> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return None;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     Some(InstallPaths::new(PathBuf::from(game), base))
 }
 

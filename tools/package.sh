@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # Builds the single-file game: the release viewer for Linux and Windows,
 # each with a content pack of the installation plus a data mod appended.
 #
@@ -15,35 +16,35 @@
 #
 # --no-pack writes iron-dunes-<version>-{linux,windows.exe}-nopack instead:
 # the viewer alone, holding none of the game's files, which finds an owned
-# installation (IRON_DUNES_INSTALL, else the Steam libraries or, on Windows,
+# installation (OXIDE_HOUR_INSTALL, else the Steam libraries or, on Windows,
 # the retail installer's registry key). Only these can be given to others.
 #
-# A packaged program needs no installation: with no IRON_DUNES_* setting it
+# A packaged program needs no installation: with no OXIDE_HOUR_* setting it
 # mounts <program>.idpk beside it if present, else the pack inside it.
 #
 # <version> is the workspace version and the commit (0.1.0+1a2b3c4d, with
-# .dirty for uncommitted changes), or IRON_DUNES_VERSION; the binaries print
+# .dirty for uncommitted changes), or OXIDE_HOUR_VERSION; the binaries print
 # it for --version. The build is reproducible: paths of the machine are
 # remapped (--remap-path-prefix), so two builds of one commit, from any
 # checkout, are byte for byte the same. See RELEASING.md.
 #
 # Environment:
-#   IRON_DUNES_INSTALL       Zero Hour directory (required unless --no-pack)
-#   IRON_DUNES_BASE_INSTALL  Generals directory (default: none)
-#   IRON_DUNES_MOD_DIR       mod laid over the game (default: assets/shockwave
+#   OXIDE_HOUR_INSTALL       Zero Hour directory (required unless --no-pack)
+#   OXIDE_HOUR_BASE_INSTALL  Generals directory (default: none)
+#   OXIDE_HOUR_MOD_DIR       mod laid over the game (default: assets/shockwave
 #                            when it exists, else the stock game)
-#   IRON_DUNES_VERSION       the version to embed (default: see above)
-#   IRON_DUNES_TOOLCHAIN     directory holding cargo/ and rustup/, as for
+#   OXIDE_HOUR_VERSION       the version to embed (default: see above)
+#   OXIDE_HOUR_TOOLCHAIN     directory holding cargo/ and rustup/, as for
 #                            tools/ci_local.sh (optional)
 #   CARGO_TARGET_DIR         default target; Windows builds go to its
 #                            x86_64-pc-windows-gnu/release
 #   CARGO_BUILD_JOBS         default 4
-#   IRON_DUNES_PACK_DIR      default target/packs
-#   IRON_DUNES_DIST_DIR      default target/dist
+#   OXIDE_HOUR_PACK_DIR      default target/packs
+#   OXIDE_HOUR_DIST_DIR      default target/dist
 #
 # The Windows build links with rust-lld and rust-mingw's self-contained
 # libraries; it needs the x86_64-pc-windows-gnu target and the dlltool shim
-# at $IRON_DUNES_TOOLCHAIN/mingw-shim/x86_64-w64-mingw32-dlltool (made by
+# at $OXIDE_HOUR_TOOLCHAIN/mingw-shim/x86_64-w64-mingw32-dlltool (made by
 # the Windows toolchain setup). --check also compares the pack with the
 # directories it came from, byte for byte.
 set -eu
@@ -61,37 +62,37 @@ for arg in "$@"; do
   esac
 done
 if [ $NOPACK = 0 ]; then
-  : "${IRON_DUNES_INSTALL:?set IRON_DUNES_INSTALL to the Zero Hour directory}"
+  : "${OXIDE_HOUR_INSTALL:?set OXIDE_HOUR_INSTALL to the Zero Hour directory}"
 fi
-BASE=${IRON_DUNES_BASE_INSTALL:-}
-if [ -z "${IRON_DUNES_MOD_DIR+x}" ] && [ -d "$ROOT/assets/shockwave" ]; then
-  export IRON_DUNES_MOD_DIR=$ROOT/assets/shockwave
+BASE=${OXIDE_HOUR_BASE_INSTALL:-}
+if [ -z "${OXIDE_HOUR_MOD_DIR+x}" ] && [ -d "$ROOT/assets/shockwave" ]; then
+  export OXIDE_HOUR_MOD_DIR=$ROOT/assets/shockwave
 fi
 PROFILE=stock
-[ -n "${IRON_DUNES_MOD_DIR:-}" ] && PROFILE=$(basename "$IRON_DUNES_MOD_DIR")
-TOOLCHAIN=${IRON_DUNES_TOOLCHAIN:-$ROOT/target/agent-toolchain}
-if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
-  export CARGO_HOME=$IRON_DUNES_TOOLCHAIN/cargo RUSTUP_HOME=$IRON_DUNES_TOOLCHAIN/rustup
-  export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
+[ -n "${OXIDE_HOUR_MOD_DIR:-}" ] && PROFILE=$(basename "$OXIDE_HOUR_MOD_DIR")
+TOOLCHAIN=${OXIDE_HOUR_TOOLCHAIN:-$ROOT/target/agent-toolchain}
+if [ -n "${OXIDE_HOUR_TOOLCHAIN:-}" ]; then
+  export CARGO_HOME=$OXIDE_HOUR_TOOLCHAIN/cargo RUSTUP_HOME=$OXIDE_HOUR_TOOLCHAIN/rustup
+  export PATH=$OXIDE_HOUR_TOOLCHAIN/cargo/bin:$PATH
 fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
-PACKS=${IRON_DUNES_PACK_DIR:-$ROOT/target/packs}
-DIST=${IRON_DUNES_DIST_DIR:-$ROOT/target/dist}
+PACKS=${OXIDE_HOUR_PACK_DIR:-$ROOT/target/packs}
+DIST=${OXIDE_HOUR_DIST_DIR:-$ROOT/target/dist}
 mkdir -p target/tmp "$PACKS" "$DIST"
 export TMPDIR=${TMPDIR:-$ROOT/target/tmp}
 # Never leave a debug-info build in the package.
 unset CARGO_PROFILE_RELEASE_DEBUG
 
-if [ -z "${IRON_DUNES_VERSION:-}" ]; then
+if [ -z "${OXIDE_HOUR_VERSION:-}" ]; then
   workspace=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
   commit=$(git rev-parse --short=8 HEAD)
   dirty=
   git diff --quiet HEAD -- || dirty=.dirty
-  IRON_DUNES_VERSION=$workspace+$commit$dirty
+  OXIDE_HOUR_VERSION=$workspace+$commit$dirty
 fi
-export IRON_DUNES_VERSION
-VERSION=$IRON_DUNES_VERSION
+export OXIDE_HOUR_VERSION
+VERSION=$OXIDE_HOUR_VERSION
 echo "== version $VERSION"
 
 # Reproducible builds: the paths of this checkout, the target directory
@@ -134,11 +135,11 @@ if [ $NOPACK = 1 ]; then
   [ $WINDOWS = 1 ] && cp "$VIEWER_WINDOWS" "$WINDOWS_OUT"
 else
   PACK=$PACKS/$PROFILE.idpk
-  echo "== content pack $PACK (${IRON_DUNES_MOD_DIR:-stock game})"
-  "$TOOLS" pack "$IRON_DUNES_INSTALL" "$PACK.part" ${BASE:+"$BASE"}
+  echo "== content pack $PACK (${OXIDE_HOUR_MOD_DIR:-stock game})"
+  "$TOOLS" pack "$OXIDE_HOUR_INSTALL" "$PACK.part" ${BASE:+"$BASE"}
   mv "$PACK.part" "$PACK"
   if [ $CHECK = 1 ]; then
-    "$TOOLS" pack-check "$IRON_DUNES_INSTALL" "$PACK" ${BASE:+"$BASE"}
+    "$TOOLS" pack-check "$OXIDE_HOUR_INSTALL" "$PACK" ${BASE:+"$BASE"}
   fi
   echo "== packages"
   "$TOOLS" embed-pack "$VIEWER_LINUX" "$PACK" "$LINUX_OUT"

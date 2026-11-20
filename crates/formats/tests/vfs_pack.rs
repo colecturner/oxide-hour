@@ -335,14 +335,14 @@ fn a_pack_holds_the_mod_and_the_stock_game() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// With `IRON_DUNES_PACKAGED_PROGRAMS` naming built packages (paths split
+/// With `OXIDE_HOUR_PACKAGED_PROGRAMS` naming built packages (paths split
 /// by the platform's separator), a copy of each cut 64 KiB into its pack
 /// is found cut short, with its pack where the whole one's tail says.
 #[test]
 fn a_cut_short_copy_of_a_packaged_program_is_found() {
     use std::io::Read;
-    let Some(list) = std::env::var_os("IRON_DUNES_PACKAGED_PROGRAMS") else {
-        eprintln!("skipped: set IRON_DUNES_PACKAGED_PROGRAMS");
+    let Some(list) = oxide_hour_core::env::var_os("OXIDE_HOUR_PACKAGED_PROGRAMS") else {
+        eprintln!("skipped: set OXIDE_HOUR_PACKAGED_PROGRAMS");
         return;
     };
     let root = scratch("packaged");

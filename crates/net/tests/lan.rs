@@ -14,7 +14,7 @@ use oxide_hour_net::lan::game_info::{game_info_to_ascii_string, MapCache, MapMet
 use oxide_hour_net::lan::message::ReturnType;
 
 fn corpus_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let dir = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(

@@ -1589,7 +1589,7 @@ fn execute_script_body(
     Ok(())
 }
 
-/// `IRON_DUNES_TRACE_SCRIPTS`: the script whose true actions run.
+/// `OXIDE_HOUR_TRACE_SCRIPTS`: the script whose true actions run.
 fn trace_run(frame: u32, script: &Script, team: Option<usize>) {
     if crate::trace::wants_scripts(frame) {
         eprintln!(

@@ -103,16 +103,16 @@ fn game_text_follows_the_original() {
     );
 }
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// Loads the English compiled string file as `GameTextManager::init` does
 /// in a retail build. Reads only.
 #[test]
 fn loads_the_stock_game_text() {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
     // The retail build tries a text string file first.
     assert!(fs
@@ -186,18 +186,18 @@ fn loads_a_text_string_file() {
     assert_eq!(cut.fetch(b"A").0, wide(FAILED));
 }
 
-/// Opt-in: IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR=<ShockWave dir>.
+/// Opt-in: OXIDE_HOUR_INSTALL and OXIDE_HOUR_MOD_DIR=<ShockWave dir>.
 /// The mod's `data\Generals.str` names its own units.
 #[test]
 fn loads_a_mods_text_string_file() {
     let (Some(game), Some(mod_dir)) = (
-        std::env::var_os("IRON_DUNES_INSTALL"),
-        std::env::var_os("IRON_DUNES_MOD_DIR"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_MOD_DIR"),
     ) else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL and OXIDE_HOUR_MOD_DIR");
         return;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let mods = [oxide_hour_formats::vfs::ModDir::new(Path::new(&mod_dir))];
     let mut fs =
         FileSystem::open_with_mods(Path::new(&game), &mods, base.as_deref().map(Path::new))

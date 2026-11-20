@@ -1,14 +1,15 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/../env_compat.sh"
 # One-time (idempotent) setup for cross-building the Windows viewer and
 # tools on Linux, with no system packages and no mingw gcc, clang or zig:
 #
 #   tools/windows/setup_toolchain.sh
 #
 # Environment:
-#   IRON_DUNES_TOOLCHAIN  optional directory holding cargo/ and rustup/
+#   OXIDE_HOUR_TOOLCHAIN  optional directory holding cargo/ and rustup/
 #                         (e.g. target/agent-toolchain); otherwise the rustup
 #                         and cargo on PATH are used. The dlltool shim goes to
-#                         $IRON_DUNES_TOOLCHAIN/mingw-shim, else
+#                         $OXIDE_HOUR_TOOLCHAIN/mingw-shim, else
 #                         target/agent-toolchain/mingw-shim.
 #
 # Pieces and where they come from:
@@ -29,12 +30,12 @@
 set -eu
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
-if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
-  export CARGO_HOME=$IRON_DUNES_TOOLCHAIN/cargo RUSTUP_HOME=$IRON_DUNES_TOOLCHAIN/rustup
-  export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
+if [ -n "${OXIDE_HOUR_TOOLCHAIN:-}" ]; then
+  export CARGO_HOME=$OXIDE_HOUR_TOOLCHAIN/cargo RUSTUP_HOME=$OXIDE_HOUR_TOOLCHAIN/rustup
+  export PATH=$OXIDE_HOUR_TOOLCHAIN/cargo/bin:$PATH
 fi
 TARGET=x86_64-pc-windows-gnu
-SHIM_DIR=${IRON_DUNES_TOOLCHAIN:-$ROOT/target/agent-toolchain}/mingw-shim
+SHIM_DIR=${OXIDE_HOUR_TOOLCHAIN:-$ROOT/target/agent-toolchain}/mingw-shim
 
 rustup target add $TARGET
 

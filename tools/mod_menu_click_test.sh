@@ -1,8 +1,9 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # Click the Options screen's mod button and Accept with `play --shell-script`,
 # and check that IronDunes.ini was written and the viewer restarted with the
 # other profile. Needs the shell script step (`--shell-script`) and, for the
-# ShockWave directory, IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR.
+# ShockWave directory, OXIDE_HOUR_INSTALL and OXIDE_HOUR_MOD_DIR.
 #
 #   tools/mod_menu_click_test.sh <viewer> [config-dir]
 #
@@ -12,7 +13,7 @@
 set -eu
 VIEWER=${1:?usage: mod_menu_click_test.sh <viewer> [config-dir]}
 CONFIG=${2:-$(mktemp -d)}
-export IRON_DUNES_CONFIG_DIR=$CONFIG
+export OXIDE_HOUR_CONFIG_DIR=$CONFIG
 SCRIPT=$(mktemp)
 cat >"$SCRIPT" <<'EOF'
 5 click 1030 339   # main menu: Options

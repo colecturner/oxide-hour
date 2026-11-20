@@ -147,12 +147,12 @@ fn is_possible_to_build_team(
     (any_idle || !require_idle_factory, false)
 }
 
-/// Whether `IRON_DUNES_DEBUG_AI` is set: the retail `DEBUG_LOG` of
+/// Whether `OXIDE_HOUR_DEBUG_AI` is set: the retail `DEBUG_LOG` of
 /// `AIPlayer::isAGoodIdeaToBuildTeam` and `selectTeamToBuild`, for comparing
 /// a replay against the oracle. Read once; off by default.
 fn debug_ai() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("IRON_DUNES_DEBUG_AI").is_some())
+    *ENABLED.get_or_init(|| oxide_hour_core::env::var_os("OXIDE_HOUR_DEBUG_AI").is_some())
 }
 
 fn debug_team_name(ctx: &NewObjectContext<'_>, proto: usize) -> String {

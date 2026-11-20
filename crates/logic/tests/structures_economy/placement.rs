@@ -543,7 +543,7 @@ End
 /// The frames of updates every stock map is run for.
 const FRAMES: usize = 3;
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// Loads every INI file the engine loads at startup, then starts a new
 /// game on every stock map and plans its objects. Reads only.
 #[test]
@@ -992,11 +992,11 @@ End
 
 #[test]
 fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let mut fs = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new))?;
     let mut data = GameData::default();
     for name in engine_ini_crc(&mut fs)?.files {
@@ -1048,8 +1048,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     let (mut zoned, mut zones, mut max_zones, mut unknown_zones) = (0, 0, 0, BTreeMap::new());
     let mut current_locomotors = [0usize; 3];
     let (mut off_map, mut hordes) = (0, 0);
-    // IRON_DUNES_FRAMES=<n> looks further ahead.
-    let requested_frames: usize = std::env::var("IRON_DUNES_FRAMES")
+    // OXIDE_HOUR_FRAMES=<n> looks further ahead.
+    let requested_frames: usize = oxide_hour_core::env::var("OXIDE_HOUR_FRAMES")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(FRAMES);
@@ -1137,8 +1137,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             let observer = players.find_player_with_name_key(observer).unwrap();
             list.partition.reveal_map_for_player_permanently(observer);
             let mut random = Random::new(0);
-            // IRON_DUNES_SCRIPT_CENSUS=1 names what each map's scripts use.
-            if std::env::var_os("IRON_DUNES_SCRIPT_CENSUS").is_some() {
+            // OXIDE_HOUR_SCRIPT_CENSUS=1 names what each map's scripts use.
+            if oxide_hour_core::env::var_os("OXIDE_HOUR_SCRIPT_CENSUS").is_some() {
                 use oxide_hour_map::script::{Script, ScriptList};
                 use oxide_hour_map::script_templates::{ACTION_TEMPLATES, CONDITION_TEMPLATES};
                 let mut used = std::collections::BTreeSet::new();
@@ -1171,8 +1171,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
                     eprintln!("census {kind} {name}");
                 }
             }
-            // IRON_DUNES_SCRIPTS=1 runs the maps' scripts as well.
-            if std::env::var_os("IRON_DUNES_SCRIPTS").is_some() {
+            // OXIDE_HOUR_SCRIPTS=1 runs the maps' scripts as well.
+            if oxide_hour_core::env::var_os("OXIDE_HOUR_SCRIPTS").is_some() {
                 let sides: Vec<_> = map.sides.sides.iter().map(|s| s.scripts.as_ref()).collect();
                 list.scripts = Some(oxide_hour_logic::script_engine::new_map(
                     &teams,
@@ -1290,8 +1290,8 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
             match frames {
                 Ok(()) => updated += 1,
                 Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-                    // IRON_DUNES_BLOCKERS=1 names each map's blocker.
-                    if std::env::var_os("IRON_DUNES_BLOCKERS").is_some() {
+                    // OXIDE_HOUR_BLOCKERS=1 names each map's blocker.
+                    if oxide_hour_core::env::var_os("OXIDE_HOUR_BLOCKERS").is_some() {
                         eprintln!("blocked {name}: {e}");
                     }
                     *blocked.entry(e.to_string()).or_insert(0usize) += 1;

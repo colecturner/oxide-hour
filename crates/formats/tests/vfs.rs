@@ -235,15 +235,15 @@ fn file_system_follows_the_original_read_order() {
     assert!(system.load_mod_archive(&root.join("missing.big")).is_err());
 }
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// Reads the installation only; nothing is written to it.
 #[test]
 fn resolves_files_in_a_local_installation() {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let system = FileSystem::open(Path::new(&game), base.as_deref().map(Path::new)).unwrap();
     for (path, error) in system.skipped() {
         eprintln!("skipped {}: {error}", path.display());

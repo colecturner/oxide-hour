@@ -1,4 +1,4 @@
-//! `lan_checksums` on the installation `IRON_DUNES_INSTALL` names (skipped
+//! `lan_checksums` on the installation `OXIDE_HOUR_INSTALL` names (skipped
 //! without one): the pair is the same on every call, and the content
 //! checksum is the INI CRC continued, so it differs from the bare INI CRC.
 //! Prints how long the lobby's checksum pass takes.
@@ -12,7 +12,7 @@ use oxide_hour_tools::lan_game::{content_crc, lan_checksums};
 #[test]
 fn checksums_of_the_install_are_stable() {
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("IRON_DUNES_INSTALL is not set: skipped");
+        eprintln!("OXIDE_HOUR_INSTALL is not set: skipped");
         return;
     };
     let start = Instant::now();

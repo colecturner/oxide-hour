@@ -9,9 +9,9 @@ numbers; cite them as "note NNN".
 ### Note 14
 
 `crates/port-tools/src/replay.rs` and `main.rs` implement
-`oxide-hour-tools replay <file.rep>`: it reads `IRON_DUNES_INSTALL`, an
-optional `IRON_DUNES_REPLAY_CORPUS` user-map root and
-`IRON_DUNES_REPLAY_FRAMES`, loads `Maps\MapCache.ini` and loose user
+`oxide-hour-tools replay <file.rep>`: it reads `OXIDE_HOUR_INSTALL`, an
+optional `OXIDE_HOUR_REPLAY_CORPUS` user-map root and
+`OXIDE_HOUR_REPLAY_FRAMES`, loads `Maps\MapCache.ini` and loose user
 maps, `map.ini`, the REFPACK map, the logical map, terrain and height
 map, starts the game with `start_replay_game`, places map objects and
 network starts, runs the initial partition update and
@@ -103,8 +103,8 @@ debug oracle build (`tools/mission_oracle/mkmission.py` finds
 the solo game logs every frame's CRC (community
 `GameLogic.cpp:3762-3789`). Two retail runs agree for 300 frames.
 `oxide-hour-tools mission-crcs <map> <frames> [--high-lod]` is the
-port's side; `IRON_DUNES_MISSION_DUMP=dir:from:until` writes
-`DebugFrame` dumps, and `IRON_DUNES_CRC_TRANSFORMS=vel` logs
+port's side; `OXIDE_HOUR_MISSION_DUMP=dir:from:until` writes
+`DebugFrame` dumps, and `OXIDE_HOUR_CRC_TRANSFORMS=vel` logs
 physics velocity as `generalszh-or16-vel.exe` does.
 
 ### Note 412

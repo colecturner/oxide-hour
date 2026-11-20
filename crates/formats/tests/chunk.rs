@@ -252,17 +252,17 @@ fn values_and_dictionaries_read_like_the_original() {
     );
 }
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// Every `.map` in the installed archives has a table of contents and
 /// top-level chunks that end exactly at the end of the file. Reads only.
 #[test]
 fn walks_every_map_in_a_local_installation() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
     let mut paths = find_archives(Path::new(&game))?;
-    if let Some(base) = std::env::var_os("IRON_DUNES_BASE_INSTALL") {
+    if let Some(base) = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL") {
         paths.extend(find_archives(Path::new(&base))?);
     }
     paths.sort();

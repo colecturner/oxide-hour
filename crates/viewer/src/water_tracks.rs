@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn tournament_a_has_its_beach_waves() {
         let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
         let mut fs = oxide_hour_formats::vfs::FileSystem::open(&paths.game, paths.base.as_deref())

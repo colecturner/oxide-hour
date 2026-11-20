@@ -191,16 +191,16 @@ fn malformed_zlib_is_an_error_never_a_panic() {
     assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
 }
 
-/// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
+/// Opt-in: OXIDE_HOUR_INSTALL=<Zero Hour dir> [OXIDE_HOUR_BASE_INSTALL=<Generals dir>].
 /// Decodes every RefPack and zlib entry in the installed archives; reads only.
 #[test]
 fn decodes_every_refpack_file_in_a_local_installation() -> io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
     let mut paths = find_archives(Path::new(&game))?;
-    if let Some(base) = std::env::var_os("IRON_DUNES_BASE_INSTALL") {
+    if let Some(base) = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL") {
         paths.extend(find_archives(Path::new(&base))?);
     }
     paths.sort();

@@ -80,7 +80,7 @@ fn move_to(frame: &mut LiveFrame<'_, '_>, units: &[ObjectId], to: [f32; 3]) {
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
 fn play_draws_picks_and_maps_only_what_the_logic_lets_the_player_see() {
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -183,7 +183,7 @@ const AI_FRAMES: u32 = 9_000;
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted runs")]
 fn two_computer_players_are_drawn_only_as_the_first_one_sees_them() {
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -244,7 +244,7 @@ fn two_computer_players_are_drawn_only_as_the_first_one_sees_them() {
 fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
     use oxide_hour_logic::object::{new_object, set_position};
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -312,7 +312,7 @@ fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
 fn an_overlords_gattling_cannon_is_drawn_on_its_fire_point() {
     use oxide_hour_logic::object::{new_object, set_position};
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");

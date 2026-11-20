@@ -121,7 +121,7 @@ impl App {
         if let Some(picture) = setup.preview_texture() {
             hud.add_texture(crate::setup::PREVIEW_TEXTURE, &picture);
         }
-        // `IRON_DUNES_DEBUG_MENUS`: the main menu's options, then its quit
+        // `OXIDE_HOUR_DEBUG_MENUS`: the main menu's options, then its quit
         // box, each saved, before the walk goes on.
         let menu_shot = match self.menu_script {
             Some((step, game)) if self.setup_shot == 0 && !self.replayed && step < 3 => {

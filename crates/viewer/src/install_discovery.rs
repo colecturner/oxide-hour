@@ -1,4 +1,4 @@
-//! Finding an owned Zero Hour installation when `IRON_DUNES_INSTALL` is not
+//! Finding an owned Zero Hour installation when `OXIDE_HOUR_INSTALL` is not
 //! set, so a program without a content pack (or one asked for the stock game
 //! by `--profile stock`) starts with no setup.
 //!
@@ -18,7 +18,7 @@
 //! game's data against retail Zero Hour 1.04's ([`version_warning`]).
 //!
 //! A directory counts as Zero Hour when it holds `INIZH.big`, and as
-//! Generals when it holds `INI.big` (any case). `IRON_DUNES_NO_DISCOVERY`
+//! Generals when it holds `INI.big` (any case). `OXIDE_HOUR_NO_DISCOVERY`
 //! turns the search off. The viewer's `main` calls [`apply_at_startup`];
 //! tests and tools never search, so they keep reading only the environment.
 //!
@@ -100,7 +100,7 @@ pub fn missing_game_lines() -> Vec<String> {
     missing_game_lines_for(
         search_failed(),
         &searched(),
-        std::env::var_os("IRON_DUNES_INSTALL").map(PathBuf::from),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL").map(PathBuf::from),
     )
 }
 
@@ -116,7 +116,7 @@ pub fn missing_game_lines_for(
         lines.push(String::new());
         lines.push("Iron Dunes plays from your own copy of the game.".to_owned());
         lines.push("Install Command & Conquer Generals Zero Hour (Steam, or the".to_owned());
-        lines.push("retail or EA release patched to 1.04), or set IRON_DUNES_INSTALL".to_owned());
+        lines.push("retail or EA release patched to 1.04), or set OXIDE_HOUR_INSTALL".to_owned());
         lines.push("to the folder that holds INIZH.big, then start again.".to_owned());
         if !places.is_empty() {
             lines.push(String::new());
@@ -128,10 +128,10 @@ pub fn missing_game_lines_for(
         lines.push(String::new());
         match install {
             Some(dir) => {
-                lines.push(format!("IRON_DUNES_INSTALL is {}.", dir.display()));
+                lines.push(format!("OXIDE_HOUR_INSTALL is {}.", dir.display()));
                 lines.push("Check that it is Zero Hour's folder (it holds INIZH.big).".to_owned());
             }
-            None => lines.push("Set IRON_DUNES_INSTALL to Zero Hour's folder.".to_owned()),
+            None => lines.push("Set OXIDE_HOUR_INSTALL to Zero Hour's folder.".to_owned()),
         }
     }
     lines
@@ -162,7 +162,7 @@ pub struct Found {
 }
 
 fn env_set(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|v| !v.is_empty())
+    oxide_hour_core::env::var_os(name).is_some_and(|v| !v.is_empty())
 }
 
 /// Whether `dir` holds a file named `name`, compared without case (the
@@ -430,16 +430,17 @@ pub fn version_warning_for(checkpoints: (u32, u32), game: &Path) -> Option<Strin
 /// For the game (`play`) only: warn on the console when the stock
 /// profile's installation is not 1.04's. About 50 ms.
 pub fn warn_on_wrong_version() {
-    let profile = std::env::var("IRON_DUNES_PROFILE")
+    let profile = oxide_hour_core::env::var("OXIDE_HOUR_PROFILE")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if env_set("IRON_DUNES_MOD_DIR") || !matches!(profile.as_str(), "" | "stock" | "zh") {
+    if env_set("OXIDE_HOUR_MOD_DIR") || !matches!(profile.as_str(), "" | "stock" | "zh") {
         return;
     }
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL").filter(|g| !g.is_empty()) else {
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL").filter(|g| !g.is_empty())
+    else {
         return;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").filter(|b| !b.is_empty());
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").filter(|b| !b.is_empty());
     if let Some(warning) = version_warning(Path::new(&game), base.as_deref().map(Path::new)) {
         eprintln!("{warning}");
     }
@@ -447,18 +448,18 @@ pub fn warn_on_wrong_version() {
 
 /// Whether the run needs an installation the environment does not name:
 /// the game named by no variable, a stock profile, or a mod profile (which
-/// lays the mod over an installation). A content pack (IRON_DUNES_PACK, a
+/// lays the mod over an installation). A content pack (OXIDE_HOUR_PACK, a
 /// `pack:`/`packstock:` profile, or one in the program) needs none.
 fn needs_install(exe_pack: Option<&Path>) -> bool {
-    if env_set("IRON_DUNES_INSTALL") || env_set("IRON_DUNES_PACK") {
+    if env_set("OXIDE_HOUR_INSTALL") || env_set("OXIDE_HOUR_PACK") {
         return false;
     }
-    let profile = std::env::var("IRON_DUNES_PROFILE").unwrap_or_default();
+    let profile = oxide_hour_core::env::var("OXIDE_HOUR_PROFILE").unwrap_or_default();
     let profile = profile.to_ascii_lowercase();
     if profile.starts_with("pack:") || profile.starts_with("packstock:") {
         return false;
     }
-    profile_needs_install(&profile, env_set("IRON_DUNES_MOD_DIR"), exe_pack.is_some())
+    profile_needs_install(&profile, env_set("OXIDE_HOUR_MOD_DIR"), exe_pack.is_some())
 }
 
 /// [`needs_install`]'s rule, for a lower-case profile name.
@@ -473,23 +474,23 @@ pub fn profile_needs_install(profile: &str, mod_dir: bool, exe_pack: bool) -> bo
 /// Before the profile is read: with `--profile stock` and no installation
 /// named, a packaged program runs its pack's stock view; otherwise, when
 /// the run needs an installation, search for one and export it as
-/// `IRON_DUNES_INSTALL` (and `IRON_DUNES_BASE_INSTALL`). Call it once,
+/// `OXIDE_HOUR_INSTALL` (and `OXIDE_HOUR_BASE_INSTALL`). Call it once,
 /// before any thread starts.
 pub fn apply_at_startup() {
-    if env_set("IRON_DUNES_NO_DISCOVERY") {
+    if env_set("OXIDE_HOUR_NO_DISCOVERY") {
         return;
     }
     let exe_pack = std::env::current_exe()
         .ok()
         .and_then(|exe| oxide_hour_tools::headless::executable_pack(&exe));
-    let profile = std::env::var("IRON_DUNES_PROFILE")
+    let profile = oxide_hour_core::env::var("OXIDE_HOUR_PROFILE")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if !env_set("IRON_DUNES_INSTALL") && matches!(profile.as_str(), "stock" | "zh") {
+    if !env_set("OXIDE_HOUR_INSTALL") && matches!(profile.as_str(), "stock" | "zh") {
         if let Some(pack) = &exe_pack {
             if oxide_hour_formats::vfs::pack_has_stock_view(pack).unwrap_or(false) {
                 std::env::set_var(
-                    "IRON_DUNES_PROFILE",
+                    "OXIDE_HOUR_PROFILE",
                     format!("packstock:{}", pack.display()),
                 );
                 return;
@@ -502,7 +503,7 @@ pub fn apply_at_startup() {
     // A program with its pack cut short: say so rather than play an
     // installation's stock game in place of the pack's mod. A profile named
     // on purpose (`--profile stock`) still searches.
-    if exe_pack.is_none() && profile.is_empty() && !env_set("IRON_DUNES_MOD_DIR") {
+    if exe_pack.is_none() && profile.is_empty() && !env_set("OXIDE_HOUR_MOD_DIR") {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(truncated) = oxide_hour_tools::headless::executable_pack_truncated(&exe) {
                 for line in truncated_pack_lines(&truncated, &exe) {
@@ -522,15 +523,15 @@ pub fn apply_at_startup() {
                 found.game.display(),
                 found.via
             );
-            std::env::set_var("IRON_DUNES_INSTALL", &found.game);
-            if let (Some(base), false) = (&found.base, env_set("IRON_DUNES_BASE_INSTALL")) {
-                std::env::set_var("IRON_DUNES_BASE_INSTALL", base);
+            std::env::set_var("OXIDE_HOUR_INSTALL", &found.game);
+            if let (Some(base), false) = (&found.base, env_set("OXIDE_HOUR_BASE_INSTALL")) {
+                std::env::set_var("OXIDE_HOUR_BASE_INSTALL", base);
             }
         }
         None => {
             NOT_FOUND.store(true, Ordering::Relaxed);
             eprintln!(
-                "install: no Zero Hour 1.04 installation found; set IRON_DUNES_INSTALL to the \
+                "install: no Zero Hour 1.04 installation found; set OXIDE_HOUR_INSTALL to the \
                  folder that holds INIZH.big. Looked in:"
             );
             for place in searched() {
@@ -637,12 +638,12 @@ mod tests {
         let places = vec!["/a/steamapps/common/x".to_owned()];
         let lines = missing_game_lines_for(true, &places, None);
         assert_eq!(lines[0], "ZERO HOUR 1.04 WAS NOT FOUND");
-        assert!(lines.iter().any(|l| l.contains("IRON_DUNES_INSTALL")));
+        assert!(lines.iter().any(|l| l.contains("OXIDE_HOUR_INSTALL")));
         assert_eq!(lines.last().unwrap(), "  /a/steamapps/common/x");
         let named = missing_game_lines_for(false, &[], Some(PathBuf::from("/x")));
         assert!(named
             .iter()
-            .any(|l| l.contains("IRON_DUNES_INSTALL is /x.")));
+            .any(|l| l.contains("OXIDE_HOUR_INSTALL is /x.")));
     }
 
     #[test]

@@ -16,14 +16,14 @@ use oxide_hour_logic::special_power::{
 use oxide_hour_tools::headless::{load_game_data, InstallPaths};
 use std::path::PathBuf;
 
-/// Opt-in: `IRON_DUNES_INSTALL=<Zero Hour dir>` [and `IRON_DUNES_BASE_INSTALL`].
+/// Opt-in: `OXIDE_HOUR_INSTALL=<Zero Hour dir>` [and `OXIDE_HOUR_BASE_INSTALL`].
 #[test]
 fn loading_the_game_data_publishes_the_special_power_view_object() -> std::io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     let paths = InstallPaths::new(PathBuf::from(game), base);
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
     set_special_power_view_object_name(b"");

@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # The interface of a LAN game's clients against each other and against a
 # solo game: tools/lan_two_viewers.sh plays one LAN game of real viewers over
 # loopback, each bot-played and writing its interface state
@@ -12,8 +13,8 @@
 #   tools/lan_ui_compare.sh [outdir] [max frames] [map]
 #     (defaults: target/lan-ui-compare 6000 "Tournament Island")
 #
-# Environment: as tools/lan_two_viewers.sh (IRON_DUNES_INSTALL,
-# IRON_DUNES_BASE_INSTALL, IRON_DUNES_MOD_DIR for ShockWave, LAN_VIEWER_BIN,
+# Environment: as tools/lan_two_viewers.sh (OXIDE_HOUR_INSTALL,
+# OXIDE_HOUR_BASE_INSTALL, OXIDE_HOUR_MOD_DIR for ShockWave, LAN_VIEWER_BIN,
 # LAN_JOINERS, LAN_AI, LAN_OBSERVER, ...). LAN_BOT_JOIN defaults to 0 here,
 # so every player acts; LAN_UI_DUMP_EVERY (default 30) spaces the dumps.
 #

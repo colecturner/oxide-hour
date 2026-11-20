@@ -675,13 +675,14 @@ mod tests {
     #[test]
     #[cfg_attr(debug_assertions, ignore = "loads the installation")]
     fn the_ravage_hides_its_cannon_flash_in_its_ramjet_state() {
-        let mod_set = std::env::var_os("IRON_DUNES_MOD_DIR").is_some_and(|v| !v.is_empty());
+        let mod_set =
+            oxide_hour_core::env::var_os("OXIDE_HOUR_MOD_DIR").is_some_and(|v| !v.is_empty());
         let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL");
             return;
         };
         if !mod_set {
-            eprintln!("skipped: set IRON_DUNES_MOD_DIR to ShockWave");
+            eprintln!("skipped: set OXIDE_HOUR_MOD_DIR to ShockWave");
             return;
         }
         let mut fs = paths.open_file_system().expect("the game");
@@ -729,10 +730,10 @@ mod tests {
     #[cfg_attr(debug_assertions, ignore = "loads the installation")]
     fn stock_ranger_and_marauder_flashes_resolve_to_a_shown_flash() {
         let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL");
             return;
         };
-        if std::env::var_os("IRON_DUNES_MOD_DIR").is_some_and(|v| !v.is_empty()) {
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_MOD_DIR").is_some_and(|v| !v.is_empty()) {
             eprintln!("skipped: stock only");
             return;
         }

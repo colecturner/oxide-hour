@@ -5,10 +5,10 @@
 // network building and units, the initial partition update and
 // `PlayerList::newMap`, then the first frames of `GameLogic::update`.
 //
-// `IRON_DUNES_HUMAN_FACTION` chooses the human slot's `playerFaction`;
-// `IRON_DUNES_AI_FACTION` chooses the one computer slot's faction when
-// `IRON_DUNES_AI_FACTIONS` is unset. Both default to `FactionAmerica`.
-// `IRON_DUNES_AI_FACTIONS` is a comma-separated list: one computer slot per
+// `OXIDE_HOUR_HUMAN_FACTION` chooses the human slot's `playerFaction`;
+// `OXIDE_HOUR_AI_FACTION` chooses the one computer slot's faction when
+// `OXIDE_HOUR_AI_FACTIONS` is unset. Both default to `FactionAmerica`.
+// `OXIDE_HOUR_AI_FACTIONS` is a comma-separated list: one computer slot per
 // entry, after the human slot, each in its own free-for-all team. A map that
 // does not save a skirmish side for a requested AI faction makes that slot
 // human in retail (`Player::initFromDict`'s `forceHuman`), so the gate stops
@@ -17,7 +17,7 @@
 // the extra slots have no fixed position and take the farthest free one,
 // as `populateRandomStartPosition` does for a slot whose team has not been
 // placed (`reference/ea-GameLogic.cpp:944-1039`,
-// `:1319-1455`). `IRON_DUNES_MAP` and `IRON_DUNES_FRAMES` keep their
+// `:1319-1455`). `OXIDE_HOUR_MAP` and `OXIDE_HOUR_FRAMES` keep their
 // meanings.
 //
 // The default run must advance all its frames without an `Unsupported` stop.
@@ -362,7 +362,7 @@ fn assign_start_positions(
 }
 
 /// The archive entry of the stock map named by `requested` (the caller
-/// passes `IRON_DUNES_MAP`), or the first `.map` whose archive name contains
+/// passes `OXIDE_HOUR_MAP`), or the first `.map` whose archive name contains
 /// `Tournament Desert`.
 fn find_map(
     game: &Path,
@@ -396,28 +396,28 @@ fn find_map(
     }
     let mut message = format!("no stock map matching {wanted:?} in {}", game.display());
     if let Some(wanted) = requested {
-        message.push_str(&format!(" (IRON_DUNES_MAP={wanted})"));
+        message.push_str(&format!(" (OXIDE_HOUR_MAP={wanted})"));
     }
     Err(io::Error::new(io::ErrorKind::NotFound, message))
 }
 
-/// Run the stock skirmish setup for `requested_map` (or `IRON_DUNES_MAP`).
+/// Run the stock skirmish setup for `requested_map` (or `OXIDE_HOUR_MAP`).
 /// `None` means the installation is absent, so the caller should skip.
 pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Option<SetupReport>> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(None);
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL");
     let base = base.as_deref().map(Path::new);
     let mut fs = FileSystem::open(Path::new(&game), base)?;
 
-    let human_faction =
-        std::env::var("IRON_DUNES_HUMAN_FACTION").unwrap_or_else(|_| "FactionAmerica".to_string());
-    // `IRON_DUNES_AI_FACTIONS` is the multi-slot override. Without it the
-    // gate keeps its one `IRON_DUNES_AI_FACTION` computer slot, so the
+    let human_faction = oxide_hour_core::env::var("OXIDE_HOUR_HUMAN_FACTION")
+        .unwrap_or_else(|_| "FactionAmerica".to_string());
+    // `OXIDE_HOUR_AI_FACTIONS` is the multi-slot override. Without it the
+    // gate keeps its one `OXIDE_HOUR_AI_FACTION` computer slot, so the
     // default run's slots, teams and output stay exactly as before.
-    let ai_factions: Vec<String> = match std::env::var("IRON_DUNES_AI_FACTIONS") {
+    let ai_factions: Vec<String> = match oxide_hour_core::env::var("OXIDE_HOUR_AI_FACTIONS") {
         Ok(list) => {
             let mut factions = Vec::new();
             for faction in list.split(',') {
@@ -425,7 +425,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
                 if faction.is_empty() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        "IRON_DUNES_AI_FACTIONS has an empty faction; expected a comma list such as FactionChina,FactionGLA",
+                        "OXIDE_HOUR_AI_FACTIONS has an empty faction; expected a comma list such as FactionChina,FactionGLA",
                     ));
                 }
                 factions.push(faction.to_string());
@@ -434,7 +434,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
-                        "IRON_DUNES_AI_FACTIONS names {} computer slots; a skirmish has at most 8 slots, so at most 7 after the human",
+                        "OXIDE_HOUR_AI_FACTIONS names {} computer slots; a skirmish has at most 8 slots, so at most 7 after the human",
                         factions.len()
                     ),
                 ));
@@ -442,7 +442,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
             factions
         }
         Err(_) => {
-            vec![std::env::var("IRON_DUNES_AI_FACTION")
+            vec![oxide_hour_core::env::var("OXIDE_HOUR_AI_FACTION")
                 .unwrap_or_else(|_| "FactionAmerica".to_string())]
         }
     };
@@ -495,7 +495,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
 
     let requested_map = match requested_map {
         Some(map) => Some(map.to_string()),
-        None => std::env::var("IRON_DUNES_MAP").ok(),
+        None => oxide_hour_core::env::var("OXIDE_HOUR_MAP").ok(),
     };
     let (archive_name, bytes) = find_map(Path::new(&game), base, requested_map.as_deref())?;
     let map_name = archive_name.replace("\\\\", "\\");
@@ -508,7 +508,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
     let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
 
     // `startNewGame` builds one side for each occupied slot before the map
-    // load: `player0` is the human and each `IRON_DUNES_AI_FACTIONS` entry
+    // load: `player0` is the human and each `OXIDE_HOUR_AI_FACTIONS` entry
     // is another computer. Every slot is its own team and enemy of every
     // other occupied slot, so the enemies string names all the others in
     // slot order (`reference/ea-GameLogic.cpp:1319-1455`). The first two
@@ -1124,7 +1124,7 @@ pub fn run_skirmish(requested_map: Option<&str>, mode: RunMode) -> io::Result<Op
         );
     }
 
-    let requested_frames: u32 = std::env::var("IRON_DUNES_FRAMES")
+    let requested_frames: u32 = oxide_hour_core::env::var("OXIDE_HOUR_FRAMES")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(900);

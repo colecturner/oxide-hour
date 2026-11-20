@@ -423,7 +423,7 @@ fn headlights_are_named_in_upper_case() {
 #[cfg_attr(debug_assertions, ignore = "loads the game data")]
 fn a_supply_trucks_headlights_show_only_at_night() {
     let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");

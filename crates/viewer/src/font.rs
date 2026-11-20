@@ -336,7 +336,7 @@ pub fn atlas_for(bold: bool) -> Option<(&'static Atlas, u32)> {
 
 /// The first family's system font, as an atlas.
 fn load(families: &[&str]) -> Option<Atlas> {
-    if std::env::var_os("IRON_DUNES_BITMAP_FONT").is_some() {
+    if oxide_hour_core::env::var_os("OXIDE_HOUR_BITMAP_FONT").is_some() {
         return None;
     }
     let path = families.iter().find_map(|f| system_font(f))?;

@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # lan_retail_mixed.sh host|join OUTDIR
 # lan_retail_mixed.sh check OUTDIR
 #
@@ -23,9 +24,9 @@
 # (its recording: every MSG_LOGIC_CRC from both players and the header's
 # desync flag).
 #
-# Environment: IRON_DUNES_TRACE_ROOT (the oracle tree, as for
-# retail_shell_screenshots.sh), IRON_DUNES_INSTALL and
-# IRON_DUNES_BASE_INSTALL, VIEWER (default target/release/oxide-hour-viewer),
+# Environment: OXIDE_HOUR_TRACE_ROOT (the oracle tree, as for
+# retail_shell_screenshots.sh), OXIDE_HOUR_INSTALL and
+# OXIDE_HOUR_BASE_INSTALL, VIEWER (default target/release/oxide-hour-viewer),
 # SURRENDER, PORT_ARGS (more viewer flags), PORT_TIMEOUT (default 1200 s),
 # LIMIT (retail's, default 1500 s). Needs unshare, ip, nsenter, gamescope
 # and cage.
@@ -120,7 +121,7 @@ else
     '1400 move 390 181' '1420 click 390 181' '1500 click 398 669' '1600 shot joined' \
     '1700 click 208 683' '2000 click 208 683' '2300 click 208 683' > "$SCRIPT"
 fi
-STOP_FILE=$OUT/stop IRON_DUNES_ORACLE_TIMEOUT=${LIMIT:-1500} SHELL_ARGS=-quickstart \
+STOP_FILE=$OUT/stop OXIDE_HOUR_ORACLE_TIMEOUT=${LIMIT:-1500} SHELL_ARGS=-quickstart \
   bash "$ROOT/tools/headless_display.sh" 1024x768 \
   bash "$ROOT/tools/retail_shell_screenshots.sh" "$SCRIPT" "$OUT" > "$OUT/retail.log" 2>&1 &
 RETAIL=$!
@@ -129,7 +130,7 @@ if [ "$MODE" = host ]; then sleep 25; else sleep 5; fi
 VIEWER=${VIEWER:-$ROOT/target/release/oxide-hour-viewer}
 STATUS=0
 # shellcheck disable=SC2086
-nsenter --net="$NSB" env IRON_DUNES_CONFIG_DIR="$OUT/config-port" WLR_BACKENDS=headless \
+nsenter --net="$NSB" env OXIDE_HOUR_CONFIG_DIR="$OUT/config-port" WLR_BACKENDS=headless \
   WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1 \
   timeout -k 10 "${PORT_TIMEOUT:-1200}" cage -- "$VIEWER" play --no-audio --no-music \
   --lan-ip 10.66.0.2 --lan-name IronDunes --lan-window 640x400 --lan-auto "$PORT_ROLE" \

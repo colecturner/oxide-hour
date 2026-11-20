@@ -5,9 +5,9 @@
 //! snapshot of the same game, block for block. Retail compatibility is a
 //! stretch goal, so this reports rather than asserts.
 //!
-//! `IRON_DUNES_RETAIL_SAV` names a `.sav` the retail oracle wrote while
-//! playing the corpus replay `IRON_DUNES_RETAIL_SAV_REPLAY` (default
-//! 12-11-35), before frame `IRON_DUNES_RETAIL_SAV_FRAME` (default 3000) ran.
+//! `OXIDE_HOUR_RETAIL_SAV` names a `.sav` the retail oracle wrote while
+//! playing the corpus replay `OXIDE_HOUR_RETAIL_SAV_REPLAY` (default
+//! 12-11-35), before frame `OXIDE_HOUR_RETAIL_SAV_FRAME` (default 3000) ran.
 //! The port plays the same replay to that frame, takes its snapshot and:
 //! - compares each block both have, byte for byte, printing the first
 //!   difference;
@@ -16,7 +16,7 @@
 //!   and the logic CRC after;
 //! - loads the retail blocks alone, without the port's own.
 //!
-//! `IRON_DUNES_SAV_OUT_DIR` names a directory to write saves for the
+//! `OXIDE_HOUR_SAV_OUT_DIR` names a directory to write saves for the
 //! oracle to try loading, each with `CHUNK_GameStateMap` rewritten as a
 //! skirmish's (with the replay's slots as its `SkirmishGameInfo`), since a
 //! save made while a replay plays restarts as a replay and fails to load:
@@ -221,7 +221,7 @@ fn report(
     }
     snapshot::load(&mut state(frame, &mut campaign), &port_bytes)?;
 
-    if let Some(dir) = std::env::var_os("IRON_DUNES_SAV_OUT_DIR").map(PathBuf::from) {
+    if let Some(dir) = oxide_hour_core::env::var_os("OXIDE_HOUR_SAV_OUT_DIR").map(PathBuf::from) {
         write_saves(&dir, &retail, &port, game_info)?;
     }
     Ok(())
@@ -229,20 +229,21 @@ fn report(
 
 #[test]
 fn a_retail_save_against_the_ports_snapshot() -> io::Result<()> {
-    let Some(sav) = std::env::var_os("IRON_DUNES_RETAIL_SAV").map(PathBuf::from) else {
-        eprintln!("skipped: set IRON_DUNES_RETAIL_SAV to a retail .sav");
+    let Some(sav) = oxide_hour_core::env::var_os("OXIDE_HOUR_RETAIL_SAV").map(PathBuf::from) else {
+        eprintln!("skipped: set OXIDE_HOUR_RETAIL_SAV to a retail .sav");
         return Ok(());
     };
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL");
         return Ok(());
     };
     let paths = InstallPaths::new(
         PathBuf::from(game),
-        std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from),
     );
-    let key = std::env::var("IRON_DUNES_RETAIL_SAV_REPLAY").unwrap_or_else(|_| "12-11-35".into());
-    let at: u32 = std::env::var("IRON_DUNES_RETAIL_SAV_FRAME")
+    let key = oxide_hour_core::env::var("OXIDE_HOUR_RETAIL_SAV_REPLAY")
+        .unwrap_or_else(|_| "12-11-35".into());
+    let at: u32 = oxide_hour_core::env::var("OXIDE_HOUR_RETAIL_SAV_FRAME")
         .ok()
         .and_then(|f| f.parse().ok())
         .unwrap_or(3000);

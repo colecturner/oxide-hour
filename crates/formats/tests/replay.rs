@@ -560,8 +560,8 @@ fn write_replay_reproduces_the_parsed_bytes() {
 
 #[test]
 fn write_replay_reproduces_every_retail_corpus_file() {
-    let Some(root) = std::env::var_os("IRON_DUNES_REPLAY_CORPUS") else {
-        eprintln!("skipped: IRON_DUNES_REPLAY_CORPUS is not set");
+    let Some(root) = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS") else {
+        eprintln!("skipped: OXIDE_HOUR_REPLAY_CORPUS is not set");
         return;
     };
     let dir = std::path::Path::new(&root).join("Replays");

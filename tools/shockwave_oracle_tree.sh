@@ -1,9 +1,10 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # Make an isolated ShockWave oracle tree from the stock one, for retail
 # parity checks of ShockWave replays with tools/craft_oracle.sh:
 #
 #   tools/shockwave_oracle_tree.sh [shockwave-dir] [stock-tree] [new-tree]
-#   IRON_DUNES_TRACE_ROOT=<new-tree> tools/craft_oracle.sh <rep> <out>
+#   OXIDE_HOUR_TRACE_ROOT=<new-tree> tools/craft_oracle.sh <rep> <out>
 #
 # Defaults: assets/shockwave, target/zh-trace, target/zh-trace-sw. The new
 # tree is a copy of the stock tree's game/ (without its dumps, logs and

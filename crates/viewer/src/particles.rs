@@ -832,7 +832,7 @@ impl ParticleSystems {
     }
 
     /// Each priority list's length (`m_allParticlesHead[i]`), index 0
-    /// unused, for the `IRON_DUNES_PARTICLE_COUNTS=2` log.
+    /// unused, for the `OXIDE_HOUR_PARTICLE_COUNTS=2` log.
     pub fn priority_counts(&self) -> [usize; PRIORITY_NAMES.len()] {
         let mut c = [0; PRIORITY_NAMES.len()];
         for s in self.systems.values() {
@@ -869,7 +869,7 @@ impl ParticleSystems {
     }
 
     /// Each particle of priority `priority`, oldest first: its template's
-    /// name, position, size and colour (`IRON_DUNES_PARTICLE_POS`).
+    /// name, position, size and colour (`OXIDE_HOUR_PARTICLE_POS`).
     pub fn priority_particles(&self, priority: usize) -> Vec<PriorityParticle<'_>> {
         let mut all: Vec<(u64, PriorityParticle<'_>)> = self
             .systems
@@ -889,7 +889,7 @@ impl ParticleSystems {
     /// Each particle of priority `priority`, oldest first, as one line of
     /// its life and colour state: lifetime left, creation frame, alpha,
     /// alpha rate, colour, colour rate and size rate
-    /// (`IRON_DUNES_PARTICLE_STATE`, beside `retail_screenshots.sh`'s
+    /// (`OXIDE_HOUR_PARTICLE_STATE`, beside `retail_screenshots.sh`'s
     /// `PPOS_OFFS` dump).
     pub fn priority_particle_states(&self, priority: usize) -> Vec<String> {
         let mut all: Vec<(u64, String)> = self

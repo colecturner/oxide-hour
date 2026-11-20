@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # retail_shell_screenshots.sh <script> <out dir>
 #
 # Run the retail oracle (the rng build) windowed into its shell and save
@@ -20,12 +21,12 @@
 #   PASS quit          the run ends (wineserver -k) once the shots are
 #                      written
 #
-# Environment as tools/retail_screenshots.sh (IRON_DUNES_TRACE_ROOT,
+# Environment as tools/retail_screenshots.sh (OXIDE_HOUR_TRACE_ROOT,
 # ZH_EXE, XRES, YRES, LOD, PROTON), plus
 #   SHELL_ARGS   extra command line for the game (e.g. -noshellmap, which
 #                puts BlankWindow.wnd behind the menus in place of the
 #                shell map's 3D scene)
-#   IRON_DUNES_ORACLE_TIMEOUT, IRON_DUNES_ORACLE_STALL  as there (default
+#   OXIDE_HOUR_ORACLE_TIMEOUT, OXIDE_HOUR_ORACLE_STALL  as there (default
 #                900 s, and 180 s without the exe's CPU time moving)
 #   REPLAY       a replay to start with -replay (its end shows the score
 #                screen)
@@ -55,7 +56,7 @@ fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$(realpath "$1")
 OUT=$(realpath -m "$2")
-Z=${IRON_DUNES_TRACE_ROOT:-$ROOT/target/zh-shots}
+Z=${OXIDE_HOUR_TRACE_ROOT:-$ROOT/target/zh-shots}
 GAME=$Z/game
 EXE=${ZH_EXE:-generalszh-rng.exe}
 XRES=${XRES:-1024}
@@ -224,8 +225,8 @@ if [ -n "${REPLAY:-}" ]; then
 fi
 NSHOTS=$(wc -l < "$WORK/shots.txt")
 cd "$GAME"
-LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-900}
-STALL=${IRON_DUNES_ORACLE_STALL:-180}
+LIMIT=${OXIDE_HOUR_ORACLE_TIMEOUT:-900}
+STALL=${OXIDE_HOUR_ORACLE_STALL:-180}
 # The exe's CPU time (utime + stime, in clock ticks) from /proc, found by
 # its process name (comm is the first 15 characters of the exe's name).
 exe_cpu() {

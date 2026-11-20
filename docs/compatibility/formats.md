@@ -99,7 +99,7 @@ from both pinned trees (see `reference/archives.json`), plus EA's
    mod loose files shadow the game directory's, and renamed-away loose
    files are hidden. Nothing is renamed or written. `GameProfile`
    (`stock`, `mod`, `shockwave`, `shockwave+classic`) chooses the set;
-   `IRON_DUNES_PROFILE` and `IRON_DUNES_MOD_DIR` select it for the tools
+   `OXIDE_HOUR_PROFILE` and `OXIDE_HOUR_MOD_DIR` select it for the tools
    and the viewer (`--profile`, `--mod-dir`). With no mod the archive order
    is exactly finding 2's.
 

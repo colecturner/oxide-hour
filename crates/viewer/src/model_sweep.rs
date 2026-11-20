@@ -7,11 +7,11 @@
 //! what they name, and textures no file has. Textures are only looked
 //! for, not decoded.
 //!
-//! The tests sweep stock Zero Hour (`IRON_DUNES_INSTALL`) and, when
-//! `IRON_DUNES_SHOCKWAVE` names its directory, ShockWave 1.2 laid over it
+//! The tests sweep stock Zero Hour (`OXIDE_HOUR_INSTALL`) and, when
+//! `OXIDE_HOUR_SHOCKWAVE` names its directory, ShockWave 1.2 laid over it
 //! as its launcher does (the archives `Shockwave_Lnchr.dat` renames to
 //! `.big`, ahead of the stock ones). Each list must match its file in
-//! `model_sweep/`; `IRON_DUNES_SWEEP_BLESS=1` rewrites them.
+//! `model_sweep/`; `OXIDE_HOUR_SWEEP_BLESS=1` rewrites them.
 
 use crate::models::{ModelLibrary, Shown, StateRef};
 use oxide_hour_data::thing::ThingFactory;
@@ -105,7 +105,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/model_sweep")
             .join(format!("{name}.txt"));
-        if std::env::var_os("IRON_DUNES_SWEEP_BLESS").is_some() {
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_SWEEP_BLESS").is_some() {
             std::fs::write(&path, &found.report).expect("the expected list");
             return;
         }
@@ -121,7 +121,7 @@ mod tests {
         assert!(
             new.is_empty() && fixed.is_empty(),
             "{name}: newly unresolved {new:#?}; now resolved {fixed:#?} \
-             (IRON_DUNES_SWEEP_BLESS=1 rewrites {})",
+             (OXIDE_HOUR_SWEEP_BLESS=1 rewrites {})",
             path.display()
         );
     }
@@ -130,7 +130,7 @@ mod tests {
     #[cfg_attr(debug_assertions, ignore = "the release suite sweeps the models")]
     fn every_stock_model_resolves_but_the_known_missing() {
         let Ok(paths) = InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
         let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -142,9 +142,9 @@ mod tests {
     fn every_shockwave_model_resolves_but_the_known_missing() {
         let (Ok(paths), Some(root)) = (
             InstallPaths::from_env(),
-            std::env::var_os("IRON_DUNES_SHOCKWAVE").filter(|v| !v.is_empty()),
+            oxide_hour_core::env::var_os("OXIDE_HOUR_SHOCKWAVE").filter(|v| !v.is_empty()),
         ) else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_SHOCKWAVE");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL and OXIDE_HOUR_SHOCKWAVE");
             return;
         };
         let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");

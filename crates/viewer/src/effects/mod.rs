@@ -96,30 +96,34 @@ pub use lasers::{laser_data, Laser};
 pub use pose::{asset_scale, model_root, object_rows};
 pub use treads::TruckSound;
 
-/// `IRON_DUNES_FX_TRACE=1`: each FX list the client plays, on stderr, for
+/// `OXIDE_HOUR_FX_TRACE=1`: each FX list the client plays, on stderr, for
 /// checking a scripted run's effects against the data.
 fn fx_trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("IRON_DUNES_FX_TRACE").is_some_and(|v| v != "0"))
+    *ON.get_or_init(|| {
+        oxide_hour_core::env::var_os("OXIDE_HOUR_FX_TRACE").is_some_and(|v| v != "0")
+    })
 }
 
-/// `IRON_DUNES_PARTICLE_COUNTS=1`: every hundredth frame, the particle
+/// `OXIDE_HOUR_PARTICLE_COUNTS=1`: every hundredth frame, the particle
 /// count, its cap and the minimum priority, on stderr, in the format of
 /// `tools/retail_screenshots.sh`'s `PARTICLES=1` log of retail's.
 fn particle_counts() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("IRON_DUNES_PARTICLE_COUNTS").is_some_and(|v| v != "0"))
+    *ON.get_or_init(|| {
+        oxide_hour_core::env::var_os("OXIDE_HOUR_PARTICLE_COUNTS").is_some_and(|v| v != "0")
+    })
 }
 
-/// `IRON_DUNES_PARTICLE_COUNTS=2`: instead, on every frame, each priority
+/// `OXIDE_HOUR_PARTICLE_COUNTS=2`: instead, on every frame, each priority
 /// list's length ("Prio F: c1 .. c13"), and on each frame listed in
-/// `IRON_DUNES_PARTICLE_DUMP` (space-separated) every run of one system's
+/// `OXIDE_HOUR_PARTICLE_DUMP` (space-separated) every run of one system's
 /// particles along each list ("Run F: P template N"), in the format of
 /// `tools/retail_screenshots.sh`'s `PARTICLES=2` log of retail's.
 fn particle_counts_level() -> u32 {
     static ON: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("IRON_DUNES_PARTICLE_COUNTS")
+        oxide_hour_core::env::var("OXIDE_HOUR_PARTICLE_COUNTS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0)
@@ -129,7 +133,7 @@ fn particle_counts_level() -> u32 {
 fn particle_dump_frames() -> &'static [u32] {
     static ON: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     ON.get_or_init(|| {
-        std::env::var("IRON_DUNES_PARTICLE_DUMP")
+        oxide_hour_core::env::var("OXIDE_HOUR_PARTICLE_DUMP")
             .unwrap_or_default()
             .split_whitespace()
             .filter_map(|f| f.parse().ok())
@@ -1048,7 +1052,7 @@ impl Effects {
                     );
                 }
                 // `tools/retail_screenshots.sh`'s PPOS lines.
-                if let Some(pr) = std::env::var("IRON_DUNES_PARTICLE_POS")
+                if let Some(pr) = oxide_hour_core::env::var("OXIDE_HOUR_PARTICLE_POS")
                     .ok()
                     .and_then(|v| v.parse().ok())
                 {
@@ -1065,7 +1069,7 @@ impl Effects {
                             v[2]
                         );
                     }
-                    if std::env::var_os("IRON_DUNES_PARTICLE_STATE").is_some() {
+                    if oxide_hour_core::env::var_os("OXIDE_HOUR_PARTICLE_STATE").is_some() {
                         for line in self.particles.priority_particle_states(pr) {
                             eprintln!("State {}: {line}", ctx.frame);
                         }

@@ -21,7 +21,7 @@ the build you are given; what is left is what only people notice.
    it from a terminal to see its messages). It finds Zero Hour in the Steam
    libraries, the retail installer's registry key or default folder, or a
    Wine or Lutris prefix. If it does not, the window says where it looked;
-   set `IRON_DUNES_INSTALL` to the folder that holds `INIZH.big` and start
+   set `OXIDE_HOUR_INSTALL` to the folder that holds `INIZH.big` and start
    it again. A console line `install: warning: ... not retail Zero Hour
    1.04's` means the game data is not 1.04's: patch it first.
    It starts fullscreen over the taskbar; Alt+Enter switches to a window
@@ -96,12 +96,12 @@ Always send:
 - **The console output**, when you ran it from a terminal (redirect it:
   `iron-dunes-linux 2> log.txt`).
 
-`IRON_DUNES_TEST_CRASH=1` makes the program crash on purpose, to check
+`OXIDE_HOUR_TEST_CRASH=1` makes the program crash on purpose, to check
 that reports are written where you expect.
 
 ## Where things are kept
 
 Options (`Options.ini`), saved games (`Save/`), replays (`Replays/`) and
 crash reports (`crashes/`) all live in the configuration directory above;
-`IRON_DUNES_CONFIG_DIR` moves it. Deleting it resets Iron Dunes; your game
+`OXIDE_HOUR_CONFIG_DIR` moves it. Deleting it resets Iron Dunes; your game
 installation is never touched.

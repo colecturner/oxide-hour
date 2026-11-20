@@ -20,12 +20,12 @@ use std::io;
 use std::path::PathBuf;
 
 fn opt_in_install() -> Option<InstallPaths> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return None;
     };
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
-    // `IRON_DUNES_MOD_DIR` runs these in ShockWave too.
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
+    // `OXIDE_HOUR_MOD_DIR` runs these in ShockWave too.
     let profile = oxide_hour_tools::headless::profile_from_env().expect("the content profile");
     Some(InstallPaths::new(PathBuf::from(game), base).with_profile(profile))
 }

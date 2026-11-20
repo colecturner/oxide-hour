@@ -112,7 +112,10 @@ fn write_report(version: &str, info: &std::panic::PanicHookInfo<'_>) -> Option<P
         .map_or(0, |d| d.as_secs());
     let thread = std::thread::current();
     let settings: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("IRON_DUNES_"))
+        .filter(|(k, _)| {
+            k.starts_with(oxide_hour_core::env::PREFIX)
+                || k.starts_with(oxide_hour_core::env::OLD_PREFIX)
+        })
         .collect();
     let args: Vec<String> = std::env::args().collect();
     let location = info
@@ -209,7 +212,10 @@ pub fn write_stop_report(message: &str, frame: u32) -> Option<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let settings: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| k.starts_with("IRON_DUNES_"))
+        .filter(|(k, _)| {
+            k.starts_with(oxide_hour_core::env::PREFIX)
+                || k.starts_with(oxide_hour_core::env::OLD_PREFIX)
+        })
         .collect();
     let args: Vec<String> = std::env::args().collect();
     let version = VERSION.lock().map_or("", |v| *v);
@@ -289,7 +295,7 @@ mod tests {
     #[test]
     fn a_report_names_the_build_the_panic_and_the_settings() {
         let args = vec!["iron-dunes".to_owned(), "play".to_owned()];
-        let settings = vec![("IRON_DUNES_PROFILE".to_owned(), "stock".to_owned())];
+        let settings = vec![("OXIDE_HOUR_PROFILE".to_owned(), "stock".to_owned())];
         let text = report_text(&Report {
             version: "0.1.0+abc",
             build: "iron-dunes 0.1.0 abc sim1 simsrc-0",
@@ -304,7 +310,7 @@ mod tests {
         assert!(text.contains("version: iron-dunes 0.1.0+abc\n"), "{text}");
         assert!(text.contains("build: iron-dunes 0.1.0 abc sim1 simsrc-0\n"));
         assert!(text.contains("command line: iron-dunes play\n"));
-        assert!(text.contains("IRON_DUNES_PROFILE=stock\n"));
+        assert!(text.contains("OXIDE_HOUR_PROFILE=stock\n"));
         assert!(text.contains(
             "thread 'logic' panicked at crates/logic/src/x.rs:1:2:\nindex out of bounds\n"
         ));

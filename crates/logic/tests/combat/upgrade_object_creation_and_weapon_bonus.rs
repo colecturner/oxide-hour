@@ -431,13 +431,13 @@ fn weapon_set_and_locomotor_set_upgrades_keep_their_existing_arms() {
     });
 }
 
-/// Opt-in: `IRON_DUNES_INSTALL=<Zero Hour dir>`. The shipped
+/// Opt-in: `OXIDE_HOUR_INSTALL=<Zero Hour dir>`. The shipped
 /// `OCL_AmericanBattleDrone` is loaded from `Data\INI\ObjectCreationList.ini`
 /// and run by an `ObjectCreationUpgrade` with its host as the primary.
 #[test]
 fn stock_object_creation_upgrade_uses_the_shipped_list() -> std::io::Result<()> {
-    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+    let Some(game) = oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL") else {
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return Ok(());
     };
     let mut fs = FileSystem::open(Path::new(&game), None)?;

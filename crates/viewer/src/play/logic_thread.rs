@@ -132,7 +132,7 @@ pub(super) fn run_chain(
     }
 }
 
-/// The frames `IRON_DUNES_DEBUG_SAVELOAD` compares after its save.
+/// The frames `OXIDE_HOUR_DEBUG_SAVELOAD` compares after its save.
 pub(super) const DEBUG_SAVE_LOAD_FRAMES: u32 = 300;
 
 /// The logic CRC, as the replay check computes it.
@@ -149,7 +149,7 @@ pub(super) fn logic_crc_of(frame: &LiveFrame<'_, '_>) -> u32 {
     )
 }
 
-/// `IRON_DUNES_DEBUG_SAVELOAD=<frame>`: the game saves itself before that
+/// `OXIDE_HOUR_DEBUG_SAVELOAD=<frame>`: the game saves itself before that
 /// frame, runs on [`DEBUG_SAVE_LOAD_FRAMES`] frames, then loads the save
 /// and checks that the resumed game has the same logic CRC each of those
 /// frames; then the program ends. True when the game is to stop here.
@@ -430,7 +430,7 @@ pub(super) fn run_logic(
         shared.voices.clone(),
     );
     let mut have_map = false;
-    // `IRON_DUNES_UI_DUMP`: the interface state, for comparing clients.
+    // `OXIDE_HOUR_UI_DUMP`: the interface state, for comparing clients.
     let mut ui_dump = ui_dump::UiDump::from_env()?;
     let mut radar_watch = (
         crate::audio::eva::Watch::default(),
@@ -452,7 +452,7 @@ pub(super) fn run_logic(
     if let Some(r) = &resume {
         eprintln!("load: running the save's journal to frame {}", r.frame());
     }
-    let debug_save_load = std::env::var("IRON_DUNES_DEBUG_SAVELOAD")
+    let debug_save_load = oxide_hour_core::env::var("OXIDE_HOUR_DEBUG_SAVELOAD")
         .ok()
         .and_then(|f| f.parse::<u32>().ok());
     // The scripts' `TheTacticalView`, and the client updates so far.
@@ -1047,7 +1047,7 @@ pub(super) fn run_replay_seat_as(
     let last = replay.commands.iter().map(|c| c.frame).max().unwrap_or(0);
     let options = ReplayOptions {
         frames: Some(last.saturating_add(2)),
-        user_data_root: std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+        user_data_root: oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
             .map(PathBuf::from)
             .filter(|root| root.join("Maps").is_dir()),
         crc_dump: None,

@@ -1,12 +1,12 @@
 //! `--profile <stock|mod|shockwave|shockwave+classic>` and `--mod-dir <dir>`,
 //! accepted before or after any mode's own flags. They set
-//! `IRON_DUNES_PROFILE` and `IRON_DUNES_MOD_DIR`, which every
+//! `OXIDE_HOUR_PROFILE` and `OXIDE_HOUR_MOD_DIR`, which every
 //! `InstallPaths::from_env` reads, so each file system the viewer opens
 //! (data, models, windows, audio, maps) sees the same game profile.
 
 const FLAGS: [(&str, &str); 2] = [
-    ("--profile", "IRON_DUNES_PROFILE"),
-    ("--mod-dir", "IRON_DUNES_MOD_DIR"),
+    ("--profile", "OXIDE_HOUR_PROFILE"),
+    ("--mod-dir", "OXIDE_HOUR_MOD_DIR"),
 ];
 
 /// Remove the profile flags from `args`, exporting their values; also

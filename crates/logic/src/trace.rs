@@ -1,10 +1,10 @@
 //! Development tracing for replay divergence hunts, off unless set:
 //!
-//! - `IRON_DUNES_TRACE_OBJECT=id[,id...]` names the objects to trace (`0`
+//! - `OXIDE_HOUR_TRACE_OBJECT=id[,id...]` names the objects to trace (`0`
 //!   traces every object);
-//! - `IRON_DUNES_TRACE_FROM` / `IRON_DUNES_TRACE_UNTIL` bound the frames
+//! - `OXIDE_HOUR_TRACE_FROM` / `OXIDE_HOUR_TRACE_UNTIL` bound the frames
 //!   (inclusive; default every frame);
-//! - `IRON_DUNES_TRACE_SCRIPTS=1` also prints each script action executed
+//! - `OXIDE_HOUR_TRACE_SCRIPTS=1` also prints each script action executed
 //!   in those frames (`T <frame> 0 script <action> <parameters>`), each
 //!   script whose true actions run (`run <name>`), each team generic script
 //!   tried (`generic`) and each sequential script looked at (`seq`).
@@ -27,17 +27,18 @@ fn config() -> Option<&'static Config> {
     static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let ids: Vec<u32> = std::env::var("IRON_DUNES_TRACE_OBJECT")
+            let ids: Vec<u32> = oxide_hour_core::env::var("OXIDE_HOUR_TRACE_OBJECT")
                 .unwrap_or_default()
                 .split(',')
                 .filter_map(|v| v.trim().parse().ok())
                 .collect();
-            let scripts = std::env::var("IRON_DUNES_TRACE_SCRIPTS").is_ok_and(|v| v == "1");
+            let scripts =
+                oxide_hour_core::env::var("OXIDE_HOUR_TRACE_SCRIPTS").is_ok_and(|v| v == "1");
             if ids.is_empty() && !scripts {
                 return None;
             }
             let frame = |name: &str, default: u32| {
-                std::env::var(name)
+                oxide_hour_core::env::var(name)
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(default)
@@ -45,8 +46,8 @@ fn config() -> Option<&'static Config> {
             Some(Config {
                 ids,
                 scripts,
-                from: frame("IRON_DUNES_TRACE_FROM", 0),
-                until: frame("IRON_DUNES_TRACE_UNTIL", u32::MAX),
+                from: frame("OXIDE_HOUR_TRACE_FROM", 0),
+                until: frame("OXIDE_HOUR_TRACE_UNTIL", u32::MAX),
             })
         })
         .as_ref()

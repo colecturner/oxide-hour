@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # retail_screenshots.sh <replay.rep> <out dir> FRAME...
 #
 # Play a replay windowed in the retail oracle (the rng build, as
@@ -20,7 +21,7 @@
 # moves (no input reaches the window, skirmish maps script no camera).
 #
 # Environment:
-#   IRON_DUNES_TRACE_ROOT  oracle tree (default target/zh-shots: a copy of
+#   OXIDE_HOUR_TRACE_ROOT  oracle tree (default target/zh-shots: a copy of
 #                          an oracle slot's game/ and prefix/, made once with
 #                            mkdir -p target/zh-shots
 #                            cp -a --reflink=auto target/zh-trace/{game,prefix} \
@@ -76,13 +77,13 @@
 #                          priority, as createParticle's gate reads them,
 #                          into <out dir>/particles.txt ("Particles F: N of
 #                          M, min priority P"), the lines the viewer
-#                          prints with IRON_DUNES_PARTICLE_COUNTS=1;
+#                          prints with OXIDE_HOUR_PARTICLE_COUNTS=1;
 #                          2: instead, each priority list's length
 #                          ("Prio F: c1 .. c13") on every hooked frame,
 #                          and on each PDUMP frame (a space-separated
 #                          list) every run of one system's particles
 #                          along each list ("Run F: P template N"), as
-#                          IRON_DUNES_PARTICLE_COUNTS=2 prints the
+#                          OXIDE_HOUR_PARTICLE_COUNTS=2 prints the
 #                          viewer's; with PPOS=P, also "Pos F: name x y z
 #                          size r g b" (bits in hex) for each particle
 #                          of priority P on the PDUMP frames;
@@ -91,15 +92,15 @@
 #                          m_lifetimeLeft +0x13c, m_createTimestamp
 #                          +0x140, m_alpha +0x144, m_alphaRate +0x148,
 #                          m_color +0x150, m_colorRate +0x15c), beside
-#                          the viewer's IRON_DUNES_PARTICLE_STATE lines
+#                          the viewer's OXIDE_HOUR_PARTICLE_STATE lines
 #   SCORCHES               1: on each shot frame, log the terrain's scorch
 #                          marks ("Scorch F: L x y radius type", L 0 for
 #                          the dynamic list and 1 for the static one, the
 #                          floats' bits in hex) into <out dir>/scorches.txt
-#   IRON_DUNES_ORACLE_TIMEOUT  seconds before the oracle is killed (default
+#   OXIDE_HOUR_ORACLE_TIMEOUT  seconds before the oracle is killed (default
 #                          600 + the last frame / 8, or / 2 when every
 #                          frame is a CRC frame)
-#   IRON_DUNES_ORACLE_STALL    seconds without the exe's CPU time moving
+#   OXIDE_HOUR_ORACLE_STALL    seconds without the exe's CPU time moving
 #                          before it is killed as stalled (default 180)
 #
 # Output: <out dir>/retail-<frame>.png, and retail-<frame>.look: the
@@ -119,7 +120,7 @@ REP=$(realpath "$1")
 OUT=$(realpath -m "$2")
 shift 2
 FRAMES=("$@")
-Z=${IRON_DUNES_TRACE_ROOT:-$ROOT/target/zh-shots}
+Z=${OXIDE_HOUR_TRACE_ROOT:-$ROOT/target/zh-shots}
 GAME=$Z/game
 EXE=${ZH_EXE:-generalszh-rng.exe}
 XRES=${XRES:-1024}
@@ -554,11 +555,11 @@ LAST=$(printf '%s\n' "${FRAMES[@]}" | sort -n | tail -1)
 # The time allowed grows with the frames to play: a CRC every frame
 # (EVERY=1) costs far more than one every 100.
 if [ $EVERY = 1 ]; then
-  LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-$((600 + LAST / 2))}
+  LIMIT=${OXIDE_HOUR_ORACLE_TIMEOUT:-$((600 + LAST / 2))}
 else
-  LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-$((600 + LAST / 8))}
+  LIMIT=${OXIDE_HOUR_ORACLE_TIMEOUT:-$((600 + LAST / 8))}
 fi
-STALL=${IRON_DUNES_ORACLE_STALL:-180}
+STALL=${OXIDE_HOUR_ORACLE_STALL:-180}
 rm -f "$WORK/stalled"
 # The exe's CPU time (utime + stime, in clock ticks) from /proc, found by
 # its process name (comm is the first 15 characters of the exe's name).

@@ -426,7 +426,7 @@ struct Shared {
             Box<oxide_hour_tools::save_game::SaveGame>,
         )>,
     >,
-    /// `IRON_DUNES_DEBUG_SAVELOAD`'s CRCs of the frames after the save.
+    /// `OXIDE_HOUR_DEBUG_SAVELOAD`'s CRCs of the frames after the save.
     debug_crcs: Mutex<Vec<(u32, u32)>>,
     /// The replay menu's replay, for the logic thread to play back.
     replay_request: Mutex<Option<PathBuf>>,
@@ -441,10 +441,10 @@ struct App {
     menus: crate::menus::Menus,
     /// The game was quit from the quit menu for its score screen.
     exited: bool,
-    /// `IRON_DUNES_DEBUG_MENUS` under `--debug-kill-enemy`: the scripted
+    /// `OXIDE_HOUR_DEBUG_MENUS` under `--debug-kill-enemy`: the scripted
     /// walk through the menus, the shell's step then the game's.
     menu_script: Option<(u8, u8)>,
-    /// `IRON_DUNES_DEBUG_CAMPAIGN=<campaign>[:<general>]` under the shell
+    /// `OXIDE_HOUR_DEBUG_CAMPAIGN=<campaign>[:<general>]` under the shell
     /// and `--debug-kill-enemy`: the scripted walk from the main menu into
     /// the campaign (or the challenge's general) at `--difficulty`, each
     /// screen saved.

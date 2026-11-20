@@ -67,10 +67,10 @@ where
     }
     let mut last_saved = Instant::now();
     let mut called = false;
-    // A test knob, `IRON_DUNES_LAN_PERTURB=<slot>:<frame>`: that slot's
+    // A test knob, `OXIDE_HOUR_LAN_PERTURB=<slot>:<frame>`: that slot's
     // logic draws one extra random number before that frame, a deliberate
     // desync (for desync recovery's banner in `tools/lan_two_viewers.sh`).
-    let perturb = std::env::var("IRON_DUNES_LAN_PERTURB")
+    let perturb = oxide_hour_core::env::var("OXIDE_HOUR_LAN_PERTURB")
         .ok()
         .and_then(|v| {
             let (slot, frame) = v.split_once(':')?;
@@ -81,9 +81,9 @@ where
         })
         .filter(|&(slot, _)| slot == start.local_slot)
         .map(|(_, frame)| frame);
-    // Its pair, `IRON_DUNES_LAN_FAIL_RESTORE=<slot>`: that slot's restore of
+    // Its pair, `OXIDE_HOUR_LAN_FAIL_RESTORE=<slot>`: that slot's restore of
     // the host's state fails, so the desync is never recovered.
-    if std::env::var("IRON_DUNES_LAN_FAIL_RESTORE")
+    if oxide_hour_core::env::var("OXIDE_HOUR_LAN_FAIL_RESTORE")
         .ok()
         .and_then(|v| v.trim().parse::<i32>().ok())
         == Some(start.local_slot)

@@ -3,8 +3,8 @@
 //! game against the others, and each against the same game played back
 //! headless as its slot (`oxide-hour-viewer ui-dump`).
 //!
-//! `IRON_DUNES_UI_DUMP=<file>` turns it on in `play` (a LAN game, a
-//! skirmish or a `--replay`), `IRON_DUNES_UI_DUMP_EVERY=<n>` (default 30)
+//! `OXIDE_HOUR_UI_DUMP=<file>` turns it on in `play` (a LAN game, a
+//! skirmish or a `--replay`), `OXIDE_HOUR_UI_DUMP_EVERY=<n>` (default 30)
 //! picks the frames. Each block is one logic frame's snapshot, as the
 //! logic thread made it for the window: everything in it derives from
 //! the logic and the local player, so two runs of one game agree line for
@@ -47,12 +47,12 @@ pub(super) struct UiDump {
 }
 
 impl UiDump {
-    /// `IRON_DUNES_UI_DUMP` and `IRON_DUNES_UI_DUMP_EVERY`, when set.
+    /// `OXIDE_HOUR_UI_DUMP` and `OXIDE_HOUR_UI_DUMP_EVERY`, when set.
     pub fn from_env() -> io::Result<Option<Self>> {
-        let Some(path) = std::env::var_os("IRON_DUNES_UI_DUMP") else {
+        let Some(path) = oxide_hour_core::env::var_os("OXIDE_HOUR_UI_DUMP") else {
             return Ok(None);
         };
-        let every = std::env::var("IRON_DUNES_UI_DUMP_EVERY")
+        let every = oxide_hour_core::env::var("OXIDE_HOUR_UI_DUMP_EVERY")
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|&n: &u32| n > 0)
@@ -344,11 +344,11 @@ mod tests {
     fn a_slotted_game_names_every_player_by_its_slot() {
         let (Ok(paths), Some(corpus)) = (
             InstallPaths::from_env(),
-            std::env::var_os("IRON_DUNES_REPLAY_CORPUS"),
+            oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS"),
         ) else {
             eprintln!(
-                "skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory and \
-                 IRON_DUNES_REPLAY_CORPUS to the 1.04 replay corpus"
+                "skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory and \
+                 OXIDE_HOUR_REPLAY_CORPUS to the 1.04 replay corpus"
             );
             return;
         };

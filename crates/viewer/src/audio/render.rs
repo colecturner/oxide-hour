@@ -39,7 +39,7 @@ fn listener_over(xy: [f32; 2], ground: f32, engine: &AudioEngine) -> Listener {
 
 pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     let paths = InstallPaths::from_env()?;
-    let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let user_data_root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .filter(|root| Path::new(root).join("Maps").is_dir());
     let fs = paths.open_file_system()?;
@@ -47,7 +47,7 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     eprintln!("audio: {} events defined", engine.event_count());
     engine.record(args.out.clone());
     // Hear the game as one player (`shouldPlayLocally`, the shroud, EVA).
-    let local = std::env::var("IRON_DUNES_AUDIO_PLAYER")
+    let local = oxide_hour_core::env::var("OXIDE_HOUR_AUDIO_PLAYER")
         .ok()
         .and_then(|v| v.parse::<usize>().ok());
     engine.set_local_player(local);

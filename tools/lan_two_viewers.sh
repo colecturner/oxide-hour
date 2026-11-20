@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # Two real viewer processes play a LAN game over loopback through the shell:
 # main menu, LAN lobby, game options (the host picks the map through the
 # map select and, with LAN_AI, adds a computer; both sides chat), start
@@ -15,7 +16,7 @@
 #   LAN_AI=hard tools/lan_two_viewers.sh target/lan-ai 12000 "Tournament Island"
 #
 # Environment:
-#   IRON_DUNES_INSTALL, IRON_DUNES_BASE_INSTALL, IRON_DUNES_TOOLCHAIN as in
+#   OXIDE_HOUR_INSTALL, OXIDE_HOUR_BASE_INSTALL, OXIDE_HOUR_TOOLCHAIN as in
 #   skirmish_matrix.sh; CARGO_TARGET_DIR (default target/lan-viewers).
 #   LAN_VIEWER_BIN: a built viewer, to skip the build.
 #   LAN_HEADLESS=0 shows two small windows on the desktop; by default the
@@ -62,9 +63,9 @@
 #   meet through Direct Connect (--lan-auto-direct): the host hosts there
 #   and the joiner joins 127.0.0.1 by address.
 #   LAN_NET_OVERLAY=1: both viewers show the in-game network panel (F11,
-#   IRON_DUNES_NET_OVERLAY); LAN_NET_OVERLAY_SHOT=frame also saves each
+#   OXIDE_HOUR_NET_OVERLAY); LAN_NET_OVERLAY_SHOT=frame also saves each
 #   side's window with the panel to $OUT/<tag>-net-overlay.png at that frame
-#   (IRON_DUNES_NET_OVERLAY_SHOT).
+#   (OXIDE_HOUR_NET_OVERLAY_SHOT).
 #   LAN_SAVED=1: keep each side's config dir from the previous run into the
 #   same outdir and pass no --lan-auto-ai, --lan-auto-cash or
 #   --lan-auto-superweapons: the host's Network.ini (last game's computer
@@ -80,32 +81,32 @@
 #   CRCs must match the host's. The map needs a seat for each.
 #
 #   LAN_UI_DUMP=1: each side writes its interface state to $OUT/<tag>.ui
-#   (IRON_DUNES_UI_DUMP; LAN_UI_DUMP_EVERY frames apart, default 30), for
+#   (OXIDE_HOUR_UI_DUMP; LAN_UI_DUMP_EVERY frames apart, default 30), for
 #   tools/lan_ui_compare.sh.
 #
-#   IRON_DUNES_LAN_PERTURB=slot:frame (passed through): that slot's logic
+#   OXIDE_HOUR_LAN_PERTURB=slot:frame (passed through): that slot's logic
 #   draws an extra random number at that frame, a deliberate desync. The
 #   enhanced profile recovers it from the host's state, and each report
 #   then holds "resynced_at <frame>": CRC frames are compared only after the
 #   last such frame of any report (a mismatch after it still fails). A
 #   desync never recovered leaves "desync <frame>" (and "resync_failed")
-#   and fails; IRON_DUNES_LAN_FAIL_RESTORE=slot makes that slot's restore
+#   and fails; OXIDE_HOUR_LAN_FAIL_RESTORE=slot makes that slot's restore
 #   fail, to prove it:
 #
-#   IRON_DUNES_LAN_PERTURB=1:900 tools/lan_two_viewers.sh target/lan-resync 2500
+#   OXIDE_HOUR_LAN_PERTURB=1:900 tools/lan_two_viewers.sh target/lan-resync 2500
 #
 # Each side keeps its Options.ini and rejoin record in its own config dir,
-# $OUT/config-host and $OUT/config-join (IRON_DUNES_CONFIG_DIR).
+# $OUT/config-host and $OUT/config-join (OXIDE_HOUR_CONFIG_DIR).
 set -u
 cd "$(dirname "$0")/.."
 OUT=${1:-$PWD/target/lan-two-viewers}; FRAMES=${2:-30000}; MAP=${3:-Tournament Desert}
 mkdir -p "$OUT" target/tmp
 OUT=$(cd "$OUT" && pwd)
-: "${IRON_DUNES_INSTALL:?set IRON_DUNES_INSTALL to the Zero Hour installation}"
-export IRON_DUNES_BASE_INSTALL=${IRON_DUNES_BASE_INSTALL:-$IRON_DUNES_INSTALL/ZH_Generals}
-if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
-  export CARGO_HOME=$IRON_DUNES_TOOLCHAIN/cargo RUSTUP_HOME=$IRON_DUNES_TOOLCHAIN/rustup
-  export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
+: "${OXIDE_HOUR_INSTALL:?set OXIDE_HOUR_INSTALL to the Zero Hour installation}"
+export OXIDE_HOUR_BASE_INSTALL=${OXIDE_HOUR_BASE_INSTALL:-$OXIDE_HOUR_INSTALL/ZH_Generals}
+if [ -n "${OXIDE_HOUR_TOOLCHAIN:-}" ]; then
+  export CARGO_HOME=$OXIDE_HOUR_TOOLCHAIN/cargo RUSTUP_HOME=$OXIDE_HOUR_TOOLCHAIN/rustup
+  export PATH=$OXIDE_HOUR_TOOLCHAIN/cargo/bin:$PATH
 fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target/lan-viewers} TMPDIR=${TMPDIR:-$PWD/target/tmp}
 SPEED=${LAN_SPEED:-4}; TIMEOUT=${LAN_TIMEOUT:-1800}
@@ -164,10 +165,10 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
     [ "$tag" != host ] && extra+=(127.0.0.1)
   fi
   local overlay=()
-  [ "$NET_OVERLAY" != 0 ] && overlay+=(IRON_DUNES_NET_OVERLAY=1)
-  [ -n "$NET_OVERLAY_SHOT" ] && overlay+=("IRON_DUNES_NET_OVERLAY_SHOT=$NET_OVERLAY_SHOT:$OUT/$tag-net-overlay.png")
-  [ "${LAN_UI_DUMP:-0}" != 0 ] && overlay+=("IRON_DUNES_UI_DUMP=$OUT/$tag.ui" "IRON_DUNES_UI_DUMP_EVERY=${LAN_UI_DUMP_EVERY:-30}")
-  env "${overlay[@]}" IRON_DUNES_CONFIG_DIR="$OUT/config-$tag" \
+  [ "$NET_OVERLAY" != 0 ] && overlay+=(OXIDE_HOUR_NET_OVERLAY=1)
+  [ -n "$NET_OVERLAY_SHOT" ] && overlay+=("OXIDE_HOUR_NET_OVERLAY_SHOT=$NET_OVERLAY_SHOT:$OUT/$tag-net-overlay.png")
+  [ "${LAN_UI_DUMP:-0}" != 0 ] && overlay+=("OXIDE_HOUR_UI_DUMP=$OUT/$tag.ui" "OXIDE_HOUR_UI_DUMP_EVERY=${LAN_UI_DUMP_EVERY:-30}")
+  env "${overlay[@]}" OXIDE_HOUR_CONFIG_DIR="$OUT/config-$tag" \
   timeout -k 10 "$TIMEOUT" "${WRAP[@]}" "$BIN" play --no-audio --no-music \
     --lan-loopback --lan-ip "$ip" --lan-name "$name" --lan-window 640x400 \
     --lan-auto "$role" "${bot[@]}" "${extra[@]}" --lan-auto-map "$MAP" \

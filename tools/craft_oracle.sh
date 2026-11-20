@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # craft_oracle.sh <crafted.rep> <out dir> [oracle exe]
 #
 # Play a replay written by `craft-replay` in the retail oracle and keep the
@@ -7,7 +8,7 @@
 # replay is copied with C=100 changed to C=001, and the oracle exe with the
 # CRC-mismatch pause skipped (as tools/retail_per_frame_crc.sh does).
 #
-# IRON_DUNES_TRACE_ROOT names the oracle tree (default target/zh-trace: its
+# OXIDE_HOUR_TRACE_ROOT names the oracle tree (default target/zh-trace: its
 # game/ copy and prefix/; use target/zh-trace-s1 or -s2 for another slot,
 # and run under that slot's flock). Nothing is written to the installation.
 #
@@ -24,7 +25,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 REP=$(realpath "$1")
 OUT=$(realpath -m "$2")
 EXE=${3:-generalszh-rng.exe}
-Z=${IRON_DUNES_TRACE_ROOT:-$ROOT/target/zh-trace}
+Z=${OXIDE_HOUR_TRACE_ROOT:-$ROOT/target/zh-trace}
 GAME=$Z/game
 mkdir -p "$OUT"
 python3 -I - "$REP" "$OUT/replay-c001.rep" <<'PY'
@@ -60,7 +61,7 @@ cp "$OUT/replay-c001.rep" "$U/Replays/perframe/perframe.rep"
 cd "$GAME"
 rm -rf crcdump-crafted
 rm -f DebugLogFile_Instance0*.txt
-LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-2400}
+LIMIT=${OXIDE_HOUR_ORACLE_TIMEOUT:-2400}
 (
   t=0
   until tr -d '\r' 2>/dev/null < DebugLogFile_Instance02.txt |

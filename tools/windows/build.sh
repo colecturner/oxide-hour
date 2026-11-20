@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/../env_compat.sh"
 # Cross-builds release Windows executables (x86_64-pc-windows-gnu) on Linux
 # with rust-lld and the libraries tools/windows/setup_toolchain.sh installs:
 #
@@ -7,18 +8,18 @@
 #   tools/windows/build.sh clippy -p oxide-hour-viewer -- -D warnings
 #
 # Environment:
-#   IRON_DUNES_TOOLCHAIN  as for tools/ci_local.sh and setup_toolchain.sh.
+#   OXIDE_HOUR_TOOLCHAIN  as for tools/ci_local.sh and setup_toolchain.sh.
 #   CARGO_TARGET_DIR      default target/windows; executables land in
 #                         $CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release.
 #   CARGO_BUILD_JOBS      build parallelism (default 4).
 set -eu
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
-if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
-  export CARGO_HOME=$IRON_DUNES_TOOLCHAIN/cargo RUSTUP_HOME=$IRON_DUNES_TOOLCHAIN/rustup
-  export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
+if [ -n "${OXIDE_HOUR_TOOLCHAIN:-}" ]; then
+  export CARGO_HOME=$OXIDE_HOUR_TOOLCHAIN/cargo RUSTUP_HOME=$OXIDE_HOUR_TOOLCHAIN/rustup
+  export PATH=$OXIDE_HOUR_TOOLCHAIN/cargo/bin:$PATH
 fi
-SHIM=${IRON_DUNES_TOOLCHAIN:-$ROOT/target/agent-toolchain}/mingw-shim/x86_64-w64-mingw32-dlltool
+SHIM=${OXIDE_HOUR_TOOLCHAIN:-$ROOT/target/agent-toolchain}/mingw-shim/x86_64-w64-mingw32-dlltool
 if [ ! -x "$SHIM" ]; then
   echo "missing $SHIM: run tools/windows/setup_toolchain.sh first" >&2
   exit 1

@@ -772,7 +772,7 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
     }
 }
 
-/// `IRON_DUNES_SCENE_FIND=STEP` (a debug aid for picking screenshot
+/// `OXIDE_HOUR_SCENE_FIND=STEP` (a debug aid for picking screenshot
 /// scenes): every STEP frames, prints on stderr the busiest 400-unit
 /// squares of the map, counting dying, firing, stealthed, garrisoned,
 /// damaged and airborne objects, as `S frame x y score dying firing
@@ -865,7 +865,7 @@ pub(crate) fn run(
     let mut check = Checker::default();
     let mut printed = 0;
     let mut last = 0;
-    let scene_step = std::env::var("IRON_DUNES_SCENE_FIND")
+    let scene_step = oxide_hour_core::env::var("OXIDE_HOUR_SCENE_FIND")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|&s| s > 0);

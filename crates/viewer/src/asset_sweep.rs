@@ -648,7 +648,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/asset_sweep")
             .join(format!("{name}.txt"));
-        if std::env::var_os("IRON_DUNES_SWEEP_BLESS").is_some() {
+        if oxide_hour_core::env::var_os("OXIDE_HOUR_SWEEP_BLESS").is_some() {
             std::fs::write(&path, &lines).expect("the expected list");
             return;
         }
@@ -660,7 +660,7 @@ mod tests {
         assert!(
             new.is_empty() && fixed.is_empty(),
             "{name}: new findings {new:#?}; gone {fixed:#?} \
-             (IRON_DUNES_SWEEP_BLESS=1 rewrites {})",
+             (OXIDE_HOUR_SWEEP_BLESS=1 rewrites {})",
             path.display()
         );
     }
@@ -669,7 +669,7 @@ mod tests {
     #[cfg_attr(debug_assertions, ignore = "the release suite sweeps the assets")]
     fn the_stock_asset_findings_are_the_known_ones() {
         let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
         let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -681,9 +681,9 @@ mod tests {
     fn the_shockwave_asset_findings_are_the_known_ones() {
         let (Ok(paths), Some(root)) = (
             oxide_hour_tools::headless::InstallPaths::from_env(),
-            std::env::var_os("IRON_DUNES_SHOCKWAVE").filter(|v| !v.is_empty()),
+            oxide_hour_core::env::var_os("OXIDE_HOUR_SHOCKWAVE").filter(|v| !v.is_empty()),
         ) else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_SHOCKWAVE");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL and OXIDE_HOUR_SHOCKWAVE");
             return;
         };
         let profile = oxide_hour_formats::vfs::GameProfile::detect(root.into());

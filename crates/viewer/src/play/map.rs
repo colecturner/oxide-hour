@@ -96,7 +96,7 @@ pub(super) fn build_map(
     ];
     let mut start = start.unwrap_or(middle);
     // A debugging look at the shore: the water corner nearest the middle.
-    if std::env::var_os("IRON_DUNES_DEBUG_LOOK_AT_WATER").is_some() {
+    if oxide_hour_core::env::var_os("OXIDE_HOUR_DEBUG_LOOK_AT_WATER").is_some() {
         let d = |p: &[f32; 3]| (p[0] - middle[0]).powi(2) + (p[1] - middle[1]).powi(2);
         if let Some(p) = water.iter().min_by(|a, b| d(a).total_cmp(&d(b))) {
             start = [p[0], p[1]];

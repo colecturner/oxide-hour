@@ -14,7 +14,7 @@
 //! scroll speed; its other controls (display, network, mouse) are greyed.
 //! Accept writes them as retail does to `Options.ini`, here under the user's
 //! configuration directory (`$XDG_CONFIG_HOME/iron-dunes`, else
-//! `~/.config/iron-dunes`; `IRON_DUNES_CONFIG_DIR` overrides it), never the
+//! `~/.config/iron-dunes`; `OXIDE_HOUR_CONFIG_DIR` overrides it), never the
 //! game's install. The quit menu's save and load opens
 //! `PopupSaveLoad.wnd` ([`crate::save_menu`]) when the game can be saved;
 //! surrender is the network games' and does not arise.
@@ -173,7 +173,7 @@ impl Prefs {
 
 /// `Options.ini` under the user's configuration directory.
 pub fn options_path() -> Option<PathBuf> {
-    let dir = match std::env::var_os("IRON_DUNES_CONFIG_DIR") {
+    let dir = match oxide_hour_core::env::var_os("OXIDE_HOUR_CONFIG_DIR") {
         Some(dir) => PathBuf::from(dir),
         None => match std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
             Some(dir) => PathBuf::from(dir).join("iron-dunes"),

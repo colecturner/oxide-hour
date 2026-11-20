@@ -1,7 +1,7 @@
 // Iron Dunes client profiler: where the logic thread's client frame time
 // goes. Original Rust implementation, 2026. GPL v3 or later with
 // additional terms. See LICENSE.md.
-//! With `IRON_DUNES_CLIENT_PROFILE` set, the scene's step and draw time
+//! With `OXIDE_HOUR_CLIENT_PROFILE` set, the scene's step and draw time
 //! their phases (fog, animation, particles and FX, trees...), which
 //! `draw-check` prints per frame ("cp FRAME logic=US snapshot=US
 //! phase=US ...") and sums up at the end. It only reads the clock.
@@ -13,7 +13,7 @@ use std::time::Instant;
 /// Whether the profiler is on.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("IRON_DUNES_CLIENT_PROFILE").is_some())
+    *ON.get_or_init(|| oxide_hour_core::env::var_os("OXIDE_HOUR_CLIENT_PROFILE").is_some())
 }
 
 /// The phase's start, and the phases timed since last taken.

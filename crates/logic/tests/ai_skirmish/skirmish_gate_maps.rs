@@ -71,7 +71,7 @@ fn stock_skirmish_maps_keep_their_player_types() -> io::Result<()> {
     ];
     for map in MAPS {
         let Some(report) = gate::run_skirmish(Some(map), RunMode::SetupOnly)? else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             return Ok(());
         };
         let wanted = map.to_ascii_lowercase();
@@ -218,7 +218,7 @@ fn the_full_gate_refuses_a_map_without_a_starting_waypoint() -> io::Result<()> {
     // success: it would pass without advancing a single frame.
     match gate::run_skirmish(Some("Hovercraft"), RunMode::Full) {
         Ok(None) => {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             Ok(())
         }
         Ok(Some(report)) => panic!(

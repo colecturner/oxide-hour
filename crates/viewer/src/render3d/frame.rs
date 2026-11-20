@@ -4,11 +4,11 @@
 //! shadows, the water and its tracks, translucent models, heat vision and
 //! the late decals, then the screen filter and the 2D overlay (the comments
 //! in `encode` name retail's calls). [`FrameStats`] times frames when
-//! `IRON_DUNES_FRAME_STATS` is set.
+//! `OXIDE_HOUR_FRAME_STATS` is set.
 
 use super::*;
 
-/// `IRON_DUNES_FRAME_STATS=1` draws without waiting for the display's
+/// `OXIDE_HOUR_FRAME_STATS=1` draws without waiting for the display's
 /// refresh and prints, every few seconds, the frames drawn a second and
 /// where a frame's time went on the drawing thread: the frame's uploads
 /// (`set_models`, `set_sprites` and the other per-frame setters), encoding
@@ -29,7 +29,7 @@ pub(super) struct FrameStats {
 
 impl FrameStats {
     pub(super) fn from_env() -> Option<Self> {
-        let value = std::env::var("IRON_DUNES_FRAME_STATS").ok()?;
+        let value = oxide_hour_core::env::var("OXIDE_HOUR_FRAME_STATS").ok()?;
         Some(Self {
             wait_gpu: value == "gpu",
             since: Instant::now(),
@@ -89,7 +89,7 @@ impl FrameStats {
 }
 
 impl Renderer {
-    /// Whether `IRON_DUNES_FRAME_STATS` is on, which draws continuously.
+    /// Whether `OXIDE_HOUR_FRAME_STATS` is on, which draws continuously.
     pub fn stats_on(&self) -> bool {
         self.stats.is_some()
     }

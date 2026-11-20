@@ -657,10 +657,10 @@ fn play(
     } = schedule;
     let mut left = false;
     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
-    // A diagnostic: `IRON_DUNES_SOAK_EVENTS=1` prints this peer's network
+    // A diagnostic: `OXIDE_HOUR_SOAK_EVENTS=1` prints this peer's network
     // events (all but the disconnect screen's per-update countdown) with
     // their wall time and frame.
-    let trace_events = std::env::var_os("IRON_DUNES_SOAK_EVENTS").is_some();
+    let trace_events = oxide_hour_core::env::var_os("OXIDE_HOUR_SOAK_EVENTS").is_some();
     let started = Instant::now();
     let slot = start.local_slot;
     let mut queues_printed = Instant::now();

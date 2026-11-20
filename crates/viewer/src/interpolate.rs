@@ -28,11 +28,14 @@ use crate::models::{ModelInstance, Rows};
 /// snaps instead of sliding (the fastest jets fly about 20 a frame).
 const TELEPORT_PER_FRAME: f32 = 60.0;
 
-/// Whether interpolation is on: `IRON_DUNES_INTERPOLATE=0` or the play
+/// Whether interpolation is on: `OXIDE_HOUR_INTERPOLATE=0` or the play
 /// command's `--no-interpolate` turn it off; scripted and capture runs keep
-/// the logic frame's exact pose unless `IRON_DUNES_INTERPOLATE=1` forces it.
+/// the logic frame's exact pose unless `OXIDE_HOUR_INTERPOLATE=1` forces it.
 pub(crate) fn wanted(scripted: bool, flag_off: bool) -> bool {
-    match std::env::var("IRON_DUNES_INTERPOLATE").ok().as_deref() {
+    match oxide_hour_core::env::var("OXIDE_HOUR_INTERPOLATE")
+        .ok()
+        .as_deref()
+    {
         Some("0") => false,
         Some("1") => !flag_off,
         _ => !flag_off && !scripted,

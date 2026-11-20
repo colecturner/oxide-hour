@@ -51,9 +51,9 @@ pub fn crc_object_with_debug(
     mut debug: Option<&mut CrcDebug>,
 ) {
     // The per-frame oracle (`tools/retail_per_frame_crc.sh`) also logs each
-    // object's matrix; IRON_DUNES_CRC_TRANSFORMS adds the same line here.
+    // object's matrix; OXIDE_HOUR_CRC_TRANSFORMS adds the same line here.
     if let Some(debug) = debug.as_deref_mut() {
-        if let Some(mode) = std::env::var_os("IRON_DUNES_CRC_TRANSFORMS") {
+        if let Some(mode) = oxide_hour_core::env::var_os("OXIDE_HOUR_CRC_TRANSFORMS") {
             let mut bytes = transform_bytes(o);
             // `vel`, as generalszh-or16-vel.exe logs it: the first three
             // dwords are the physics velocity when the object has physics.

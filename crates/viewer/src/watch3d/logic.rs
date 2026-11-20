@@ -23,7 +23,7 @@ pub(super) fn run_logic(
     proxy: &EventLoopProxy<()>,
 ) -> io::Result<String> {
     let paths = InstallPaths::from_env()?;
-    let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+    let user_data_root = oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS")
         .map(PathBuf::from)
         .filter(|root| Path::new(root).join("Maps").is_dir());
     let mut fs = paths.open_file_system()?;
@@ -107,8 +107,8 @@ pub(super) fn run_logic(
             .map(|(image, size)| crate::icons::Icon { image, size })
     });
     let mut hud_textures = std::mem::take(&mut images.new_textures);
-    // `IRON_DUNES_FRAME_STATS`: each shown frame's logic and client times.
-    let frame_stats = std::env::var_os("IRON_DUNES_FRAME_STATS").is_some();
+    // `OXIDE_HOUR_FRAME_STATS`: each shown frame's logic and client times.
+    let frame_stats = oxide_hour_core::env::var_os("OXIDE_HOUR_FRAME_STATS").is_some();
     let mut per_frame: Vec<[f32; 2]> = Vec::new();
     let mut callback_end: Option<Instant> = None;
     let summary = run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, map| {

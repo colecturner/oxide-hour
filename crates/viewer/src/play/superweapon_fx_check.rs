@@ -44,7 +44,7 @@ fn module<'a, T>(
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
 fn script_fired_superweapons_play_their_ground_and_launch_effects() {
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -194,7 +194,7 @@ fn script_fired_superweapons_play_their_ground_and_launch_effects() {
 fn world_step_kills_play_the_aircraft_crash_lists() {
     use super::world_steps::{World, WorldStep};
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
@@ -311,7 +311,7 @@ fn every_uplink_cannons_beams_stay_on_its_dish() {
     /// and one firing.
     const LAST: u32 = 12_000;
     let Ok(paths) = InstallPaths::from_env() else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
         return;
     };
     let mut fs = paths.open_file_system().expect("the game");

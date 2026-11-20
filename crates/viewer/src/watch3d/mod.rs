@@ -440,7 +440,7 @@ mod water_tests {
     #[test]
     fn the_standing_waters_sparkle_and_noise_textures_load() {
         let Ok(paths) = oxide_hour_tools::headless::InstallPaths::from_env() else {
-            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            eprintln!("skipped: set OXIDE_HOUR_INSTALL to a Zero Hour 1.04 directory");
             return;
         };
         let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");

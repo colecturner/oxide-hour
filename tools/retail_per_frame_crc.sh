@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
 # retail_per_frame_crc.sh <replay.rep> <out dir> [from frame] [until frame]
 #
 # Produce per-frame retail object CRCs for a replay.  The community build
@@ -11,7 +12,7 @@
 # The game copy and Wine prefix are the ones set up by tools/retail_crc_trace.sh:
 #   target/zh-trace/game   reflinked copy of the installation plus the oracle exe
 #   target/zh-trace/prefix private Wine prefix
-# Nothing is written into the game installation.  Set IRON_DUNES_TRACE_ROOT
+# Nothing is written into the game installation.  Set OXIDE_HOUR_TRACE_ROOT
 # to use another target/zh-trace tree (for example the main checkout's when
 # running from a worktree).  ZH_EXE names the oracle executable in the game
 # copy; the pause branch is located by signature (or16 and the rng build).
@@ -29,7 +30,7 @@ OUT=$(realpath -m "$2")
 FROM=${3:-0}
 UNTIL=${4:-4000}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-Z=${IRON_DUNES_TRACE_ROOT:-$ROOT/target/zh-trace}
+Z=${OXIDE_HOUR_TRACE_ROOT:-$ROOT/target/zh-trace}
 GAME=$Z/game
 ZH_EXE=${ZH_EXE:-generalszh-or16.exe}
 
@@ -38,7 +39,7 @@ if [ ! -d "$GAME" ]; then
 error: no game copy at $GAME
 Set up the trace copy once, as tools/retail_crc_trace.sh documents:
   mkdir -p "$Z"
-  cp -a --reflink=auto "\$IRON_DUNES_INSTALL/." "$GAME"
+  cp -a --reflink=auto "\$OXIDE_HOUR_INSTALL/." "$GAME"
   cp <static vc6-releaselog generalszh.exe> "$GAME/"
 EOF
   exit 1
@@ -99,8 +100,8 @@ cd "$GAME"
 rm -rf crcdump-perframe
 # The game plays the replay to its end; once the last requested frame is
 # written there is nothing more to log, so stop this prefix's Wine server
-# then (unless IRON_DUNES_TRACE_FULL is set).
-if [ -z "${IRON_DUNES_TRACE_FULL:-}" ]; then
+# then (unless OXIDE_HOUR_TRACE_FULL is set).
+if [ -z "${OXIDE_HOUR_TRACE_FULL:-}" ]; then
   LAST=$(printf 'crcdump-perframe/DebugFrame_%06d.txt' $((UNTIL - 1)))
   ( until [ -f "$LAST" ]; do sleep 5; done; sleep 15; wineserver -k ) &
   WATCH=$!

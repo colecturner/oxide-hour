@@ -10,18 +10,18 @@ use oxide_hour_tools::headless::InstallPaths;
 use oxide_hour_tools::replay::{run_replay_observed, ReplayOptions};
 use std::path::PathBuf;
 
-/// Opt-in: `IRON_DUNES_INSTALL` and `IRON_DUNES_REPLAY_CORPUS`.
+/// Opt-in: `OXIDE_HOUR_INSTALL` and `OXIDE_HOUR_REPLAY_CORPUS`.
 #[test]
 fn kana_replay_ends_with_retails_score_columns() -> std::io::Result<()> {
     let (Some(game), Some(corpus)) = (
-        std::env::var_os("IRON_DUNES_INSTALL"),
-        std::env::var_os("IRON_DUNES_REPLAY_CORPUS"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_INSTALL"),
+        oxide_hour_core::env::var_os("OXIDE_HOUR_REPLAY_CORPUS"),
     ) else {
-        eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_REPLAY_CORPUS");
+        eprintln!("skipped: set OXIDE_HOUR_INSTALL and OXIDE_HOUR_REPLAY_CORPUS");
         return Ok(());
     };
     let corpus = PathBuf::from(corpus);
-    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let base = oxide_hour_core::env::var_os("OXIDE_HOUR_BASE_INSTALL").map(PathBuf::from);
     let paths = InstallPaths::new(PathBuf::from(game), base);
     let Some(rep) = std::fs::read_dir(corpus.join("Replays"))?
         .filter_map(|e| e.ok())

@@ -527,7 +527,7 @@ impl App {
         }
     }
 
-    /// `IRON_DUNES_DEBUG_MENUS`: a step of the scripted walk through the
+    /// `OXIDE_HOUR_DEBUG_MENUS`: a step of the scripted walk through the
     /// game's menus, at most one a redraw, each saved. The first game
     /// opens the quit menu, sets the music volume in the options and
     /// accepts it, then exits to the score screen; the second restarts.

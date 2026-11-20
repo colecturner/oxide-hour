@@ -144,7 +144,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let screenshot = args.screenshot.clone();
     let (record, record_frames) = (args.record.clone(), args.record_frames.clone());
     let end_check = args.debug_kill_enemy.is_some();
-    let campaign_walk = std::env::var("IRON_DUNES_DEBUG_CAMPAIGN")
+    let campaign_walk = oxide_hour_core::env::var("OXIDE_HOUR_DEBUG_CAMPAIGN")
         .ok()
         .filter(|_| end_check && args.setup)
         .map(|walk| {
@@ -359,8 +359,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let mut app = App {
         menus,
         exited: false,
-        menu_script: (end_check && std::env::var_os("IRON_DUNES_DEBUG_MENUS").is_some())
-            .then_some((0, 0)),
+        menu_script: (end_check
+            && oxide_hour_core::env::var_os("OXIDE_HOUR_DEBUG_MENUS").is_some())
+        .then_some((0, 0)),
         campaign_walk,
         shared: shared.clone(),
         window: None,
