@@ -1069,6 +1069,11 @@ fn main() -> std::process::ExitCode {
         println!("{USAGE}");
         return std::process::ExitCode::SUCCESS;
     }
+    // The first start after the rename copies the Iron Dunes settings,
+    // saves and replays to the Oxide Hour folder.
+    if let Some(line) = oxide_hour_tools::user_data::migrate_from_iron_dunes() {
+        eprintln!("{line}");
+    }
     // A panic on this thread has written its report already (the hook);
     // the console is then kept open as for any failure.
     let code = std::panic::catch_unwind(run_main).unwrap_or(Err(101));

@@ -171,21 +171,10 @@ impl Prefs {
     }
 }
 
-/// `Options.ini` under the user's configuration directory.
+/// `Options.ini` under the user's configuration directory
+/// ([`oxide_hour_tools::user_data::user_data_dir`]).
 pub fn options_path() -> Option<PathBuf> {
-    let dir = match oxide_hour_core::env::var_os("OXIDE_HOUR_CONFIG_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => match std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
-            Some(dir) => PathBuf::from(dir).join("iron-dunes"),
-            #[cfg(windows)]
-            None => PathBuf::from(std::env::var_os("APPDATA")?).join("iron-dunes"),
-            #[cfg(not(windows))]
-            None => PathBuf::from(std::env::var_os("HOME")?)
-                .join(".config")
-                .join("iron-dunes"),
-        },
-    };
-    Some(dir.join("Options.ini"))
+    Some(oxide_hour_tools::user_data::user_data_dir()?.join("Options.ini"))
 }
 
 /// C's `atoi`: leading blanks, a sign, then digits; 0 without any.

@@ -18,3 +18,4 @@ pub mod load_progress;
 pub mod logic_snapshot;
 pub mod replay;
 pub mod save_game;
+pub mod user_data;

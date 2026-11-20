@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 /// The launcher map that marks a ShockWave directory.
 const SHOCKWAVE_MAP: &[u8] = b"Shockwave_Lnchr.dat";
-const CONFIG_FILE: &str = "IronDunes.ini";
+const CONFIG_FILE: &str = oxide_hour_tools::user_data::CONFIG_FILE;
 const KEY: &str = "Mod";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

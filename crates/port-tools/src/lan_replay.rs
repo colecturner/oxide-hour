@@ -78,29 +78,10 @@ const FRAMES_OFFSET: u64 = END_TIME_OFFSET + 4;
 const DESYNC_OFFSET: u64 = FRAMES_OFFSET + 4;
 const DISCON_OFFSET: u64 = DESYNC_OFFSET + 2;
 
-/// The port's user-data directory (retail's `getPath_UserData`): the
-/// directory the viewer keeps `Options.ini` in. `OXIDE_HOUR_CONFIG_DIR`,
-/// else `$XDG_CONFIG_HOME/iron-dunes`, else `%APPDATA%\iron-dunes` on
-/// Windows and `~/.config/iron-dunes` elsewhere.
+/// The port's user-data directory (retail's `getPath_UserData`): see
+/// [`crate::user_data::user_data_dir`].
 pub fn user_data_dir() -> Option<PathBuf> {
-    if let Some(dir) = oxide_hour_core::env::var_os("OXIDE_HOUR_CONFIG_DIR") {
-        return Some(PathBuf::from(dir));
-    }
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
-        return Some(PathBuf::from(dir).join("iron-dunes"));
-    }
-    #[cfg(windows)]
-    {
-        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("iron-dunes"))
-    }
-    #[cfg(not(windows))]
-    {
-        Some(
-            PathBuf::from(std::env::var_os("HOME")?)
-                .join(".config")
-                .join("iron-dunes"),
-        )
-    }
+    crate::user_data::user_data_dir()
 }
 
 /// `getReplayDir`: `<user data>/Replays`.
