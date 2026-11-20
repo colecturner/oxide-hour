@@ -359,6 +359,44 @@ impl Eval<'_, '_, '_> {
         }
     }
 
+    /// `doFireWeaponCommand` (`GUICommandTranslator.cpp:117-207`), a fire
+    /// button that is not a context command: unlike
+    /// [`Self::fire_weapon`] (`issueFireWeaponCommand`) it tests
+    /// `NEED_TARGET_POS` first, so a button that takes a position or an
+    /// object (ShockWave's Sentry Drone scanner) fires at the ground
+    /// clicked, naming a valid object under the cursor if there is one
+    /// (`validUnderCursor`: the local player's relationship).
+    fn fire_weapon_gui(&mut self, button: &CommandButton, target: Option<usize>, pos: [f32; 3]) {
+        let (slot, shots) = (button.weapon_slot, button.max_shots_to_fire);
+        let player = self.player;
+        let valid = target
+            .filter(|&t| {
+                act::is_valid_relationship_target(
+                    button,
+                    act::player_relationship(self.list, self.ctx, player, t),
+                )
+            })
+            .map(|t| self.id(t));
+        match gui_fire_weapon(button.options, valid) {
+            Some(GuiFire::AtLocation(id)) => {
+                self.emit(Hint::Weapon, MSG_DO_WEAPON_AT_LOCATION, |m| {
+                    m.append_integer_argument(slot);
+                    m.append_location_argument(pos);
+                    m.append_integer_argument(shots);
+                    m.append_object_id_argument(id);
+                });
+            }
+            Some(GuiFire::AtObject(id)) => {
+                self.emit(Hint::Weapon, MSG_DO_WEAPON_AT_OBJECT, |m| {
+                    m.append_integer_argument(slot);
+                    m.append_object_id_argument(id);
+                    m.append_integer_argument(shots);
+                });
+            }
+            None => {}
+        }
+    }
+
     /// `issueFireWeaponCommand`.
     fn fire_weapon(&mut self, button: &CommandButton, target: Option<usize>, pos: [f32; 3]) {
         let (slot, shots) = (button.weapon_slot, button.max_shots_to_fire);
@@ -751,6 +789,27 @@ fn evaluate_gui_context(
     Ok(())
 }
 
+/// What `doFireWeaponCommand` sends for a click: the object id is the
+/// valid object under the cursor, or `INVALID_ID` at a location.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuiFire {
+    AtLocation(ObjectId),
+    AtObject(ObjectId),
+}
+
+/// `doFireWeaponCommand`'s order (`GUICommandTranslator.cpp:144-186`):
+/// `NEED_TARGET_POS` first, whatever object options the button also has,
+/// then an object target, which needs a valid object under the cursor.
+fn gui_fire_weapon(options: u32, valid_target: Option<ObjectId>) -> Option<GuiFire> {
+    if options & option_bit("NEED_TARGET_POS") != 0 {
+        Some(GuiFire::AtLocation(valid_target.unwrap_or(INVALID_ID)))
+    } else if options & need_object_target() != 0 {
+        valid_target.map(GuiFire::AtObject)
+    } else {
+        None
+    }
+}
+
 /// `GUICommandTranslator`'s target modes that are not context commands:
 /// fire a weapon, evacuate at a spot, guard, attack-move and a rally
 /// point. A guard button whose options take an object target guards a
@@ -767,7 +826,7 @@ fn evaluate_gui_command(
     match GUI_COMMAND_NAMES[button.command] {
         "FIRE_WEAPON" => {
             if button.options & (need_object_target() | option_bit("NEED_TARGET_POS")) != 0 {
-                e.fire_weapon(button, obj, pos);
+                e.fire_weapon_gui(button, obj, pos);
             } else {
                 let (slot, shots) = (button.weapon_slot, button.max_shots_to_fire);
                 e.emit(Hint::Weapon, MSG_DO_WEAPON, |m| {
@@ -931,6 +990,135 @@ pub fn run_clicks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ShockWave's Sentry Drone scanner (and its many ground-attack
+    /// buttons) take a position or an enemy or neutral object, as a fire
+    /// button that is not a context command: a click on bare ground fires
+    /// at it, and one on a valid object names it, as `doFireWeaponCommand`
+    /// does. The context path's object-first order left ground clicks
+    /// doing nothing.
+    #[test]
+    fn a_position_or_object_fire_button_fires_at_bare_ground() {
+        let scanner = option_bit("OK_FOR_MULTI_SELECT")
+            | option_bit("NEED_TARGET_ENEMY_OBJECT")
+            | option_bit("NEED_TARGET_NEUTRAL_OBJECT")
+            | option_bit("NEED_TARGET_POS");
+        assert_eq!(
+            gui_fire_weapon(scanner, None),
+            Some(GuiFire::AtLocation(INVALID_ID))
+        );
+        assert_eq!(
+            gui_fire_weapon(scanner, Some(42)),
+            Some(GuiFire::AtLocation(42))
+        );
+        let object_only = option_bit("NEED_TARGET_ENEMY_OBJECT");
+        assert_eq!(gui_fire_weapon(object_only, None), None);
+        assert_eq!(
+            gui_fire_weapon(object_only, Some(7)),
+            Some(GuiFire::AtObject(7))
+        );
+        let position_only = option_bit("NEED_TARGET_POS");
+        assert_eq!(
+            gui_fire_weapon(position_only, None),
+            Some(GuiFire::AtLocation(INVALID_ID))
+        );
+    }
+
+    /// End to end in ShockWave (opt-in: `IRON_DUNES_INSTALL` and
+    /// `IRON_DUNES_MOD_DIR` naming the mod): a selected Sentry Drone in
+    /// its scanner's target mode, a click on bare ground, and the logic
+    /// fires the scanner there (its trail projectile appears).
+    #[test]
+    fn a_sentry_drones_scanner_fires_at_the_ground_clicked() -> io::Result<()> {
+        use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+        use iron_dunes_logic::object::{new_object, set_position};
+        use iron_dunes_tools::headless::{
+            profile_from_env, run_skirmish, InstallPaths, ScenarioOptions, SkirmishOptions,
+        };
+        let (Some(game), true) = (
+            std::env::var_os("IRON_DUNES_INSTALL"),
+            std::env::var_os("IRON_DUNES_MOD_DIR").is_some(),
+        ) else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR (ShockWave)");
+            return Ok(());
+        };
+        let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(std::path::PathBuf::from);
+        let paths = InstallPaths::new(game, base).with_profile(profile_from_env()?);
+        let options = SkirmishOptions {
+            scenario: ScenarioOptions {
+                map: Some("Tournament Desert".to_owned()),
+                seed: 3,
+                start_frame: 0,
+                frames: 400,
+            },
+            ..SkirmishOptions::default()
+        };
+        let (mut drone, mut button, mut ground) = (None::<ObjectId>, None::<usize>, [0.0f32; 3]);
+        let (mut sent, mut trail) = (false, false);
+        run_skirmish(&paths, &options, |f| {
+            let frame = f.ctx.frame;
+            if frame == 30 {
+                let Some(t) = f.ctx.things.find_index(b"AmericaVehicleSentryDrone") else {
+                    return Ok(false);
+                };
+                button = f
+                    .ctx
+                    .commands
+                    .buttons
+                    .iter()
+                    .position(|b| b.name == b"Command_SentryDroneScanner");
+                let team = f.ctx.players.players[f.human].default_team;
+                let i = new_object(f.list, f.ctx, t, team, 0)?;
+                let at = [1200.0, 1200.0, 0.0];
+                set_position(f.list, f.ctx, i, at)?;
+                let id = f.list.objects[i].id;
+                drone = Some(id);
+                ground = [at[0] + 150.0, at[1], f.list.objects[i].position[2]];
+                let mut select = GameMessage::new(MSG_CREATE_SELECTED_GROUP, f.human as i32);
+                select.append_boolean_argument(true);
+                select.append_object_id_argument(id);
+                f.commands.append(select);
+            } else if frame == 35 {
+                let (Some(source), Some(b)) = (drone, button) else {
+                    return Ok(false);
+                };
+                let click = Click {
+                    target: None,
+                    pos: ground,
+                    waypoint: false,
+                    force_attack: false,
+                    attack_move: false,
+                    force_move: false,
+                    command: Some(Pending { button: b, source }),
+                    radar: false,
+                };
+                let out = evaluate(f.list, f.ctx, f.human, &click, true)?;
+                sent = out
+                    .messages
+                    .iter()
+                    .any(|m| m.kind == MSG_DO_WEAPON_AT_LOCATION);
+                for m in out.messages {
+                    f.commands.append(m);
+                }
+            } else if frame > 35 {
+                trail = f.list.registered.iter().any(|&i| {
+                    let name = &f.ctx.things.templates[f.list.objects[i].template].name;
+                    name.windows(13).any(|w| w == b"SentryScanner")
+                });
+                // A scanner fired in time is in flight within a few frames.
+                return Ok(!trail && frame < 120);
+            }
+            Ok(true)
+        })?;
+        if drone.is_none() {
+            eprintln!("skipped: no AmericaVehicleSentryDrone (not ShockWave)");
+            return Ok(());
+        }
+        assert!(button.is_some(), "the scanner's button");
+        assert!(sent, "a ground click sends MSG_DO_WEAPON_AT_LOCATION");
+        assert!(trail, "the scanner fired: its trail or scan object exists");
+        Ok(())
+    }
 
     #[test]
     fn hints_have_labels_and_voices() {
