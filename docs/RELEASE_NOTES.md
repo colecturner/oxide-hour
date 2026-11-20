@@ -1,6 +1,28 @@
 # Release notes
 
-## Unreleased
+## 1.1.0
+
+Version: `1.1.0+e901ba10` (tag `v1.1.0`). Only the `-nopack` programs may be
+passed on. A 1.1.0 player cannot join a 1.0.0 LAN game: every player needs
+this build.
+
+```
+4d044e6b25ed951f9ef9ade8ee3bb676ac40f937442e7377778bffaabe7cf380  oxide-hour-1.1.0+e901ba10-linux-nopack
+52c2e626db54092a1e0440883e697998264300cacb24e9cbca3ece40512ff4f6  oxide-hour-1.1.0+e901ba10-windows-nopack.exe
+```
+
+Release checks, all passed, on programs built from scratch: `--version` on
+Linux and under Wine; `context-test` 60 checks on both Linux builds; crash
+reports on Linux and under Wine; a corpus replay to its end on Linux and under
+Wine with the same final frame; a Linux-against-Windows (Wine) LAN game of
+5,000 frames with every CRC agreeing; an old `iron-dunes` settings folder
+copied on first start. The source passed the full gate and the 200-replay
+sweep, and every screenshot of the menus and a game matched 1.0.0's pixel for
+pixel after the cleanup.
+
+The code was reorganised for readers (large files split into documented
+modules, test programs grouped); nothing a player sees changed apart from the
+items below.
 
 - **Iron Dunes is now Oxide Hour.** The programs are `oxide-hour-*`, and the
   settings are `OXIDE_HOUR_*` (the old `IRON_DUNES_*` names still work). On
