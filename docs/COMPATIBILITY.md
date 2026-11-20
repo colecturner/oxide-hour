@@ -13192,6 +13192,36 @@ markers draw retail's models.
      - Tests: `a_full_airfield_greys_its_jet_build_button`,
        `low_power_never_says_insufficient_funds`.
 
+520. Riders of a portable-structure container are drawn on the container's attach
+     bone with their own turrets (client only; found in the user's playtest; no
+     retail screenshot yet). Patch: forkCL71.patch (6269832b).
+
+     - Retail's `OverlordContain::isEnclosingContainerFor` is false for the
+       portable structure riding an Overlord, Emperor, Helix or (ShockWave)
+       Sentinel: the rider stays in the world and its `W3DDependencyModelDraw`
+       draws once the container's `W3DOverlordTankDraw`/`TruckDraw`/
+       `AircraftDraw` clears the dependency, at the container's drawn
+       `AttachToBoneInContainer` bone (else its transform).
+     - The client skipped every contained object, so the Overlord's Gattling
+       cannon, propaganda tower and bunker and the Sentinel's upper anti-air
+       cannon (`Spec_SentinelUpperCannon`, TURRET02) were never drawn. watch3d now
+       draws riders after their containers (fog follows the container); draw-check
+       judges them by the container ("rider drawn without its container").
+     - Test: `an_overlords_gattling_cannon_is_drawn_on_its_fire_point`.
+
+521. Particle systems whose texture starts with SMUD are heat haze and draw no
+     particles, as retail (client only). Patch: forkCL72.patch (f279911d).
+
+     - `W3DParticleSystemManager::doParticles` (W3DParticleSys.cpp:166) compares
+       the first four bytes of the particle name with `SMUD`, case-sensitive. Such
+       a system is a smudge: its particles go to `W3DSmudgeManager` as heat haze,
+       and are not drawn as particles otherwise. The port has no heat haze, so it
+       draws none (retail on a card without smudge support). They still simulate.
+     - This fixes the Microwave Tank's white squares: `MicrowaveEmitter`
+       (`SMUDGE.tga`, in no archive) fell back to a white texture. The Iron Dragon
+       black tree-shadow squares are a separate open issue (not reproduced here).
+     - Test: `particles::tests::a_smudge_system_draws_nothing_and_loads_no_texture`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
