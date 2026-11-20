@@ -8,7 +8,7 @@
 //! alone records the summon for replays, rejoins and saves.
 //!
 //! A game without a summon is unchanged: the unit's templates
-//! ([`CONTENT`]: one object, its weapons, locomotor and armor) do not
+//! ([`CONTENT`]: its objects, weapons, powers and commands) do not
 //! exist in it. They are added the first time a frame's command list holds
 //! a summon, before that frame runs ([`ensure_content`], which every
 //! driver calls), even when the summon is then ignored. The stores are
@@ -18,7 +18,9 @@
 //! content was asked for travels in the port's logic block, and a load
 //! adds it before the objects are made ([`ensure_content_for_snapshot`]).
 use crate::command_list::{CommandList, MessageArgument, ScheduledCommand};
-use crate::object::{new_object, set_position, NewObjectContext, ObjectList, INVALID_ID};
+use crate::object::{
+    new_object, set_position, NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
+};
 use iron_dunes_core::name_key::NameKeyGenerator;
 use iron_dunes_data::armor::ArmorStore;
 use iron_dunes_data::damage_fx::DamageFxStore;
@@ -38,9 +40,10 @@ pub const MSG_IRONDUNES_SUMMON_KAIJU: i32 = 1990;
 /// The unit's template name.
 pub const TEMPLATE: &[u8] = b"IronDunes_Tectonyx";
 
-/// The unit's definitions. Content version 2: any change of a stat, a
-/// name or a bone the logic reads needs a new LAN capability bit, or two
-/// builds would simulate different units.
+/// The unit's definitions. Content version 3 (its commands, powers and
+/// creature kind): any change of a stat, a name or a bone the logic reads
+/// needs a new LAN capability bit, or two builds would simulate different
+/// units.
 pub const CONTENT: &[u8] = include_bytes!("../assets/kaiju/Tectonyx.ini");
 
 /// The effects of the unit bursting out of the ground, retail's, drawn by
@@ -72,8 +75,11 @@ const HEAVES: &[(u32, [f32; 2])] = &[
 /// an enclosing container: no one can target it), and its draw plays the
 /// emergence (`USER_1`). [`update`] lifts the rest when the hold ends.
 pub const EMERGE_FRAMES: u32 = 91;
-/// `OBJECT_STATUS_UNSELECTABLE` and `OBJECT_STATUS_MASKED`.
-const EMERGING_STATUS: u128 = (1 << 4) | (1 << 22);
+/// `OBJECT_STATUS_UNSELECTABLE`, `OBJECT_STATUS_MASKED` and
+/// `OBJECT_STATUS_NO_ATTACK` (`Object::isAbleToAttack`): a hold stops it
+/// moving, not aiming, and a creature need not turn its body to fire, so
+/// without it the breath could start under the ground.
+const EMERGING_STATUS: u128 = (1 << 4) | (1 << 6) | (1 << 22);
 
 /// How far from the clicked spot the unit may appear.
 const SEARCH_RADIUS: f32 = 200.0;
@@ -95,6 +101,9 @@ pub struct KaijuContent {
     pub weapons: WeaponStore,
     pub locomotors: LocomotorStore,
     pub armors: ArmorStore,
+    pub special_powers: iron_dunes_data::special_power::SpecialPowerStore,
+    pub ocls: iron_dunes_data::ocl::ObjectCreationListStore,
+    pub commands: iron_dunes_data::command::CommandButtons,
     /// Where the content's load stopped, if it did. The definitions read
     /// before the error stay.
     pub error: Option<String>,
@@ -224,6 +233,8 @@ struct BaseStores<'a> {
     ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
     special_powers: &'a iron_dunes_data::special_power::SpecialPowerStore,
     sciences: &'a iron_dunes_data::science::ScienceStore,
+    commands: &'a iron_dunes_data::command::CommandButtons,
+    upgrades: &'a iron_dunes_data::upgrade::UpgradeCenter,
 }
 
 fn ctx_stores<'a>(ctx: &NewObjectContext<'a>) -> BaseStores<'a> {
@@ -236,6 +247,8 @@ fn ctx_stores<'a>(ctx: &NewObjectContext<'a>) -> BaseStores<'a> {
         ocls: ctx.ocls,
         special_powers: ctx.special_powers,
         sciences: ctx.sciences,
+        commands: ctx.commands,
+        upgrades: ctx.upgrades,
     }
 }
 
@@ -245,6 +258,9 @@ fn load(cell: &KaijuCell<'_>, base: BaseStores<'_>, keys: &mut NameKeyGenerator)
         weapons: base.weapons.clone(),
         locomotors: base.locomotors.clone(),
         armors: base.armors.clone(),
+        special_powers: base.special_powers.clone(),
+        ocls: base.ocls.clone(),
+        commands: base.commands.clone(),
         error: None,
     };
     let parts = iron_dunes_data::UnitIniParts {
@@ -254,8 +270,10 @@ fn load(cell: &KaijuCell<'_>, base: BaseStores<'_>, keys: &mut NameKeyGenerator)
         armor: &mut content.armors,
         name_keys: keys,
         fx_lists: base.fx_lists,
-        ocls: base.ocls,
-        special_powers: base.special_powers,
+        ocls: &mut content.ocls,
+        special_powers: &mut content.special_powers,
+        commands: &mut content.commands,
+        upgrades: base.upgrades,
         damage_fxs: cell.damage_fxs,
         sciences: base.sciences,
     };
@@ -271,6 +289,9 @@ fn install<'c>(content: &'c KaijuContent, ctx: &mut NewObjectContext<'c>) {
     ctx.weapons = &content.weapons;
     ctx.locomotors = &content.locomotors;
     ctx.armors = &content.armors;
+    ctx.special_powers = &content.special_powers;
+    ctx.ocls = &content.ocls;
+    ctx.commands = &content.commands;
 }
 
 /// The summon's dispatch: one unit per player per game, for a living,
@@ -358,21 +379,97 @@ fn record_fx(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, name: &[u8],
     );
 }
 
+/// The burrow's mark (`IronDunes_OCL_TectonyxBurrow` leaves it where the
+/// player pointed, its producer the unit).
+const BURROW_MARK: &[u8] = b"IronDunes_TectonyxBurrowMark";
+/// How long the unit takes to dig in: the emergence played backwards.
+pub const DIG_FRAMES: u32 = EMERGE_FRAMES;
+/// How far it travels under the ground each frame (120 a second), and the
+/// longest it stays down travelling.
+const BURROW_SPEED: f32 = 4.0;
+const MAX_TRAVEL_FRAMES: u32 = 150;
+
 /// Not in retail, run each frame after the commands in a game that asked
-/// for the content: each Tectonyx still coming up plays its heaves, and is
-/// selectable, targetable and drawn as itself again once its hold has ended. It reads only the objects' own saved state
-/// (`USER_1` and the hold's end frame), so a save or a rejoin taken mid-way
+/// for the content. A burrow's mark whose unit is gone is removed. A unit
+/// with a mark that is neither digging nor rising forgets its orders and
+/// digs in where it stands (`USER_2`, held, unselectable and masked) for
+/// [`DIG_FRAMES`] and the time it takes to travel there; when that hold
+/// ends it comes up at the mark (`USER_1`, as from a summon) and the mark
+/// goes. Each Tectonyx still coming up plays its heaves, and is
+/// selectable, targetable and drawn as itself again once its hold has
+/// ended. It reads only the objects' own saved state (the marks, `USER_1`,
+/// `USER_2` and the hold's end frame), so a save or a rejoin taken mid-way
 /// carries on the same.
-pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
+pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     if !list.kaiju.attempted {
-        return;
+        return Ok(());
     }
     let Some(template) = ctx.things.find_index(TEMPLATE) else {
-        return;
+        return Ok(());
     };
     let emerging = crate::art::condition_bit("USER_1");
+    let digging = crate::art::condition_bit("USER_2");
     let held = iron_dunes_data::module::DISABLED_HELD;
     let now = ctx.frame;
+    if let Some(mark) = ctx.things.find_index(BURROW_MARK) {
+        let marks: Vec<usize> = list
+            .registered
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let o = &list.objects[i];
+                o.template == mark && o.status & OBJECT_STATUS_DESTROYED == 0
+            })
+            .collect();
+        for m in marks {
+            let owner = list.find(list.objects[m].producer).filter(|&k| {
+                let o = &list.objects[k];
+                o.template == template
+                    && !o.effectively_dead
+                    && o.status & OBJECT_STATUS_DESTROYED == 0
+            });
+            let Some(k) = owner else {
+                crate::destroy::destroy_object(list, ctx, m)?;
+                continue;
+            };
+            let conditions = list.objects[k].module_conditions;
+            if conditions & (digging | emerging) == 0 {
+                let (from, to) = (list.objects[k].position, list.objects[m].position);
+                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+                let travel = ((dx * dx + dy * dy).sqrt() / BURROW_SPEED) as u32;
+                crate::ai_player::ai_idle(list, ctx, k)?;
+                let o = &mut list.objects[k];
+                o.status |= EMERGING_STATUS;
+                o.module_conditions |= digging;
+                let until = now + DIG_FRAMES + travel.min(MAX_TRAVEL_FRAMES);
+                crate::properties::set_disabled_until(list, ctx, k, held, until)?;
+                record_fx(list, ctx, HEAVE_FX, from);
+            } else if conditions & digging != 0 && now >= list.objects[k].disabled_till_frame[held]
+            {
+                let mut pos = list.objects[m].position;
+                if let Some(found) = crate::build_assistant::find_position_around_from_angle(
+                    list,
+                    ctx,
+                    pos,
+                    SEARCH_RADIUS,
+                    0.0,
+                )? {
+                    pos = found;
+                }
+                if let Some(terrain) = ctx.terrain {
+                    pos[2] = terrain.ground_height(pos[0], pos[1]);
+                }
+                set_position(list, ctx, k, pos)?;
+                list.objects[k].module_conditions =
+                    (list.objects[k].module_conditions & !digging) | emerging;
+                crate::properties::set_disabled_until(list, ctx, k, held, now + EMERGE_FRAMES)?;
+                for name in SUMMON_FX {
+                    record_fx(list, ctx, name, pos);
+                }
+                crate::destroy::destroy_object(list, ctx, m)?;
+            }
+        }
+    }
     let rising: Vec<usize> = list
         .registered
         .iter()
@@ -395,4 +492,5 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
             o.status &= !EMERGING_STATUS;
         }
     }
+    Ok(())
 }

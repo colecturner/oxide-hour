@@ -663,3 +663,375 @@ fn a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks() -> io::Result<()> {
     assert!(pulses.len() >= 9, "{} pulses", pulses.len());
     Ok(())
 }
+
+/// When the power tests act: once the unit has come up.
+const READY: u32 = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 5;
+
+/// The human selects its Tectonyx and uses `power`, at `at` or without a
+/// target, as the control bar sends it (`MSG_DO_SPECIAL_POWER` and
+/// `MSG_DO_SPECIAL_POWER_AT_LOCATION`, from the selection).
+fn use_power(frame: &mut LiveFrame<'_, '_>, power: &[u8], at: Option<[f32; 3]>) {
+    use iron_dunes_logic::command_list::GameMessage;
+    use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+    use iron_dunes_logic::object::INVALID_ID;
+    let (_, kj) = tectonyxes(frame)[0];
+    let id = iron_dunes_logic::client_action::special_power_id(frame.ctx, power).expect("a power");
+    let human = frame.human as i32;
+    let mut select = GameMessage::new(MSG_CREATE_SELECTED_GROUP, human);
+    select.append_boolean_argument(true);
+    select.append_object_id_argument(frame.list.objects[kj].id);
+    frame.commands.append(select);
+    let m = match at {
+        None => {
+            let mut m = GameMessage::new(1040, human);
+            m.append_integer_argument(id as i32)
+                .append_integer_argument(0)
+                .append_object_id_argument(INVALID_ID);
+            m
+        }
+        Some(pos) => {
+            let mut m = GameMessage::new(1041, human);
+            m.append_integer_argument(id as i32)
+                .append_location_argument(pos)
+                .append_real_argument(-100.0)
+                .append_object_id_argument(INVALID_ID)
+                .append_integer_argument(0)
+                .append_object_id_argument(INVALID_ID);
+            m
+        }
+    };
+    frame.commands.append(m);
+}
+
+/// How many of the Tectonyx's four powers are ready, as the control bar
+/// shows them (`SpecialPowerModule::getPercentReady`).
+fn ready_powers(frame: &LiveFrame<'_, '_>) -> usize {
+    let (_, kj) = tectonyxes(frame)[0];
+    [
+        &b"IronDunes_TectonyxPowerBreath"[..],
+        b"IronDunes_TectonyxPowerStomp",
+        b"IronDunes_TectonyxPowerRoar",
+        b"IronDunes_TectonyxPowerBurrow",
+    ]
+    .iter()
+    .filter(|p| {
+        iron_dunes_logic::client_action::percent_ready(frame.list, frame.ctx, kj, p)
+            .is_some_and(|r| r >= 1.0)
+    })
+    .count()
+}
+
+/// A unit of `template` for `player`, `offset` from the Tectonyx.
+fn place(
+    frame: &mut LiveFrame<'_, '_>,
+    template: &[u8],
+    player: usize,
+    offset: [f32; 2],
+) -> io::Result<ObjectId> {
+    use iron_dunes_logic::object::{new_object, set_position};
+    let (_, kj) = tectonyxes(frame)[0];
+    let p = frame.list.objects[kj].position;
+    let t = frame.ctx.things.find_index(template).expect("a unit");
+    let team = frame.ctx.players.players[player].default_team;
+    let index = new_object(frame.list, frame.ctx, t, team, 0)?;
+    let at = [p[0] + offset[0], p[1] + offset[1], p[2]];
+    set_position(frame.list, frame.ctx, index, at)?;
+    Ok(frame.list.objects[index].id)
+}
+
+/// How many objects of `template` there are.
+fn count_of(frame: &LiveFrame<'_, '_>, template: &[u8]) -> usize {
+    let Some(t) = frame.ctx.things.find_index(template) else {
+        return 0;
+    };
+    let list = &*frame.list;
+    list.registered
+        .iter()
+        .filter(|&&i| list.objects[i].template == t)
+        .count()
+}
+
+/// Whether the object is gone or dead.
+fn dead(frame: &LiveFrame<'_, '_>, id: ObjectId) -> bool {
+    frame
+        .list
+        .find(id)
+        .is_none_or(|i| iron_dunes_logic::body::health(&frame.list.objects[i]) <= 0.0)
+}
+
+/// All four powers are ready when it comes up. The stomp, with no target,
+/// leaves its quake under the Tectonyx at once: Rangers beside it die, a
+/// Crusader 100 away is hurt and thrown off the ground, and a second stomp
+/// inside its 15 second reload does nothing.
+#[test]
+fn the_stomp_crushes_infantry_throws_tanks_and_reloads() -> io::Result<()> {
+    use iron_dunes_logic::body::health;
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let end = READY + 60;
+    let (mut rangers, mut crusader) = (Vec::new(), None);
+    let (mut quakes, mut ready, mut rangers_dead) = (Vec::new(), Vec::new(), None);
+    let (mut crusader_health, mut lift) = (Vec::new(), 0.0f32);
+    let summary = run_skirmish(&paths, &options(end), |frame| {
+        let now = frame.ctx.frame;
+        if now == SUMMON {
+            assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+        }
+        if now == READY {
+            let computer = frame.computer;
+            for dy in [-30.0, 30.0] {
+                rangers.push(place(
+                    frame,
+                    b"AmericaInfantryRanger",
+                    computer,
+                    [25.0, dy],
+                )?);
+            }
+            crusader = Some(place(
+                frame,
+                b"AmericaTankCrusader",
+                computer,
+                [-100.0, 0.0],
+            )?);
+            ready.push((now, ready_powers(frame)));
+            use_power(frame, b"IronDunes_TectonyxPowerStomp", None);
+        }
+        if now == READY + 20 {
+            use_power(frame, b"IronDunes_TectonyxPowerStomp", None);
+        }
+        if now > READY {
+            ready.push((now, ready_powers(frame)));
+            quakes.push(count_of(frame, b"IronDunes_TectonyxQuakeSource"));
+            if rangers_dead.is_none() && rangers.iter().all(|&id| dead(frame, id)) {
+                rangers_dead = Some(now);
+            }
+            if let Some(i) = crusader.and_then(|id| frame.list.find(id)) {
+                let o = &frame.list.objects[i];
+                crusader_health.push(health(o));
+                let ground = frame
+                    .ctx
+                    .terrain
+                    .map_or(0.0, |t| t.ground_height(o.position[0], o.position[1]));
+                lift = lift.max(o.position[2] - ground);
+            }
+        }
+        Ok(now < end)
+    })?;
+    assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    assert_eq!(
+        ready[0],
+        (READY, 4),
+        "every power is ready when it comes up"
+    );
+    assert!(ready[1..].iter().all(|r| r.1 == 3), "{ready:?}");
+    // One quake, for a few frames, from the first stomp only.
+    let first = quakes.iter().position(|&q| q == 1).expect("a quake");
+    let rest = &quakes[first..];
+    let last = first + rest.iter().position(|&q| q == 0).expect("the quake ends");
+    assert!(quakes[..first].iter().all(|&q| q == 0), "{quakes:?}");
+    assert!(quakes[last..].iter().all(|&q| q == 0), "{quakes:?}");
+    assert!(
+        rangers_dead.is_some_and(|f| f <= READY + 10),
+        "{rangers_dead:?}"
+    );
+    assert!(
+        crusader_health.first() > crusader_health.last(),
+        "{crusader_health:?}"
+    );
+    assert!(lift > 1.0, "the Crusader was not thrown: {lift}");
+    Ok(())
+}
+
+/// The roar: an enemy Ranger 120 away is frozen (`DISABLED_EMP`, a
+/// leaflet's), and the human's own Ranger beside it is enthusiastic (a
+/// propaganda tower's weapon bonus) until the echo ends and a little after.
+#[test]
+fn the_roar_freezes_enemy_infantry_and_rouses_its_side() -> io::Result<()> {
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    const DISABLED_EMP: u32 = 1 << 2;
+    const ENTHUSIASTIC: u32 = 1 << 8;
+    let end = READY + 400;
+    let (mut enemy, mut ally) = (None, None);
+    let mut states = Vec::new();
+    let summary = run_skirmish(&paths, &options(end), |frame| {
+        let now = frame.ctx.frame;
+        if now == SUMMON {
+            assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+        }
+        if now == READY {
+            let (computer, human) = (frame.computer, frame.human);
+            enemy = Some(place(
+                frame,
+                b"AmericaInfantryRanger",
+                computer,
+                [0.0, 120.0],
+            )?);
+            ally = Some(place(frame, b"AmericaInfantryRanger", human, [0.0, -60.0])?);
+            use_power(frame, b"IronDunes_TectonyxPowerRoar", None);
+        }
+        if now > READY {
+            let get = |id: Option<ObjectId>| id.and_then(|id| frame.list.find(id));
+            let a = &frame.list.objects[get(ally).expect("the ally")];
+            // The Tectonyx may kill the frozen Ranger; until then, frozen.
+            let frozen =
+                get(enemy).map(|e| frame.list.objects[e].disabled_mask & DISABLED_EMP != 0);
+            states.push((
+                now,
+                frozen,
+                a.weapon_bonus_condition & ENTHUSIASTIC != 0,
+                count_of(frame, b"IronDunes_TectonyxRoarSource"),
+            ));
+        }
+        Ok(now < end)
+    })?;
+    assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    let at = |f: u32| *states.iter().find(|s| s.0 == f).expect("a frame");
+    // Frozen at once and roused within the first scan, for the 8 s echo.
+    let (_, frozen, _, roars) = at(READY + 2);
+    assert_eq!((frozen, roars), (Some(true), 1));
+    // From the frame after the roar's own, for as long as it echoes.
+    let mut echo = states
+        .iter()
+        .filter(|s| s.0 > READY + 1 && s.0 < READY + 240);
+    assert!(echo.all(|s| s.1 != Some(false)), "{states:?}");
+    let (_, _, roused, roars) = at(READY + 40);
+    assert_eq!((roused, roars), (true, 1));
+    let (_, _, roused, roars) = at(READY + 200);
+    assert_eq!((roused, roars), (true, 1));
+    // Gone afterwards: the echo's helper and the bonus.
+    let (_, _, roused, roars) = at(READY + 390);
+    assert_eq!((roused, roars), (false, 0));
+    Ok(())
+}
+
+/// The breath at a spot: the Tectonyx breathes on the ground 160 east,
+/// whether or not anything is there, and the Crusader standing on it is
+/// burned; the power then reloads.
+#[test]
+fn the_breath_power_burns_the_spot_it_is_aimed_at() -> io::Result<()> {
+    use iron_dunes_logic::body::health;
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let firing_a = iron_dunes_logic::art::condition_bit("FIRING_A");
+    let end = READY + 300;
+    let mut crusader = None;
+    let (mut fired, mut health_seen, mut ready) = (None, Vec::new(), Vec::new());
+    let summary = run_skirmish(&paths, &options(end), |frame| {
+        let now = frame.ctx.frame;
+        if now == SUMMON {
+            assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+        }
+        if now == READY {
+            let (_, kj) = tectonyxes(frame)[0];
+            let p = frame.list.objects[kj].position;
+            let computer = frame.computer;
+            crusader = Some(place(
+                frame,
+                b"AmericaTankCrusader",
+                computer,
+                [160.0, 0.0],
+            )?);
+            use_power(
+                frame,
+                b"IronDunes_TectonyxPowerBreath",
+                Some([p[0] + 160.0, p[1], p[2]]),
+            );
+        }
+        if now > READY {
+            let (_, kj) = tectonyxes(frame)[0];
+            if fired.is_none() && frame.list.objects[kj].module_conditions & firing_a != 0 {
+                fired = Some(now);
+            }
+            ready.push(ready_powers(frame));
+            if let Some(i) = crusader.and_then(|id| frame.list.find(id)) {
+                health_seen.push(health(&frame.list.objects[i]));
+            } else {
+                health_seen.push(0.0);
+            }
+        }
+        Ok(now < end)
+    })?;
+    assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    assert!(fired.is_some(), "it never breathed");
+    assert!(ready.iter().all(|&r| r == 3), "{ready:?}");
+    assert!(health_seen.first() > health_seen.last(), "{health_seen:?}");
+    Ok(())
+}
+
+/// The burrow: pointed 400 east, the Tectonyx digs in where it stands
+/// (`USER_2`, held, unselectable and masked) for the dig and the time it
+/// takes to travel there, then comes up at the spot as from a summon
+/// (`USER_1`), and the mark it left is gone. Twice with the same seed, the
+/// same CRC every frame.
+#[test]
+fn a_burrow_moves_it_under_the_ground_to_the_spot() -> io::Result<()> {
+    use iron_dunes_logic::kaiju::{DIG_FRAMES, EMERGE_FRAMES};
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let (user_1, user_2) = (
+        iron_dunes_logic::art::condition_bit("USER_1"),
+        iron_dunes_logic::art::condition_bit("USER_2"),
+    );
+    const UNSELECTABLE_MASKED: u128 = (1 << 4) | (1 << 22);
+    let travel = 100;
+    let end = READY + DIG_FRAMES + travel + EMERGE_FRAMES + 30;
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let mut target = None;
+        let mut states = Vec::new();
+        let mut crcs = Vec::new();
+        let summary = run_skirmish(&paths, &options(end), |frame| {
+            let now = frame.ctx.frame;
+            if now == SUMMON {
+                assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+            }
+            if now == READY {
+                let (_, kj) = tectonyxes(frame)[0];
+                let p = frame.list.objects[kj].position;
+                let to = [p[0] + 400.0, p[1], p[2]];
+                target = Some(to);
+                use_power(frame, b"IronDunes_TectonyxPowerBurrow", Some(to));
+            }
+            if now > READY {
+                let (_, kj) = tectonyxes(frame)[0];
+                let o = &frame.list.objects[kj];
+                states.push((
+                    now,
+                    o.module_conditions & user_2 != 0,
+                    o.module_conditions & user_1 != 0,
+                    o.status & UNSELECTABLE_MASKED == UNSELECTABLE_MASKED,
+                    o.position,
+                    count_of(frame, b"IronDunes_TectonyxBurrowMark"),
+                ));
+            }
+            crcs.push(crc(frame.list, frame.ctx));
+            Ok(now < end)
+        })?;
+        assert!(summary.stop.is_none(), "{:?}", summary.stop);
+        let to = target.expect("the spot");
+        let start = states[0].4;
+        // Digging from the frame after the order, where it stood.
+        let dig = states.iter().position(|s| s.1).expect("it dug");
+        assert!(dig <= 2, "{:?}", &states[..4]);
+        let up = states.iter().position(|s| s.2).expect("it came up");
+        for s in &states[dig..up] {
+            assert!(s.1 && s.3 && s.4 == start && s.5 == 1, "{s:?}");
+        }
+        // 400 at 4 a frame is 100 frames down after the dig.
+        assert_eq!(up - dig, (DIG_FRAMES + travel) as usize);
+        let (_, digging, rising, masked, pos, marks) = states[up];
+        assert!(!digging && rising && masked && marks == 0);
+        let (dx, dy) = (pos[0] - to[0], pos[1] - to[1]);
+        assert!((dx * dx + dy * dy).sqrt() < 60.0, "{pos:?} for {to:?}");
+        let (_, digging, rising, masked, _, _) = *states.last().unwrap();
+        assert!(!digging && !rising && !masked);
+        runs.push(crcs);
+    }
+    assert_eq!(runs[0], runs[1]);
+    Ok(())
+}

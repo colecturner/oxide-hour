@@ -36,6 +36,37 @@ const CSF_STRINGWITHWAVE: i32 = tag(b"STRW");
 /// `m_failed`, which every fetch returns when no text loaded.
 pub const FAILED: &str = "***FATAL*** String Manager failed to initilaize properly";
 
+/// Not in retail: the port's own strings (its secret unit's name and
+/// commands), found after the game's tables and the map's, so a label the
+/// game defines is never shadowed. `&` marks a hotkey as in the game's.
+pub const PORT_STRINGS: &[(&str, &str)] = &[
+    ("OBJECT:Tectonyx", "Tectonyx"),
+    ("CONTROLBAR:IronDunesTectonyxBreath", "Atomic &Breath"),
+    (
+        "CONTROLBAR:IronDunesTooltipTectonyxBreath",
+        "Charges and breathes a three-pulse beam at the target spot, ending in a \
+         nuclear blast. Long reload.",
+    ),
+    ("CONTROLBAR:IronDunesTectonyxStomp", "Tectonic S&tomp"),
+    (
+        "CONTROLBAR:IronDunesTooltipTectonyxStomp",
+        "Shakes the ground around it: crushes infantry, damages and throws \
+         nearby vehicles.",
+    ),
+    ("CONTROLBAR:IronDunesTectonyxRoar", "&Roar"),
+    (
+        "CONTROLBAR:IronDunesTooltipTectonyxRoar",
+        "Enemy infantry and crews nearby freeze in terror; nearby allies fight \
+         harder and heal for a few seconds.",
+    ),
+    ("CONTROLBAR:IronDunesTectonyxBurrow", "B&urrow"),
+    (
+        "CONTROLBAR:IronDunesTooltipTectonyxBurrow",
+        "Digs down, travels underground out of reach and bursts out at the \
+         target spot. Long reload.",
+    ),
+];
+
 /// `StringInfo`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StringInfo {
@@ -538,6 +569,12 @@ impl GameText {
         }
         if let Some(text) = self.map_strings.fetch(label) {
             return (text.to_vec(), true);
+        }
+        if let Some((_, text)) = PORT_STRINGS
+            .iter()
+            .find(|(l, _)| l.as_bytes().eq_ignore_ascii_case(label))
+        {
+            return (text.encode_utf16().collect(), true);
         }
         let mut missing: Vec<u16> = "MISSING: '".encode_utf16().collect();
         missing.extend(label.iter().map(|&c| u16::from(c)));

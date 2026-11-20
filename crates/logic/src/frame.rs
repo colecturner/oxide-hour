@@ -1215,7 +1215,7 @@ fn update_frame_with(
     // Not in retail: the port's secret unit coming up out of the ground,
     // only in a game that asked for it (nothing runs otherwise).
     crate::frame_profile::phase("crc_commands");
-    crate::kaiju::update(list, ctx);
+    crate::kaiju::update(list, ctx)?;
     // `ObjectDefectionHelper::update`: the helper is a Normal-phase sleepy
     // module, so it updates in its own phase, not after the whole loop.
     update_sleepy_modules(list, ctx)?;

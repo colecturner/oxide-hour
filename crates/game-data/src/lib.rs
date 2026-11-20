@@ -212,14 +212,17 @@ pub struct UnitIniParts<'s> {
     pub armor: &'s mut armor::ArmorStore,
     pub name_keys: &'s mut NameKeyGenerator,
     pub fx_lists: &'s fx_list::FxListStore,
-    pub ocls: &'s ocl::ObjectCreationListStore,
-    pub special_powers: &'s special_power::SpecialPowerStore,
+    pub ocls: &'s mut ocl::ObjectCreationListStore,
+    pub special_powers: &'s mut special_power::SpecialPowerStore,
+    pub commands: &'s mut command::CommandButtons,
+    pub upgrades: &'s upgrade::UpgradeCenter,
     pub damage_fxs: &'s damage_fx::DamageFxStore,
     pub sciences: &'s science::ScienceStore,
 }
 
 /// Not in retail: [`GameData::load_ini`] for a unit's own file, with only
-/// `Object`, `Weapon`, `Locomotor` and `Armor` blocks, read as startup
+/// `Object`, `Weapon`, `Locomotor`, `Armor`, `SpecialPower`,
+/// `ObjectCreationList`, `CommandButton` and `CommandSet` blocks, read as startup
 /// reads them (`INI_LOAD_OVERWRITE`: new definitions, not overrides). Its
 /// names must be new ones. Any other block is an
 /// error, so the file can add nothing the stores outside `parts` would
@@ -235,20 +238,37 @@ pub fn load_unit_ini(data: &[u8], parts: UnitIniParts<'_>) -> IniResult<()> {
         fx_lists,
         ocls,
         special_powers,
+        commands,
+        upgrades,
         damage_fxs,
         sciences,
     } = parts;
     let mut ini = Ini::new(data, LoadType::Overwrite, None);
     ini.parse_blocks(|block, ini| match block {
         b"Armor" => armor::parse_definition(ini, armor, name_keys),
+        b"SpecialPower" => {
+            special_power::parse_definition(ini, special_powers, sciences, name_keys)
+        }
+        b"ObjectCreationList" => ocl::parse_definition(ini, ocls, fx_lists, &*weapons, name_keys),
+        b"CommandButton" => {
+            let lookups = command::Lookups {
+                things: &*things,
+                upgrades,
+                sciences,
+                special_powers: &*special_powers,
+                name_keys,
+            };
+            command::parse_button_definition(ini, commands, lookups)
+        }
+        b"CommandSet" => command::parse_set_definition(ini, commands),
         b"Locomotor" => locomotor::parse_definition(ini, locomotors, name_keys),
         b"Weapon" => weapon::parse_definition(ini, weapons, fx_lists, name_keys),
         b"Object" => {
             let mut refs = module::ModuleRefs {
                 fx_lists,
                 weapons,
-                ocls,
-                special_powers,
+                ocls: &*ocls,
+                special_powers: &*special_powers,
                 armor,
                 damage_fxs,
                 locomotors,

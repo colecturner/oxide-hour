@@ -137,7 +137,7 @@ impl Default for SpecialPowerTemplate {
 }
 
 /// `SpecialPowerStore`, in definition order.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SpecialPowerStore {
     pub templates: Vec<SpecialPowerTemplate>,
     pub next_id: u32,

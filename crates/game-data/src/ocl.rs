@@ -329,7 +329,7 @@ pub struct ObjectCreationList {
 }
 
 /// `ObjectCreationListStore`, keyed by the name key of the list's name.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ObjectCreationListStore {
     pub lists: BTreeMap<NameKey, ObjectCreationList>,
 }
