@@ -4365,12 +4365,12 @@ fn find_ground_path_unmemoized(
         check_change_layers(&mut list.pathfinder, parent);
         let layer = list.pathfinder.layer_of(parent);
         let (start, end) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
-        let mut cells = Vec::new();
-        iterate_cells_along_line(&list.pathfinder, start, end, |prev, cell| {
-            cells.push((prev, cell));
-            Ok(0)
-        })?;
-        for (prev, cell) in cells {
+        // `iterateCellsAlongLine` with `groundCellsCallback`: each place is
+        // examined as the walk reaches it, and the walk ends at the first
+        // that stops it. A place depends only on the map's extent, so the
+        // examinations cannot change the walk.
+        let mut line = LineWalk::new(start, end);
+        while let Some((prev, cell)) = line.next(&list.pathfinder, LAYER_GROUND) {
             if examine_ground_cell_on_line(list, ctx, layer, prev, cell, crusher, diameter, goal)
                 != 0
             {
