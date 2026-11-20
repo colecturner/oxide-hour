@@ -8,8 +8,27 @@ Challenge and LAN games of up to eight players, stock and ShockWave. It
 needs an owned Zero Hour 1.04 installation and never writes into it.
 [TESTING.md](TESTING.md) covers installing, what to try and what to report.
 
-Version: `1.0.0+COMMIT`
-<!-- SHA256SUMS lines go here when the release is built (RELEASING.md step 6). -->
+Version: `1.0.0+29708ccd` (tag `v1.0.0`). Only the `-nopack` programs, which
+hold no game files, may be passed on. The others pack the game's assets and
+are for their builder's own machines.
+
+```
+d01e3e8f9ae203395921e18200c330770dd60a8978247b860e459726f37ce097  iron-dunes-1.0.0+29708ccd-linux-nopack
+29543a45057735a4accdb65344002539e9a9c0ec437b565fe2f8e8c9fea70685  iron-dunes-1.0.0+29708ccd-windows-nopack.exe
+```
+
+Release checks (RELEASING.md steps 5 and soak checks), all passed:
+
+- `--version` on Linux, and under Wine on Windows.
+- `context-test`: 60 checks passed.
+- Crash reports are written on Linux and under Wine.
+- Under Wine, a corpus replay matches all 78 of its CRC checks.
+- 120,000-frame 8-player observer soaks:
+  - stock: RSS flat at about 580 MB;
+  - ShockWave: RSS 601 MB rising to 699 MB, slowing to about 1 MB per 30 s
+    by the end; GPU memory flat at about 2.3 GB.
+- A chain of three skirmishes, each saved, loaded and quit to the score
+  screen.
 
 ### What the evidence says
 
