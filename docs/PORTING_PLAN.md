@@ -83,7 +83,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   All 86 in batches 5-22 match to the end.
+   93 of the 94 in batches 5-23 match to the end (batch 23 is 7 of 8; g5 diverges at 18121, under investigation).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -1263,6 +1263,24 @@ retail 8 of 8 with no change needed, so 86 ShockWave crafted replays in batches
 are unchanged, the matrix has 62 runs without a stop plus the known Hovercraft
 map error. The crafted sweep (192 replays) has 8 new sw22craft entries, all
 matching.
+
+c130 (CL67, AU6, CL68, SW47; notes 511-514): client visual sweep, second pass.
+Model draws hide their HEADLIGHT sub-objects except at night (the pale fans
+around China supply trucks); a stealth detector's IR ping makes its ping and
+beacon particle systems; the ShockWave and stock `.wak` shoreline waves draw
+(W3DWaterTracks; Tournament A beach SSIM 0.859 to 0.927; waves advance per
+logic frame, not per drawn frame). Audio: a stealthed firer's fire sound is its
+controller's, the logic's FX lists and IR pings test last frame's shroud, and a
+sticky bomb ticks; stock t7 deathvalley windowed audio requests differ from
+retail by 7 (was 19). SW47 found the sticky-bomb tilt and the wave guide
+unreachable in shipped maps (note 513). ShockWave batch 23 (the bot's unit
+abilities and forced armies) matches retail 7 of 8; g5 (Demolition v Air Force)
+diverges at 18121, a pathfinder search for a ground unit's ability approach to
+a helicopter, under investigation, so 93 of 94 ShockWave crafted replays in
+batches 5-23 match. Gate: 3,528 release tests pass (3,512 debug), the 10
+corpus replays are unchanged, the matrix has 62 runs without a stop plus the
+known Hovercraft map error. The crafted sweep (200 replays) has 8 new sw23craft
+entries: 7 match, g5 at 18121.
 
 ## Dependency replacement inventory
 
