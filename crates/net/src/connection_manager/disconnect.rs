@@ -92,7 +92,7 @@ impl DisconnectManager {
     }
 
     /// `m_lastFrameTime`: when the logic frame last changed (-1 before the
-    /// first update), in [`NetMillis`].
+    /// first update), in [`NetMillis`](crate::frame_metrics::NetMillis).
     pub fn last_frame_time(&self) -> i32 {
         self.last_frame_time
     }

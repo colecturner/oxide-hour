@@ -167,6 +167,9 @@ impl ConnectionCore {
     /// ([`ConnectionManager::update`]), so all of them execute the same
     /// commands. The packet router hands over at once, as retail's does,
     /// so the survivors' commands keep moving.
+    ///
+    /// [`NetProfile::Enhanced`]: crate::profile::NetProfile::Enhanced
+    /// [`ConnectionManager::update`]: super::ConnectionManager::update
     pub fn defer_leave(&mut self, slot: u32, last_frame: u32) {
         let index = slot as usize;
         if index >= MAX_SLOTS
