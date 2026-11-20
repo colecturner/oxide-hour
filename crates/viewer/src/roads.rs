@@ -2121,6 +2121,7 @@ pub fn road_decals(
         .map(|draw| Decal {
             texture: library.texture(fs, &draw.texture),
             blend: DecalBlend::Alpha,
+            top_mip: false,
             vertices: draw.vertices,
         })
         .collect()

@@ -484,6 +484,7 @@ impl WaterTracks {
         Some(Decal {
             texture: self.texture,
             blend: DecalBlend::Alpha,
+            top_mip: false,
             vertices,
         })
     }

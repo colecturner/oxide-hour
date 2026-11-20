@@ -190,6 +190,7 @@ pub fn scorch_decal(
     Some(Decal {
         texture,
         blend: DecalBlend::Ground,
+        top_mip: false,
         vertices,
     })
 }
@@ -428,6 +429,7 @@ impl Track {
         Some(Decal {
             texture: self.texture,
             blend: DecalBlend::Ground,
+            top_mip: false,
             vertices,
         })
     }

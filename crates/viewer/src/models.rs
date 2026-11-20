@@ -276,6 +276,20 @@ const W3DTEXTURE_CLAMP_U: u16 = 0x0008;
 const W3DTEXTURE_CLAMP_V: u16 = 0x0010;
 const W3DTEXTURE_MIP_LEVELS_MASK: u16 = 0x00c0;
 
+/// `MissingTexture::_Init`'s picture: every texel `0x7FFF00FF`
+/// (A8R8G8B8), a half-transparent magenta, what retail draws for a texture
+/// no file gives. Its 128 by 128 texels are all one colour, so one does.
+pub const MISSING_TEXEL: [u8; 4] = [0xFF, 0x00, 0xFF, 0x7F];
+
+fn missing_texture() -> Rgba {
+    Rgba {
+        width: 1,
+        height: 1,
+        top_down: true,
+        pixels: MISSING_TEXEL.to_vec(),
+    }
+}
+
 /// The mip levels `Load_Texture` asks a new texture for: 1 without LOD,
 /// else `W3DTEXTURE_MIP_LEVELS_*` (None: all of them).
 pub fn texture_info_levels(attributes: u16) -> Option<usize> {
@@ -1286,10 +1300,13 @@ impl ModelLibrary {
             }
         }
         if decoded.is_none() {
-            // Drawn untextured, as retail draws a missing texture.
             if undecoded.is_empty() {
+                // `Begin_Load` finds no file, so the load task applies
+                // `MissingTexture` (`Apply_Missing_Texture`).
                 eprintln!("texture: {} has no file", String::from_utf8_lossy(file));
+                decoded = Some(missing_texture());
             } else {
+                // A file this decoder cannot read: drawn untextured.
                 eprintln!("texture: {} did not decode", undecoded.join(", "));
             }
         }
@@ -2342,6 +2359,24 @@ impl ModelLibrary {
 mod tests {
     use super::*;
     use iron_dunes_formats::w3d::Pivot;
+
+    #[test]
+    fn a_texture_no_file_gives_is_retails_missing_texture() {
+        // `Begin_Load` fails, so `Apply_Missing_Texture` gives it
+        // `MissingTexture`: half-transparent magenta, not untextured white
+        // (a machine gun's `TracerCore.tga` lens flare draws with it).
+        let dir = std::env::temp_dir().join(format!("iron-dunes-missing-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Art").join("Textures")).unwrap();
+        let mut fs = iron_dunes_formats::vfs::FileSystem::open(&dir, None).unwrap();
+        let mut library = ModelLibrary::new();
+        let id = library.texture(&mut fs, b"TracerCore.tga");
+        assert_eq!(id, Some(0));
+        let (_, data) = library.new_textures.drain(..).next().unwrap();
+        assert_eq!(data.levels[0], MISSING_TEXEL.to_vec());
+        // Asked again, the same texture.
+        assert_eq!(library.texture(&mut fs, b"tracercore.tga"), id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn vertex_colours_follow_post_load_process() {

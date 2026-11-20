@@ -349,6 +349,8 @@ mod tests {
         let d = decal(&c, &map, Some(7)).expect("a decal");
         assert_eq!(d.texture, Some(7));
         assert_eq!(d.blend, DecalBlend::Alpha);
+        // A projected decal: its texture's top level alone.
+        assert!(d.top_mip);
         // The cells the 100-unit square touches, two triangles each.
         assert!(!d.vertices.is_empty());
         for v in &d.vertices {

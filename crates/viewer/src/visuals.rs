@@ -355,6 +355,7 @@ pub fn queue_decal(
     Some(Decal {
         texture,
         blend,
+        top_mip: true,
         vertices,
     })
 }

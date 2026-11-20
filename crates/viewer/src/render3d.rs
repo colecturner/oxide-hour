@@ -64,7 +64,9 @@ pub enum DecalBlend {
 #[derive(Debug)]
 pub struct GameTextures<V, G> {
     views: Vec<Option<V>>,
-    groups: std::collections::HashMap<Option<u32>, G>,
+    /// By texture and whether it samples only its top level (a
+    /// projected decal's, [`Decal::top_mip`]).
+    groups: std::collections::HashMap<(Option<u32>, bool), G>,
 }
 
 impl<V, G> Default for GameTextures<V, G> {
@@ -85,7 +87,8 @@ impl<V, G> GameTextures<V, G> {
     /// Texture `id` is `view` from now on; a group made for the texture it
     /// replaces is made again when next drawn.
     pub fn set(&mut self, id: u32, view: V) {
-        self.groups.remove(&Some(id));
+        self.groups.remove(&(Some(id), false));
+        self.groups.remove(&(Some(id), true));
         let id = id as usize;
         if self.views.len() <= id {
             self.views.resize_with(id + 1, || None);
@@ -93,27 +96,30 @@ impl<V, G> GameTextures<V, G> {
         self.views[id] = Some(view);
     }
 
-    /// The group for `texture`, made by `make` from its view (`None`:
+    /// The group for `texture` sampled with all its levels or (`top_mip`)
+    /// its top one alone, made by `make` from its view (`None`:
     /// untextured) the first time; none for a texture still on its way.
     pub fn group(
         &mut self,
         texture: Option<u32>,
+        top_mip: bool,
         make: impl FnOnce(Option<&V>) -> G,
     ) -> Option<&G> {
-        if !self.groups.contains_key(&texture) {
+        let key = (texture, top_mip);
+        if !self.groups.contains_key(&key) {
             let view = texture.and_then(|t| self.view(t));
             if texture.is_some() && view.is_none() {
                 return None;
             }
             let group = make(view);
-            self.groups.insert(texture, group);
+            self.groups.insert(key, group);
         }
-        self.groups.get(&texture)
+        self.groups.get(&key)
     }
 
-    /// The group made for `texture`, if any.
-    pub fn made(&self, texture: Option<u32>) -> Option<&G> {
-        self.groups.get(&texture)
+    /// The group made for `texture` and `top_mip`, if any.
+    pub fn made(&self, texture: Option<u32>, top_mip: bool) -> Option<&G> {
+        self.groups.get(&(texture, top_mip))
     }
 
     /// Forgets every texture and group: the next game's arrive afresh.
@@ -136,8 +142,19 @@ pub struct DecalVertex {
 pub struct Decal {
     pub texture: Option<u32>,
     pub blend: DecalBlend,
+    /// Sampled from its texture's top level alone: a
+    /// `W3DProjectedShadowManager` decal (an object's or tree's decal
+    /// shadow, a radius cursor), whose texture `Set_Mip_Mapping(
+    /// FILTER_TYPE_NONE)` leaves without mip mapping. The coarser levels of
+    /// `shadow.dds` have grey edges, so sampling them darkens a far
+    /// shadow's whole square.
+    pub top_mip: bool,
     pub vertices: Vec<DecalVertex>,
 }
+
+/// A batch of decal triangles: the pipeline (by blend), texture, whether
+/// it samples the top level alone, and the vertices.
+type DecalDraw = (usize, Option<u32>, bool, std::ops::Range<u32>);
 
 /// A line drawn as a band facing the camera (`Line3DClass`, a stream's
 /// segment): from `a` to `b`, `width` wide; the texture runs along it
@@ -831,6 +848,22 @@ fn sprite_mul_fs(v: SpriteOut) -> @location(0) vec4<f32> {
 
 const SPRITE_GLOBALS_BYTES: u64 = 128;
 
+/// The window's composite alpha: opaque, as a D3D8 swap chain presents,
+/// whenever the driver offers it. The frame's alpha channel is not kept at
+/// one (passes write their own alpha or blend it `OVER`), so a compositor
+/// that honoured it could show the desktop or black through those pixels,
+/// and which mode a driver lists first differs between drivers.
+fn surface_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
+    if modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+        wgpu::CompositeAlphaMode::Opaque
+    } else {
+        modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+    }
+}
+
 /// A bone index base, the house colour, the opacity, the heat vision, the
 /// tint, the tread offsets and the infantry light scale.
 const MODEL_INSTANCE_BYTES: u64 = 13 * 4;
@@ -1021,6 +1054,9 @@ pub struct Renderer {
     sprite_globals_group: wgpu::BindGroup,
     sprite_texture_layout: wgpu::BindGroupLayout,
     sprite_sampler: wgpu::Sampler,
+    /// A projected decal's: its texture's top level alone
+    /// (`FILTER_TYPE_NONE` mip mapping), clamped.
+    top_mip_sampler: wgpu::Sampler,
     /// Alpha-tested, alpha-blended, multiplied, additive.
     sprite_pipelines: [wgpu::RenderPipeline; 4],
     sprites: wgpu::Buffer,
@@ -1064,12 +1100,12 @@ pub struct Renderer {
     ribbons: Vec<crate::streak_line::Ribbon>,
     /// Each run of decal vertices with one pipeline and texture: the
     /// ground's (before the models), then the streaks' (after them).
-    decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
-    late_decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
+    decal_draws: Vec<DecalDraw>,
+    late_decal_draws: Vec<DecalDraw>,
     /// The shoreline waves (`WaterTracksRenderSystem::flush`), drawn
     /// after the water.
     water_track_decals: Vec<Decal>,
-    water_track_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
+    water_track_draws: Vec<DecalDraw>,
     /// The shadow volumes' passes: the faces toward the camera counting
     /// up, then those away counting down; then the fill.
     volume_pipelines: [wgpu::RenderPipeline; 2],
@@ -1335,7 +1371,7 @@ impl Renderer {
                 wgpu::PresentMode::AutoVsync
             },
             desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode: surface_alpha_mode(&caps.alpha_modes),
             view_formats: vec![],
         };
         surface.configure(&device, &config);
@@ -1867,6 +1903,14 @@ impl Renderer {
             mipmap_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let top_mip_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("projected decals"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            lod_max_clamp: 0.0,
+            ..Default::default()
+        });
         let sprite_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprites"),
             bind_group_layouts: &[&sprite_globals_layout, &sprite_texture_layout],
@@ -2214,6 +2258,7 @@ impl Renderer {
             sprite_globals_group,
             sprite_texture_layout,
             sprite_sampler,
+            top_mip_sampler,
             sprite_pipelines,
             sprites,
             sprite_capacity,
@@ -2738,7 +2783,7 @@ impl Renderer {
             let (device, layout) = (&self.device, &self.sprite_texture_layout);
             let (white, sampler) = (&self.white, &self.sprite_sampler);
             // A texture still on its way waits for a later frame.
-            self.textures.group(texture, |view| {
+            self.textures.group(texture, false, |view| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("sprite texture"),
                     layout,
@@ -3009,6 +3054,7 @@ impl Renderer {
             streak_decals.push(Decal {
                 texture: s.texture,
                 blend: s.blend,
+                top_mip: false,
                 vertices: vec![a0, a1, b1, a0, b1, b0],
             });
         }
@@ -3018,34 +3064,34 @@ impl Renderer {
                 streak_decals.push(Decal {
                     texture: r.texture,
                     blend: r.blend,
+                    top_mip: false,
                     vertices,
                 });
             }
         }
         let mut bytes = Vec::new();
         let mut count = 0u32;
-        let mut batch =
-            |decals: &[Decal], draws: &mut Vec<(usize, Option<u32>, std::ops::Range<u32>)>| {
-                let mut order: Vec<&Decal> = decals.iter().collect();
-                order.sort_by_key(|d| (d.blend, d.texture));
-                draws.clear();
-                for d in order {
-                    let start = count;
-                    for v in &d.vertices {
-                        for f in v.pos.iter().chain(&v.uv).chain(&v.colour) {
-                            bytes.extend_from_slice(&f.to_le_bytes());
-                        }
-                    }
-                    count += d.vertices.len() as u32;
-                    let key = (index(d.blend), d.texture);
-                    match draws.last_mut() {
-                        Some((p, t, range)) if (*p, *t) == key && range.end == start => {
-                            range.end = count;
-                        }
-                        _ => draws.push((key.0, key.1, start..count)),
+        let mut batch = |decals: &[Decal], draws: &mut Vec<DecalDraw>| {
+            let mut order: Vec<&Decal> = decals.iter().collect();
+            order.sort_by_key(|d| (d.blend, d.texture, d.top_mip));
+            draws.clear();
+            for d in order {
+                let start = count;
+                for v in &d.vertices {
+                    for f in v.pos.iter().chain(&v.uv).chain(&v.colour) {
+                        bytes.extend_from_slice(&f.to_le_bytes());
                     }
                 }
-            };
+                count += d.vertices.len() as u32;
+                let key = (index(d.blend), d.texture, d.top_mip);
+                match draws.last_mut() {
+                    Some((p, t, top, range)) if (*p, *t, *top) == key && range.end == start => {
+                        range.end = count;
+                    }
+                    _ => draws.push((key.0, key.1, key.2, start..count)),
+                }
+            }
+        };
         let mut ground = std::mem::take(&mut self.decal_draws);
         let mut late = std::mem::take(&mut self.late_decal_draws);
         batch(&self.ground_decals, &mut ground);
@@ -3068,18 +3114,23 @@ impl Renderer {
         if !bytes.is_empty() {
             self.queue.write_buffer(&self.decal_buffer, 0, &bytes);
         }
-        let textures: Vec<Option<u32>> = self
+        let textures: Vec<(Option<u32>, bool)> = self
             .decal_draws
             .iter()
             .chain(&self.late_decal_draws)
             .chain(&self.water_track_draws)
-            .map(|d| d.1)
+            .map(|d| (d.1, d.2))
             .collect();
-        for texture in textures {
+        for (texture, top_mip) in textures {
             let (device, layout) = (&self.device, &self.sprite_texture_layout);
-            let (white, sampler) = (&self.white, &self.sprite_sampler);
+            let white = &self.white;
+            let sampler = if top_mip {
+                &self.top_mip_sampler
+            } else {
+                &self.sprite_sampler
+            };
             // A texture still on its way waits for a later frame.
-            self.textures.group(texture, |view| {
+            self.textures.group(texture, top_mip, |view| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("decal texture"),
                     layout,
@@ -3142,18 +3193,14 @@ impl Renderer {
         }
     }
 
-    fn draw_decals(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        draws: &[(usize, Option<u32>, std::ops::Range<u32>)],
-    ) {
+    fn draw_decals(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[DecalDraw]) {
         if draws.is_empty() {
             return;
         }
         pass.set_bind_group(0, &self.sprite_globals_group, &[]);
         pass.set_vertex_buffer(0, self.decal_buffer.slice(..));
-        for (pipeline, texture, range) in draws {
-            let Some(group) = self.textures.made(*texture) else {
+        for (pipeline, texture, top_mip, range) in draws {
+            let Some(group) = self.textures.made(*texture, *top_mip) else {
                 continue;
             };
             pass.set_pipeline(&self.decal_pipelines[*pipeline]);
@@ -3802,7 +3849,7 @@ impl Renderer {
                     pass.set_bind_group(0, &self.sprite_globals_group, &[]);
                     pass.set_vertex_buffer(0, self.sprites.slice(..));
                     for (pipeline, texture, range) in &self.sprite_draws {
-                        let Some(group) = self.textures.made(*texture) else {
+                        let Some(group) = self.textures.made(*texture, false) else {
                             continue;
                         };
                         pass.set_pipeline(&self.sprite_pipelines[*pipeline]);
@@ -4100,7 +4147,7 @@ mod tests {
             }
         };
         let draw = |table: &mut GameTextures<[u8; 4], [u8; 4]>, id: Option<u32>| {
-            table.group(id, |view| *view.unwrap()).copied()
+            table.group(id, false, |view| *view.unwrap()).copied()
         };
 
         let mut first = ModelLibrary::new();
@@ -4129,6 +4176,42 @@ mod tests {
         upload(&mut table, &mut third);
         assert_eq!(draw(&mut table, fire), Some([255; 4]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_projected_decal_samples_its_textures_top_level_through_its_own_group() {
+        // `W3DProjectedShadowManager` turns mip mapping off on its
+        // textures, so a decal shadow keeps a group of its own beside the
+        // particles' (all levels) for the same texture, and both go when a
+        // new texture arrives under the number.
+        let mut table: GameTextures<u8, (u8, bool)> = GameTextures::default();
+        table.set(3, 7);
+        assert_eq!(
+            table
+                .group(Some(3), false, |v| (*v.unwrap(), false))
+                .copied(),
+            Some((7, false))
+        );
+        assert_eq!(
+            table.group(Some(3), true, |v| (*v.unwrap(), true)).copied(),
+            Some((7, true))
+        );
+        assert_eq!(table.made(Some(3), true), Some(&(7, true)));
+        assert_eq!(table.made(Some(3), false), Some(&(7, false)));
+        table.set(3, 9);
+        assert_eq!(table.made(Some(3), true), None);
+        assert_eq!(table.made(Some(3), false), None);
+    }
+
+    #[test]
+    fn the_window_presents_opaque_whenever_the_driver_offers_it() {
+        use wgpu::CompositeAlphaMode as A;
+        assert_eq!(
+            surface_alpha_mode(&[A::PreMultiplied, A::Opaque]),
+            A::Opaque
+        );
+        assert_eq!(surface_alpha_mode(&[A::Inherit]), A::Inherit);
+        assert_eq!(surface_alpha_mode(&[]), A::Auto);
     }
 
     #[test]
