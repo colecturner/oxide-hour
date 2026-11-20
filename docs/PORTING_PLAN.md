@@ -1379,7 +1379,10 @@ Projected decals sample only their top mip, a texture no file gives is retail's
 `MissingTexture` and the window presents opaque. The skirmish AI's group ground
 path search checks its goal line cell by cell as retail does (identical results; on
 the twilight FFA8 replay the worst logic frame is 31 ms and none passes 33 ms).
-The tag is made by the maintainer by hand.
+The supervisor tags it as v1.0.0 once its programs are built and checked. Gate: 3,563 release tests
+pass (3,545 debug), the 10 corpus replays are unchanged, the matrix has 62 runs
+without a stop plus the known Hovercraft map error. The crafted sweep (200
+replays) is identical to the baseline.
 
 ## Dependency replacement inventory
 

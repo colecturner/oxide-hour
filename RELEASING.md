@@ -67,5 +67,8 @@ commit with the same toolchain and compare with `sha256sum -c SHA256SUMS`.
 A different Rust toolchain or dependency set (`Cargo.lock`) gives
 different bytes.
 
-Tags and GitHub releases are made by hand by the maintainer. The scripts
-never make them.
+The supervisor agent tags a release once its gate has passed and its programs
+are built and checked: an annotated tag `vX.Y.Z` on the released commit
+(`git tag -a v1.0.0 -m "Iron Dunes 1.0.0" <commit>`), pushed with
+`git push origin v1.0.0`. GitHub releases are made by hand by the maintainer,
+and the scripts never tag.
