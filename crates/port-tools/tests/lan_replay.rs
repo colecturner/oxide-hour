@@ -35,7 +35,7 @@ fn opt_in_install() -> Option<InstallPaths> {
 /// A fresh directory under the target's temporary directory.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "iron-dunes-{name}-{}-{}",
+        "oxide-hour-{name}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

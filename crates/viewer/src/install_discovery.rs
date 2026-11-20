@@ -114,7 +114,7 @@ pub fn missing_game_lines_for(
     if not_found {
         lines.push("ZERO HOUR 1.04 WAS NOT FOUND".to_owned());
         lines.push(String::new());
-        lines.push("Iron Dunes plays from your own copy of the game.".to_owned());
+        lines.push("Oxide Hour plays from your own copy of the game.".to_owned());
         lines.push("Install Command & Conquer Generals Zero Hour (Steam, or the".to_owned());
         lines.push("retail or EA release patched to 1.04), or set OXIDE_HOUR_INSTALL".to_owned());
         lines.push("to the folder that holds INIZH.big, then start again.".to_owned());
@@ -547,7 +547,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "iron-dunes-discovery-{name}-{}",
+            "oxide-hour-discovery-{name}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -653,9 +653,9 @@ mod tests {
             len: 1_500_000_000,
             at_least: Some(2_958_000_000),
         };
-        let lines = truncated_pack_lines(&truncated, Path::new("/d/iron-dunes.exe"));
+        let lines = truncated_pack_lines(&truncated, Path::new("/d/oxide-hour.exe"));
         assert_eq!(lines[0], "THIS PROGRAM'S GAME CONTENT IS INCOMPLETE");
-        assert!(lines.iter().any(|l| l.contains("/d/iron-dunes.exe")));
+        assert!(lines.iter().any(|l| l.contains("/d/oxide-hour.exe")));
         assert!(lines
             .iter()
             .any(|l| l.contains("1500000000 bytes") && l.contains("2958000000 bytes")));

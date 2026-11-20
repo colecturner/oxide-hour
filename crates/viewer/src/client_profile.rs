@@ -1,4 +1,4 @@
-// Iron Dunes client profiler: where the logic thread's client frame time
+// Oxide Hour client profiler: where the logic thread's client frame time
 // goes. Original Rust implementation, 2026. GPL v3 or later with
 // additional terms. See LICENSE.md.
 //! With `OXIDE_HOUR_CLIENT_PROFILE` set, the scene's step and draw time

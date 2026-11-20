@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 . "$(dirname "${BASH_SOURCE[0]}")/env_compat.sh"
-# Copyright 2026 Iron Dunes contributors. GPL v3 or later with additional
+# Copyright 2026 Oxide Hour contributors. GPL v3 or later with additional
 # terms; see LICENSE.md.
 #
 # save_roundtrip.sh BIN REPLAY OUTDIR F1 [F2 ...]

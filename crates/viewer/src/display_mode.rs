@@ -1,4 +1,4 @@
-// Iron Dunes display mode: fullscreen or windowed, remembered between runs.
+// Oxide Hour display mode: fullscreen or windowed, remembered between runs.
 // Original Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Retail Zero Hour runs fullscreen unless started with `-win`. The game
@@ -10,7 +10,7 @@
 //! 2. `OXIDE_HOUR_WINDOWED` (`1`/`yes`/`true` windowed, `0`/`no`/`false`
 //!    fullscreen);
 //! 3. the last choice made with Alt+Enter, kept as `Windowed` in the
-//!    port's own `IronDunes.ini` beside `Options.ini`.
+//!    port's own `OxideHour.ini` beside `Options.ini`.
 //!
 //! Scripted and fixed-size runs (`--size`, `--shell-script`,
 //! `--game-script`, the LAN autotest) always use a window.

@@ -70,8 +70,8 @@ pub struct Report<'a> {
 /// A report's text.
 pub fn report_text(r: &Report<'_>) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "Iron Dunes crash report");
-    let _ = writeln!(s, "version: iron-dunes {}", r.version);
+    let _ = writeln!(s, "Oxide Hour crash report");
+    let _ = writeln!(s, "version: oxide-hour {}", r.version);
     let _ = writeln!(s, "build: {}", r.build);
     let _ = writeln!(
         s,
@@ -156,7 +156,7 @@ pub fn install(version: &'static str) {
         match write_report(version, info) {
             Some(path) => {
                 eprintln!(
-                    "Iron Dunes crashed. A crash report was written to {}; please send it \
+                    "Oxide Hour crashed. A crash report was written to {}; please send it \
                      with a few words on what you were doing.",
                     path.display()
                 );
@@ -165,7 +165,7 @@ pub fn install(version: &'static str) {
                 }
             }
             None => eprintln!(
-                "Iron Dunes crashed, and its crash report could not be written to {}.",
+                "Oxide Hour crashed, and its crash report could not be written to {}.",
                 report_dir().display()
             ),
         }
@@ -178,8 +178,8 @@ pub fn install(version: &'static str) {
 /// where the game's replay is kept, the other thing worth sending.
 pub fn stop_report_text(r: &Report<'_>, frame: u32, replay: &Path) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "Iron Dunes stop report");
-    let _ = writeln!(s, "version: iron-dunes {}", r.version);
+    let _ = writeln!(s, "Oxide Hour stop report");
+    let _ = writeln!(s, "version: oxide-hour {}", r.version);
     let _ = writeln!(s, "build: {}", r.build);
     let _ = writeln!(
         s,
@@ -294,11 +294,11 @@ mod tests {
 
     #[test]
     fn a_report_names_the_build_the_panic_and_the_settings() {
-        let args = vec!["iron-dunes".to_owned(), "play".to_owned()];
+        let args = vec!["oxide-hour".to_owned(), "play".to_owned()];
         let settings = vec![("OXIDE_HOUR_PROFILE".to_owned(), "stock".to_owned())];
         let text = report_text(&Report {
             version: "0.1.0+abc",
-            build: "iron-dunes 0.1.0 abc sim1 simsrc-0",
+            build: "oxide-hour 0.1.0 abc sim1 simsrc-0",
             time: "2026-11-18 07:06:40",
             thread: "logic",
             message: "index out of bounds",
@@ -307,9 +307,9 @@ mod tests {
             settings: &settings,
             backtrace: "0: main",
         });
-        assert!(text.contains("version: iron-dunes 0.1.0+abc\n"), "{text}");
-        assert!(text.contains("build: iron-dunes 0.1.0 abc sim1 simsrc-0\n"));
-        assert!(text.contains("command line: iron-dunes play\n"));
+        assert!(text.contains("version: oxide-hour 0.1.0+abc\n"), "{text}");
+        assert!(text.contains("build: oxide-hour 0.1.0 abc sim1 simsrc-0\n"));
+        assert!(text.contains("command line: oxide-hour play\n"));
         assert!(text.contains("OXIDE_HOUR_PROFILE=stock\n"));
         assert!(text.contains(
             "thread 'logic' panicked at crates/logic/src/x.rs:1:2:\nindex out of bounds\n"
@@ -319,11 +319,11 @@ mod tests {
 
     #[test]
     fn a_stop_report_names_the_build_the_frame_the_error_and_the_replay() {
-        let args = vec!["iron-dunes".to_owned()];
+        let args = vec!["oxide-hour".to_owned()];
         let text = stop_report_text(
             &Report {
                 version: "1.0.0+abc",
-                build: "iron-dunes 1.0.0 abc sim1 simsrc-0",
+                build: "oxide-hour 1.0.0 abc sim1 simsrc-0",
                 time: "2026-11-20 07:06:40",
                 thread: "logic",
                 message: "error: X's update is not ported",
@@ -335,7 +335,7 @@ mod tests {
             1234,
             Path::new("cfg/Replays/LastReplay.rep"),
         );
-        assert!(text.starts_with("Iron Dunes stop report\nversion: iron-dunes 1.0.0+abc\n"));
+        assert!(text.starts_with("Oxide Hour stop report\nversion: oxide-hour 1.0.0+abc\n"));
         assert!(text
             .contains("the game logic stopped at frame 1234:\nerror: X's update is not ported\n"));
         assert!(text.contains("cfg/Replays/LastReplay.rep"), "{text}");

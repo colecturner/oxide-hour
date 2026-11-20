@@ -62,7 +62,7 @@ if full toolchain replacement becomes part of the intended scope.
 
 ## Current state: 1.0.0 released, cleanup next
 
-Iron Dunes 1.0.0 is released (tag `v1.0.0`, commit 29708ccd; see
+Oxide Hour 1.0.0 is released (tag `v1.0.0`, commit 29708ccd; see
 [RELEASE_NOTES.md](RELEASE_NOTES.md)). It plays skirmish, campaign, General's
 Challenge and LAN games of up to eight players, stock and ShockWave, from an
 owned Zero Hour 1.04 installation.
@@ -95,7 +95,7 @@ The evidence that the logic matches retail:
   port's frame against retail's by SSIM (most scenes 0.90-0.99).
 
 The LAN track kept the lockstep command stream and CRCs unchanged but
-replaced the timing for games where every player runs Iron Dunes (the
+replaced the timing for games where every player runs Oxide Hour (the
 Enhanced profile): fast disconnect handling and rejoin, run-ahead from
 measured round trips, a pacer that slows only the peer that is ahead, an
 opt-in mesh, and drawing at the display's rate. A game with a retail player

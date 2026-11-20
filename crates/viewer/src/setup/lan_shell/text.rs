@@ -265,14 +265,14 @@ pub(super) fn save_lan_name(name: &str) -> io::Result<()> {
 /// ours (`exe_crc` the build, `ini_crc` the game data).
 pub fn join_checksum_text(build: bool, content: bool) -> String {
     match (build, content) {
-        (true, false) => "Build mismatch: the host runs a different Iron Dunes build \
+        (true, false) => "Build mismatch: the host runs a different Oxide Hour build \
                           (its simulation source differs). Play with the same build."
             .to_owned(),
         (false, true) => "Content mismatch: the host's game data differs from yours \
                           (INI files, multiplayer scripts or mod archives). Use the same \
                           install and mod."
             .to_owned(),
-        (true, true) => "Build and content mismatch: the host runs a different Iron Dunes \
+        (true, true) => "Build and content mismatch: the host runs a different Oxide Hour \
                          build and different game data."
             .to_owned(),
         (false, false) => "The host refused your build or game data checksum.".to_owned(),

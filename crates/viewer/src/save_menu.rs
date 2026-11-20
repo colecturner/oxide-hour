@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn saves_list_newest_first_and_the_buttons_confirm() {
-        let dir = std::env::temp_dir().join(format!("iron-dunes-saves-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oxide-hour-saves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         write_save(&dir, "00000000.sav", "older", 5);

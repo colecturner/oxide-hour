@@ -249,7 +249,7 @@ impl App {
         setup.back_to_menu();
         self.setup = Some(setup);
         if let Some(window) = &self.window {
-            window.set_title("Iron Dunes - skirmish");
+            window.set_title("Oxide Hour - skirmish");
             window.request_redraw();
         }
         true

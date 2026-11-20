@@ -6,7 +6,7 @@ fn a_texture_no_file_gives_is_retails_missing_texture() {
     // `Begin_Load` fails, so `Apply_Missing_Texture` gives it
     // `MissingTexture`: half-transparent magenta, not untextured white
     // (a machine gun's `TracerCore.tga` lens flare draws with it).
-    let dir = std::env::temp_dir().join(format!("iron-dunes-missing-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("oxide-hour-missing-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("Art").join("Textures")).unwrap();
     let mut fs = oxide_hour_formats::vfs::FileSystem::open(&dir, None).unwrap();
     let mut library = ModelLibrary::new();

@@ -1,4 +1,4 @@
-# Playtesting Iron Dunes
+# Playtesting Oxide Hour
 
 A checklist for people trying a build, alone or together. Everything the
 automated checks cover (replay CRCs, screenshots, LAN soaks) has passed on
@@ -7,10 +7,10 @@ the build you are given; what is left is what only people notice.
 ## Before you start
 
 1. **Own the game.** Install Command & Conquer: Generals — Zero Hour and
-   patch it to 1.04 (the Steam release already is). Iron Dunes only reads
+   patch it to 1.04 (the Steam release already is). Oxide Hour only reads
    it and never writes into it.
 2. **Get the build.** Everyone in a game needs the *same* build. Check with
-   `iron-dunes-linux --version` (or `iron-dunes.exe --version`): the
+   `oxide-hour-linux --version` (or `oxide-hour.exe --version`): the
    version strings must be equal, and the files must match the
    `SHA256SUMS` you were given. The asset-free builds (`-nopack`) are the
    only ones that may be passed on. After copying a build (a full one is
@@ -48,13 +48,13 @@ the build you are given; what is left is what only people notice.
 
 ## A mixed game with retail Zero Hour
 
-Iron Dunes plays LAN games with the retail game (1.04, as Steam ships it).
+Oxide Hour plays LAN games with the retail game (1.04, as Steam ships it).
 This is tested automatically against a build with retail's simulation, but
 not yet against the retail exe itself, which needs Steam running. To try it:
 
-1. Machine A runs retail Zero Hour, machine B Iron Dunes, on one network,
-   with UDP 8086 and 8088 open on both (as for an Iron Dunes game).
-2. **Iron Dunes hosts:** B creates a game in Network's LAN lobby. A should
+1. Machine A runs retail Zero Hour, machine B Oxide Hour, on one network,
+   with UDP 8086 and 8088 open on both (as for an Oxide Hour game).
+2. **Oxide Hour hosts:** B creates a game in Network's LAN lobby. A should
    see it, join, and pick a side; B's console prints the join. Both accept
    and B starts. B's console says `lan: starting with the Retail profile,
    capabilities 0x0`.
@@ -65,7 +65,7 @@ not yet against the retail exe itself, which needs Steam running. To try it:
 5. Report as below with both players' replays: retail's are in
    `Documents\Command and Conquer Generals Zero Hour Data\Replays`
    (`LastReplay.rep`). A retail "Game has detected a mismatch" join failure
-   from an Iron Dunes host is a bug.
+   from an Oxide Hour host is a bug.
 
 ## What to report
 
@@ -79,8 +79,8 @@ Always send:
 - **Crash reports.** A crash writes `crash-<time>-<pid>.txt` (the build,
   the error and where it happened) and prints its path. They are in
   `crashes/` in the configuration directory:
-  - Linux: `~/.config/iron-dunes/crashes/` (or `$XDG_CONFIG_HOME/iron-dunes`)
-  - Windows: `%APPDATA%\iron-dunes\crashes\`
+  - Linux: `~/.config/oxide-hour/crashes/` (or `$XDG_CONFIG_HOME/oxide-hour`)
+  - Windows: `%APPDATA%\oxide-hour\crashes\`
 
   A game whose logic stops on something the port has not ported freezes
   with a red "THE GAME HAS STOPPED" banner. In a LAN game every player stops
@@ -94,7 +94,7 @@ Always send:
   ("DESYNC DETECTED AT FRAME N") is worth a report with every player's
   replay.
 - **The console output**, when you ran it from a terminal (redirect it:
-  `iron-dunes-linux 2> log.txt`).
+  `oxide-hour-linux 2> log.txt`).
 
 `OXIDE_HOUR_TEST_CRASH=1` makes the program crash on purpose, to check
 that reports are written where you expect.
@@ -103,5 +103,5 @@ that reports are written where you expect.
 
 Options (`Options.ini`), saved games (`Save/`), replays (`Replays/`) and
 crash reports (`crashes/`) all live in the configuration directory above;
-`OXIDE_HOUR_CONFIG_DIR` moves it. Deleting it resets Iron Dunes; your game
+`OXIDE_HOUR_CONFIG_DIR` moves it. Deleting it resets Oxide Hour; your game
 installation is never touched.

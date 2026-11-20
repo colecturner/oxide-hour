@@ -338,7 +338,7 @@ forkCL78.patch (27a04e29).
   fullscreen on the current monitor, rendering at its size. The choice is
   the first that applies of: `-win`/`--windowed` (exported as
   OXIDE_HOUR_WINDOWED), OXIDE_HOUR_WINDOWED, the `Windowed = Yes|No` line of
-  the port's `IronDunes.ini`. While fullscreen and focused the mouse is
+  the port's `OxideHour.ini`. While fullscreen and focused the mouse is
   confined to the window, as retail clips the cursor.
 - Scripted and fixed-size runs (`--size`, `--shell-script`, `--game-script`,
   autotests) always use a window. No logic change.

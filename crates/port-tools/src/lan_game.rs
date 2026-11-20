@@ -469,7 +469,7 @@ pub fn lan_checksums(paths: &InstallPaths) -> io::Result<(u32, u32)> {
     Ok((exe_crc, content_crc(&mut fs, ini_crc)?))
 }
 
-/// The string [`lan_checksums`]' `exe_crc` covers: `"iron-dunes <version>
+/// The string [`lan_checksums`]' `exe_crc` covers: `"oxide-hour <version>
 /// sim<SIM_PROTOCOL_VERSION> simsrc-<hash>"`, where the hash is
 /// `build.rs`'s `OXIDE_HOUR_SIM_SOURCE`, a hash of the source files of
 /// every crate the simulation is built from. A build of the same source

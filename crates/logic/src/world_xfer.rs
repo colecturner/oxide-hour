@@ -49,6 +49,7 @@ use oxide_hour_core::random::Random;
 use oxide_hour_core::xfer::{Xfer, XferMode};
 use std::io;
 
+// Save block names are wire names, kept from Iron Dunes for 1.0.0 compatibility.
 pub(crate) const SLAB_BLOCK: &[u8] = b"CHUNK_IronDunesSlab";
 pub(crate) const WORLD_BLOCK: &[u8] = b"CHUNK_IronDunesWorld";
 

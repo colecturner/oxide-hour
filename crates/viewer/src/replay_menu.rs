@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn an_empty_directory_lists_nothing_and_loads_nothing() {
-        let dir = std::env::temp_dir().join(format!("iron-dunes-replays-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oxide-hour-replays-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("broken.rep"), b"not a replay").unwrap();

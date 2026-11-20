@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn wav_round_trips_and_levels() {
-        let dir = std::env::temp_dir().join(format!("iron-dunes-wav-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oxide-hour-wav-{}", std::process::id()));
         let path = dir.join("t.wav");
         let mut samples = vec![0i16; OUTPUT_RATE as usize * 2];
         samples.extend(std::iter::repeat_n(16384i16, OUTPUT_RATE as usize * 2));

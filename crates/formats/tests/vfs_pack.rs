@@ -239,7 +239,7 @@ fn a_pack_appended_to_a_program_mounts_through_its_tail() {
     let mut joined = program.clone();
     joined.extend_from_slice(&pack);
     joined.extend_from_slice(&pack_tail(program.len() as u64));
-    let exe = root.join("iron-dunes");
+    let exe = root.join("oxide-hour");
     fs::write(&exe, &joined).unwrap();
     assert_eq!(
         find_pack_start(&mut fs::File::open(&exe).unwrap()).unwrap(),

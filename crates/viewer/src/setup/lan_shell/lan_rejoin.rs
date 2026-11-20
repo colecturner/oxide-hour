@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The first line of a record.
+// A file-format name, kept from Iron Dunes for 1.0.0 compatibility: the copied user folder holds
+// 1.0.0 rejoin files.
 const HEADER: &str = "iron-dunes-lan-rejoin 1";
 /// How long after its last `alive` a record is offered: the survivor's
 /// `NetworkPlayerTimeoutTime` (60 s) and the relaunch's margin.
@@ -346,7 +348,7 @@ mod tests {
 
     #[test]
     fn a_record_saves_and_loads() {
-        let dir = std::env::temp_dir().join(format!("iron-dunes-rejoin-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oxide-hour-rejoin-{}", std::process::id()));
         let path = dir.join("sub").join("LanRejoin.txt");
         let record = RejoinRecord::new(&start(), 42);
         record.save(&path).expect("saved");

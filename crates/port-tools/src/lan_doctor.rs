@@ -36,6 +36,7 @@ use oxide_hour_net::transport::NETWORK_BASE_PORT_NUMBER;
 pub const DOCTOR_NAME: &str = "LANDoctor";
 
 /// What the probe datagram carries, so our own copy is told apart.
+// A wire name, kept from Iron Dunes for 1.0.0 compatibility: lan-doctor answers 1.0.0 probes.
 const PROBE_MAGIC: &[u8] = b"IronDunesLanDoctor";
 
 /// The knobs of [`run`].
@@ -291,7 +292,7 @@ fn bind_line(report: &mut Report, what: &str, port: u16) {
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => report.push(
             Level::Fail,
             format!(
-                "UDP {port} ({what}) is in use: another Iron Dunes viewer, the game, or \
+                "UDP {port} ({what}) is in use: another Oxide Hour viewer, the game, or \
                  another program holds it; close it first"
             ),
         ),
@@ -423,7 +424,7 @@ pub fn firewall_hint(lobby_port: u16, game_port: u16) -> Vec<String> {
             "Windows Defender Firewall may ask the first time whether to allow \
              oxide-hour-viewer: allow it on Private networks (and set this network to \
              Private). If it never asked or you said no, in an administrator prompt: netsh \
-             advfirewall firewall add rule name=\"Iron Dunes LAN\" dir=in action=allow \
+             advfirewall firewall add rule name=\"Oxide Hour LAN\" dir=in action=allow \
              protocol=UDP localport={lobby_port},{game_port}"
         ));
     } else if cfg!(target_os = "linux") {
@@ -541,7 +542,7 @@ pub fn run(options: &DoctorOptions) -> Report {
                 Ok(peers) if peers.is_empty() => report.push(
                     Level::Warn,
                     format!(
-                        "no other Iron Dunes or Zero Hour lobby answered within {:.0} s; if \
+                        "no other Oxide Hour or Zero Hour lobby answered within {:.0} s; if \
                          one is open on the LAN, broadcast between the machines is blocked \
                          (firewall, Wi-Fi isolation or another subnet)",
                         options.listen.as_secs_f64()

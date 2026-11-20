@@ -1,4 +1,4 @@
-// Iron Dunes content pack: one file holding a resolved game profile.
+// Oxide Hour content pack: one file holding a resolved game profile.
 // Original Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The content pack (`IDPK`): every archive a profile mounts, in mount

@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
 
+// A file-format name, kept from Iron Dunes for 1.0.0 compatibility: desync-diff reads 1.0.0 reports.
 const MAGIC: &str = "iron-dunes desync report 1";
 
 /// One player's CRC in the failed validation.

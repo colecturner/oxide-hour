@@ -52,6 +52,7 @@ pub const TACTICAL_VIEW_BLOCK_STRING: &[u8] = b"CHUNK_TacticalView";
 /// `CHUNK_SidesList`, the logic's block `CHUNK_TacticalView` follows.
 const SIDES_LIST_BLOCK_STRING: &[u8] = b"CHUNK_SidesList";
 /// An older port save's journal block, after retail's.
+// Save block names are wire names, kept from Iron Dunes for 1.0.0 compatibility.
 pub const JOURNAL_BLOCK: &[u8] = b"CHUNK_IronDunesJournal";
 /// The port's block with the client's description of the game's start.
 pub const START_BLOCK: &[u8] = b"CHUNK_IronDunesStart";

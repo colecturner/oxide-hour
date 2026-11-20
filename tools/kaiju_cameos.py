@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Iron Dunes: composes the secret unit's portrait and button cameos.
+# Oxide Hour: composes the secret unit's portrait and button cameos.
 # Original work, 2026. GPL v3 or later with additional terms. See LICENSE.md.
 #
 # Not in retail. Input: the Blender renders made by

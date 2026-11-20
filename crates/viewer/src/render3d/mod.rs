@@ -279,7 +279,7 @@ mod tests {
         // in view from the start. The renderer outlives both, as the
         // window's does.
         use crate::models::ModelLibrary;
-        let dir = std::env::temp_dir().join(format!("iron-dunes-two-games-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oxide-hour-two-games-{}", std::process::id()));
         let textures_dir = dir.join("Art").join("Textures");
         std::fs::create_dir_all(&textures_dir).unwrap();
         // One pixel each, BGRA: the explosion white, the shadow grey.

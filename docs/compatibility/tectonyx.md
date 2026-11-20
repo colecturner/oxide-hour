@@ -1,7 +1,7 @@
 # Port-only: Tectonyx
 
 The secret unit Tectonyx. It has no retail counterpart and needs every player
-on Iron Dunes.
+on Oxide Hour.
 
 Part of the [compatibility notes](../COMPATIBILITY.md). Notes keep their
 numbers; cite them as "note NNN".

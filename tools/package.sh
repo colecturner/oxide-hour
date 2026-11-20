@@ -8,13 +8,13 @@
 # Writes (all under target/, never committable, since a pack holds the
 # game's own assets):
 #   target/packs/<profile>.idpk                    the content pack
-#   target/dist/iron-dunes-<version>-linux         viewer + pack
-#   target/dist/iron-dunes-<version>-windows.exe   viewer.exe + pack
+#   target/dist/oxide-hour-<version>-linux         viewer + pack
+#   target/dist/oxide-hour-<version>-windows.exe   viewer.exe + pack
 #                                                  (x86_64-pc-windows-gnu)
 #   target/dist/SHA256SUMS                         of the files above
-#   target/dist/iron-dunes-linux, iron-dunes.exe   links to the newest pair
+#   target/dist/oxide-hour-linux, oxide-hour.exe   links to the newest pair
 #
-# --no-pack writes iron-dunes-<version>-{linux,windows.exe}-nopack instead:
+# --no-pack writes oxide-hour-<version>-{linux,windows.exe}-nopack instead:
 # the viewer alone, holding none of the game's files, which finds an owned
 # installation (OXIDE_HOUR_INSTALL, else the Steam libraries or, on Windows,
 # the retail installer's registry key). Only these can be given to others.
@@ -103,7 +103,7 @@ echo "== version $VERSION"
 # survive; RUSTFLAGS would split them. The Windows link also leaves out the
 # PE header's link time (lld's --no-insert-timestamp).
 US=$'\x1f'
-REMAP="--remap-path-prefix=$ROOT=/iron-dunes"
+REMAP="--remap-path-prefix=$ROOT=/oxide-hour"
 REMAP+="$US--remap-path-prefix=$CARGO_TARGET_DIR=/target"
 REMAP+="$US--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 REMAP+="$US--remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
@@ -123,14 +123,14 @@ if [ $WINDOWS = 1 ]; then
     cargo build --release --target x86_64-pc-windows-gnu -p oxide-hour-viewer
 fi
 
-LINUX_OUT=$DIST/iron-dunes-$VERSION-linux
-WINDOWS_OUT=$DIST/iron-dunes-$VERSION-windows.exe
+LINUX_OUT=$DIST/oxide-hour-$VERSION-linux
+WINDOWS_OUT=$DIST/oxide-hour-$VERSION-windows.exe
 VIEWER_LINUX=$CARGO_TARGET_DIR/release/oxide-hour-viewer
 VIEWER_WINDOWS=$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/oxide-hour-viewer.exe
 if [ $NOPACK = 1 ]; then
   echo "== asset-free programs"
   LINUX_OUT+=-nopack
-  WINDOWS_OUT=$DIST/iron-dunes-$VERSION-windows-nopack.exe
+  WINDOWS_OUT=$DIST/oxide-hour-$VERSION-windows-nopack.exe
   cp "$VIEWER_LINUX" "$LINUX_OUT"
   [ $WINDOWS = 1 ] && cp "$VIEWER_WINDOWS" "$WINDOWS_OUT"
 else
@@ -143,13 +143,13 @@ else
   fi
   echo "== packages"
   "$TOOLS" embed-pack "$VIEWER_LINUX" "$PACK" "$LINUX_OUT"
-  ln -sfn "$(basename "$LINUX_OUT")" "$DIST/iron-dunes-linux"
+  ln -sfn "$(basename "$LINUX_OUT")" "$DIST/oxide-hour-linux"
   if [ $WINDOWS = 1 ]; then
     "$TOOLS" embed-pack "$VIEWER_WINDOWS" "$PACK" "$WINDOWS_OUT"
-    ln -sfn "$(basename "$WINDOWS_OUT")" "$DIST/iron-dunes.exe"
+    ln -sfn "$(basename "$WINDOWS_OUT")" "$DIST/oxide-hour.exe"
   fi
 fi
 # The checksums of every versioned file in the directory, newest included.
-( cd "$DIST" && find . -maxdepth 1 -type f -name 'iron-dunes-*' -printf '%f\n' | sort \
+( cd "$DIST" && find . -maxdepth 1 -type f -name 'oxide-hour-*' -printf '%f\n' | sort \
     | xargs -r sha256sum > SHA256SUMS )
 ls -l "$DIST"

@@ -1,4 +1,4 @@
-# Playing Iron Dunes
+# Playing Oxide Hour
 
 How to start the game, its command-line options, its controls, ShockWave and
 LAN play. [TESTING.md](TESTING.md) is the shorter checklist for playtesters,
@@ -122,7 +122,7 @@ from.
 
 ## Playing ShockWave
 
-Iron Dunes can run the ShockWave 1.2 data mod for Zero Hour 1.04, read in
+Oxide Hour can run the ShockWave 1.2 data mod for Zero Hour 1.04, read in
 place: it never copies, renames or writes anything in either installation.
 You need your own installed copy of ShockWave 1.2, which is not included.
 Point the viewer at its directory:
@@ -145,7 +145,7 @@ Where ShockWave is at hand (`OXIDE_HOUR_MOD_DIR` on a ShockWave directory next
 to `OXIDE_HOUR_INSTALL`, or a pack with both views) the main menu's Options
 screen shows a `Mod: Stock` or `Mod: ShockWave` button (the keyboard options
 slot); clicking it flips the pick, and accepting the options saves it as
-`Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts the viewer
+`Mod = ...` in `OxideHour.ini` beside `Options.ini` and restarts the viewer
 with it (Back drops the pick). `play` applies the saved choice at startup unless
 `--profile`, `--mod-dir`, `OXIDE_HOUR_PROFILE` or `OXIDE_HOUR_PACK` name a
 profile.
@@ -159,17 +159,17 @@ viewer on the same network. The lobby listens on UDP 8086, so allow it through
 the firewall. [Playing with a friend](#playing-with-a-friend) walks through a
 game on a home network.
 
-**Who can join.** The host refuses an Iron Dunes joiner whose build or INI
+**Who can join.** The host refuses an Oxide Hour joiner whose build or INI
 checksum differs. The build checksum covers the network code as well as the
-simulation, so two different Iron Dunes builds never meet in a game. A retail
+simulation, so two different Oxide Hour builds never meet in a game. A retail
 1.04 joiner, whose checksums are retail's own, is let in, as a retail host
 would. Mixed games with the retail executable are tested headless in both
 directions by `tools/lan_retail_mixed.sh`; [TESTING.md](TESTING.md) describes a
 two-machine game with it.
 
-**Network profiles.** When every player runs Iron Dunes the game uses the
+**Network profiles.** When every player runs Oxide Hour the game uses the
 Enhanced network profile; otherwise it uses retail's. No flag is needed: each
-Iron Dunes viewer advertises what it supports in spare bytes of its lobby
+Oxide Hour viewer advertises what it supports in spare bytes of its lobby
 messages, which retail never reads. The host starts the game with what every
 player shares, so one player who advertises nothing (a retail game) makes the
 whole game retail's. Enhanced never changes the game's commands or
@@ -214,7 +214,7 @@ that their CRC histories match; it is also the `lan_two_peer` test.
 
 Two players on one home network, each on Linux or Windows, in any mix.
 
-1. **Get the same build.** Both players need the same Iron Dunes build: the
+1. **Get the same build.** Both players need the same Oxide Hour build: the
    host refuses a joiner whose simulation source differs. Build it once and
    copy the executables to the other machine, or build the same commit on
    both.
@@ -242,7 +242,7 @@ Two players on one home network, each on Linux or Windows, in any mix.
    ```
 
    A joiner the host refuses sees the reason in the lobby, for example
-   "Build mismatch: the host runs a different Iron Dunes build (its
+   "Build mismatch: the host runs a different Oxide Hour build (its
    simulation source differs). Play with the same build." or "Content
    mismatch: the host's game data differs from yours (INI files,
    multiplayer scripts or mod archives). Use the same install and mod."
@@ -252,7 +252,7 @@ Two players on one home network, each on Linux or Windows, in any mix.
      Firewall may ask whether to allow it. Allow it on Private networks, and
      make sure the home network is set to Private. If it never asked, run this
      in an administrator prompt: `netsh advfirewall firewall add rule
-     name="Iron Dunes LAN" dir=in action=allow protocol=UDP
+     name="Oxide Hour LAN" dir=in action=allow protocol=UDP
      localport=8086,8088`
    - Linux with firewalld:
      `sudo firewall-cmd --add-port=8086/udp --add-port=8088/udp` (add
@@ -282,9 +282,11 @@ Two players on one home network, each on Linux or Windows, in any mix.
 
 The viewer remembers the name, the last Direct Connect addresses, your
 faction and colour, and the host's map, cash, superweapon limit and computer
-players in `Network.ini`, beside `Options.ini`. That is `~/.config/iron-dunes`
-on Linux and `%APPDATA%\iron-dunes` on Windows; `OXIDE_HOUR_CONFIG_DIR`
-overrides the location. Command-line flags win over saved values.
+players in `Network.ini`, beside `Options.ini`. That is `~/.config/oxide-hour`
+on Linux and `%APPDATA%\oxide-hour` on Windows; `OXIDE_HOUR_CONFIG_DIR`
+overrides the location. Command-line flags win over saved values. Up to
+1.0.0 the folder was `iron-dunes`; the first start of a later build copies it
+to `oxide-hour` and leaves the old one as it was.
 
 In the lobby, `/profile retail` makes this viewer offer only retail's
 network profile (no rejoin), and `/profile enhanced` switches back. Both

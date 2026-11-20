@@ -1,4 +1,4 @@
-# Iron Dunes: renders the secret unit's cameo sources. Original work, 2026.
+# Oxide Hour: renders the secret unit's cameo sources. Original work, 2026.
 # GPL v3 or later with additional terms. See LICENSE.md.
 #
 # Renders Tectonyx's cameos from assets/kaiju/tectonyx.blend (run headless:

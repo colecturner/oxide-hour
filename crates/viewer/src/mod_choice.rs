@@ -1,11 +1,11 @@
-// Iron Dunes mod choice: Stock or ShockWave, remembered between runs.
+// Oxide Hour mod choice: Stock or ShockWave, remembered between runs.
 // Original Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The main menu's mod choice. Where ShockWave content is at hand (a
 //! ShockWave directory named by `OXIDE_HOUR_MOD_DIR` next to an
 //! installation, or a content pack holding both the stock game and the mod)
 //! the player picks Stock or ShockWave. The choice is kept in
-//! `IronDunes.ini` beside `Options.ini` (a key of this port's own, which the
+//! `OxideHour.ini` beside `Options.ini` (a key of this port's own, which the
 //! original game never reads) and applied at startup when nothing names a
 //! profile: `--profile`, `--mod-dir`, `OXIDE_HOUR_PROFILE` and
 //! `OXIDE_HOUR_PACK` always win.
@@ -110,7 +110,7 @@ pub fn plan(explicit: bool, source: &Source, remembered: Option<Choice>) -> Deci
     }
 }
 
-/// `IronDunes.ini` under the user's configuration directory.
+/// `OxideHour.ini` under the user's configuration directory.
 pub fn config_path() -> Option<PathBuf> {
     Some(crate::menus::options_path()?.with_file_name(CONFIG_FILE))
 }
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn config_file_is_written_and_read() {
-        let dir = std::env::temp_dir().join(format!("iron-dunes-modchoice-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("oxide-hour-modchoice-{}", std::process::id()));
         let path = dir.join("nested").join(CONFIG_FILE);
         assert_eq!(read_remembered(&path), None);
         write_remembered(&path, Choice::Stock).unwrap();

@@ -13,8 +13,8 @@
 //! The options menu sets the music, sound effect and voice volumes and the
 //! scroll speed; its other controls (display, network, mouse) are greyed.
 //! Accept writes them as retail does to `Options.ini`, here under the user's
-//! configuration directory (`$XDG_CONFIG_HOME/iron-dunes`, else
-//! `~/.config/iron-dunes`; `OXIDE_HOUR_CONFIG_DIR` overrides it), never the
+//! configuration directory (`$XDG_CONFIG_HOME/oxide-hour`, else
+//! `~/.config/oxide-hour`; `OXIDE_HOUR_CONFIG_DIR` overrides it), never the
 //! game's install. The quit menu's save and load opens
 //! `PopupSaveLoad.wnd` ([`crate::save_menu`]) when the game can be saved;
 //! surrender is the network games' and does not arise.
@@ -880,7 +880,7 @@ impl Menus {
             }
         }
         if let Some(s) = o.state_of("LabelVersion") {
-            s.text = Some(format!("Iron Dunes {}", env!("CARGO_PKG_VERSION")));
+            s.text = Some(format!("Oxide Hour {}", env!("CARGO_PKG_VERSION")));
         }
         o.open = None;
         self.detail_at_open = detail;

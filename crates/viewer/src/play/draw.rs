@@ -12,7 +12,7 @@ impl App {
         let paused = lock(&self.shared.control).paused;
         let seconds = latest.frame / 30;
         let title = format!(
-            "Iron Dunes - skirmish - {}:{:02} - {} selected{}{}{}",
+            "Oxide Hour - skirmish - {}:{:02} - {} selected{}{}{}",
             seconds / 60,
             seconds % 60,
             latest.selected.len(),

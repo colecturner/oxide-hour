@@ -34,7 +34,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attributes = Window::default_attributes()
-            .with_title("Iron Dunes - skirmish")
+            .with_title("Oxide Hour - skirmish")
             .with_inner_size(
                 crate::setup::lan_shell::lan_auto::window_size()
                     .map_or(LogicalSize::new(1280.0, 800.0), |(w, h)| {

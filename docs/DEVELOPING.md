@@ -1,4 +1,4 @@
-# Developing Iron Dunes
+# Developing Oxide Hour
 
 How to build, test and check the port, and how to chase a difference from
 retail. Start with [the README](../README.md) for what the project is and
@@ -263,9 +263,9 @@ assets: keep it out of version control like the installation; its archives are
 named below their roots, so it holds no path of the machine that made it.
 `tools/package.sh` does all of this in one go: the release viewer for Linux
 and Windows, the pack of the installation plus `assets/shockwave`, and
-`target/dist/iron-dunes-<version>-linux` and `-windows.exe`, each the viewer
-with the pack appended, plus `SHA256SUMS`. (`iron-dunes-linux` and
-`iron-dunes.exe` link to the newest pair.) The version is the workspace
+`target/dist/oxide-hour-<version>-linux` and `-windows.exe`, each the viewer
+with the pack appended, plus `SHA256SUMS`. (`oxide-hour-linux` and
+`oxide-hour.exe` link to the newest pair.) The version is the workspace
 version and the commit, and the programs print it for `--version`. The builds
 are reproducible. `--no-pack` builds the asset-free programs that may be
 shared: with no `OXIDE_HOUR_INSTALL` they find an owned installation in the

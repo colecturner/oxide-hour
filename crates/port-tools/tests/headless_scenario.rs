@@ -43,7 +43,7 @@ fn scratch(name: &str) -> io::Result<PathBuf> {
         .unwrap()
         .as_nanos();
     let dir =
-        std::env::temp_dir().join(format!("iron-dunes-{name}-{}-{unique}", std::process::id()));
+        std::env::temp_dir().join(format!("oxide-hour-{name}-{}-{unique}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -156,7 +156,7 @@ fn a_missing_map_is_not_found_and_defaults_are_stable() -> io::Result<()> {
         .unwrap()
         .as_nanos();
     let empty = std::env::temp_dir().join(format!(
-        "iron-dunes-empty-install-{}-{unique}",
+        "oxide-hour-empty-install-{}-{unique}",
         std::process::id()
     ));
     std::fs::create_dir_all(&empty)?;

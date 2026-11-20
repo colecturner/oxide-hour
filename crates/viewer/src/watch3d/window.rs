@@ -211,7 +211,7 @@ impl App {
         self.title = Some((self.frame, speed, paused));
         let seconds = self.frame / 30;
         window.set_title(&format!(
-            "Iron Dunes 3D viewer - frame {} ({}:{:02}) - {speed}x{}",
+            "Oxide Hour 3D viewer - frame {} ({}:{:02}) - {speed}x{}",
             self.frame,
             seconds / 60,
             seconds % 60,
@@ -382,7 +382,7 @@ impl ApplicationHandler for App {
             return;
         }
         let mut attributes = Window::default_attributes()
-            .with_title("Iron Dunes 3D viewer")
+            .with_title("Oxide Hour 3D viewer")
             .with_inner_size(LogicalSize::new(1280.0, 800.0));
         if let Some([w, h]) = self.size {
             attributes = attributes

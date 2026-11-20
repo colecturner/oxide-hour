@@ -35,6 +35,8 @@ use std::io;
 /// is sent, recorded and culled from playback input as any order. Retail
 /// numbers its orders up to 1098 and its debug messages from
 /// `MSG_BEGIN_DEBUG_NETWORK_MESSAGES` (1900); nothing uses 1990.
+// The name is kept from Iron Dunes for 1.0.0 compatibility (notes and replays name it); the
+// value is what travels.
 pub const MSG_IRONDUNES_SUMMON_KAIJU: i32 = 1990;
 
 /// The unit's template name.

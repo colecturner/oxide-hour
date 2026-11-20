@@ -17,8 +17,8 @@ Windows, built by `tools/package.sh` from one commit.
    tools/package.sh --no-pack
    ```
 
-   This writes `target/dist/iron-dunes-<version>-linux-nopack`,
-   `target/dist/iron-dunes-<version>-windows-nopack.exe` and
+   This writes `target/dist/oxide-hour-<version>-linux-nopack`,
+   `target/dist/oxide-hour-<version>-windows-nopack.exe` and
    `target/dist/SHA256SUMS`. The version is the workspace version and the
    commit (`1.0.0+3ac07271`), or `OXIDE_HOUR_VERSION` when set; each program
    prints it for `--version`. These programs hold none of the game's files.
@@ -30,14 +30,14 @@ Windows, built by `tools/package.sh` from one commit.
    found, the window says where they looked.
 4. For your own machines, `tools/package.sh` (no flag, with
    `OXIDE_HOUR_INSTALL` set) also packs the installation plus
-   `assets/shockwave` into each program (`iron-dunes-<version>-linux` and
+   `assets/shockwave` into each program (`oxide-hour-<version>-linux` and
    `-windows.exe`), so they run with no installation present. **Those hold
    the game's proprietary assets: never publish or share them.**
 5. Check the programs: `--version`, `context-test` on Linux, and the Windows
    program under Wine (`tools/windows/wine_env.sh`), with a headless
    screenshot run and one corpus replay whose CRCs match the Linux build's.
    `OXIDE_HOUR_TEST_CRASH=1` must write a crash report (`crashes/` in the
-   configuration directory: `~/.config/iron-dunes`, or `%APPDATA%\iron-dunes`
+   configuration directory: `~/.config/oxide-hour`, or `%APPDATA%\oxide-hour`
    on Windows) and print its path.
 6. Record the version and the `SHA256SUMS` lines in the release notes
    ([docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md)).
@@ -69,6 +69,6 @@ different bytes.
 
 The supervisor agent tags a release once its gate has passed and its programs
 are built and checked: an annotated tag `vX.Y.Z` on the released commit
-(`git tag -a v1.0.0 -m "Iron Dunes 1.0.0" <commit>`), pushed with
+(`git tag -a v1.0.0 -m "Oxide Hour 1.0.0" <commit>`), pushed with
 `git push origin v1.0.0`. GitHub releases are made by hand by the maintainer,
 and the scripts never tag.

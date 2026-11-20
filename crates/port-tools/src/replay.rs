@@ -1193,7 +1193,7 @@ SC=10000;O=N;S=HBot,1A000001,8088,TT,0,8,0,-1,1:CH,1,16,1,-1:X:X:X:X:X:X:;";
         debug.log("first".to_string());
         debug.log("second\nline".to_string());
         let dir = std::env::temp_dir().join(format!(
-            "iron-dunes-crc-dump-{}-{}",
+            "oxide-hour-crc-dump-{}-{}",
             std::process::id(),
             line!()
         ));

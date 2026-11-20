@@ -136,8 +136,8 @@ Usage:
 
   A crash writes a report (the release, the build, the panic and its
   backtrace) to crashes/ in the configuration directory
-  ($XDG_CONFIG_HOME/iron-dunes or ~/.config/iron-dunes; on Windows
-  %APPDATA%\\iron-dunes; OXIDE_HOUR_CONFIG_DIR overrides it) and says where;
+  ($XDG_CONFIG_HOME/oxide-hour or ~/.config/oxide-hour; on Windows
+  %APPDATA%\\oxide-hour; OXIDE_HOUR_CONFIG_DIR overrides it) and says where;
   OXIDE_HOUR_TEST_CRASH=1 crashes on purpose to check it.
 
   With no OXIDE_HOUR_INSTALL, a program holding no content pack (or run with
@@ -283,7 +283,7 @@ puts the local player's recorded selections on screen too, as the clicks
 that made them did (retail_screenshots.sh's SELECT_CLIENT=1).
 The game starts in borderless fullscreen on its monitor, as retail does,
 unless -win (or --windowed, or OXIDE_HOUR_WINDOWED=1) asks for a window;
-Alt+Enter switches between the two and the choice is kept in IronDunes.ini
+Alt+Enter switches between the two and the choice is kept in OxideHour.ini
 for the next start. Scripted and --size runs always use a window.
 The window redraws at the display's rate and blends the posed models
 between the last two logic frames (at most one frame behind the newest);
@@ -1059,7 +1059,7 @@ fn main() -> std::process::ExitCode {
         .as_deref()
         .is_some_and(|a| a == "--version" || a == "-V")
     {
-        println!("iron-dunes {VERSION}");
+        println!("oxide-hour {VERSION}");
         return std::process::ExitCode::SUCCESS;
     }
     if first
@@ -1069,7 +1069,7 @@ fn main() -> std::process::ExitCode {
         println!("{USAGE}");
         return std::process::ExitCode::SUCCESS;
     }
-    // The first start after the rename copies the Iron Dunes settings,
+    // The first start after the rename copies the Oxide Hour settings,
     // saves and replays to the Oxide Hour folder.
     if let Some(line) = oxide_hour_tools::user_data::migrate_from_iron_dunes() {
         eprintln!("{line}");

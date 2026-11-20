@@ -39,6 +39,10 @@ pub const FAILED: &str = "***FATAL*** String Manager failed to initilaize proper
 /// Not in retail: the port's own strings (its secret unit's name and
 /// commands), found after the game's tables and the map's, so a label the
 /// game defines is never shadowed. `&` marks a hotkey as in the game's.
+///
+/// The `IronDunes*` label names are kept from Iron Dunes for 1.0.0
+/// compatibility: the Tectonyx data (`crates/logic/assets/kaiju/Tectonyx.ini`,
+/// left byte-identical by the rename) refers to them.
 pub const PORT_STRINGS: &[(&str, &str)] = &[
     ("OBJECT:Tectonyx", "Tectonyx"),
     ("CONTROLBAR:IronDunesTectonyxBreath", "Atomic &Breath"),

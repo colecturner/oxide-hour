@@ -227,7 +227,7 @@ impl LanRecorder {
             player_disconnections: [false; MAX_SLOTS],
             replay_name: setup.replay_name.clone(),
             system_time: system_time(start_secs),
-            version_string: format!("Iron Dunes {}", env!("CARGO_PKG_VERSION"))
+            version_string: format!("Oxide Hour {}", env!("CARGO_PKG_VERSION"))
                 .encode_utf16()
                 .collect(),
             version_time_string: crate::lan_game::build_identity().encode_utf16().collect(),

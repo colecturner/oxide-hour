@@ -195,7 +195,7 @@ fn one_retail_peer_among_three_makes_the_game_retail() {
 
 #[test]
 fn the_game_plays_only_what_every_peer_shares() {
-    // An older Iron Dunes build without the mesh still plays Enhanced; the
+    // An older Oxide Hour build without the mesh still plays Enhanced; the
     // mesh bit drops out for everyone.
     let older = Capabilities(Capabilities::LOCAL.0 & !CAP_MESH);
     let caps = [Capabilities::LOCAL, older, Capabilities::LOCAL];

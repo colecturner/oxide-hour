@@ -104,7 +104,7 @@ impl Setup {
                 let profile = if retail {
                     format!("Network profile: Retail ({why}; no rejoin).")
                 } else {
-                    "Network profile: Enhanced with rejoin when every player runs Iron Dunes, \
+                    "Network profile: Enhanced with rejoin when every player runs Oxide Hour, \
                      else Retail (/profile retail changes it)."
                         .to_owned()
                 };
@@ -338,7 +338,7 @@ impl Setup {
             }
             profile_text(Capabilities(shared))
         } else if api.capabilities().has(CAP_ENHANCED_NET) {
-            "Network profile: Enhanced if the host's players all run Iron Dunes.".to_owned()
+            "Network profile: Enhanced if the host's players all run Oxide Hour.".to_owned()
         } else {
             profile_text(api.capabilities())
         };

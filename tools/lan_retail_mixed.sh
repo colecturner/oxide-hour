@@ -4,7 +4,7 @@
 # lan_retail_mixed.sh check OUTDIR
 #
 # A mixed LAN game, headless: the retail oracle (the rng build, retail 1.04's
-# simulation and lobby) and an Iron Dunes viewer on a private two-host
+# simulation and lobby) and an Oxide Hour viewer on a private two-host
 # network, in a user, network and mount namespace (`unshare -rnm`) with a
 # veth pair: retail on 10.66.0.1, the port on 10.66.0.2. Nothing reaches
 # the real network, the desktop or the game installation.

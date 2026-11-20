@@ -165,7 +165,7 @@ pub(super) fn debug_save_load_step(
     if f < at {
         return Ok(false);
     }
-    let file = std::env::temp_dir().join("iron-dunes-debug.sav");
+    let file = std::env::temp_dir().join("oxide-hour-debug.sav");
     let end = at + DEBUG_SAVE_LOAD_FRAMES;
     if !resumed {
         if f == at {

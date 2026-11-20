@@ -1,4 +1,4 @@
-// Iron Dunes frame profiler: a diagnostic of where a slow logic frame's
+// Oxide Hour frame profiler: a diagnostic of where a slow logic frame's
 // time goes. Original Rust implementation, 2026. GPL v3 or later with
 // additional terms. See LICENSE.md.
 //! With `OXIDE_HOUR_FRAME_PROFILE=MS` set, every logic frame that takes at

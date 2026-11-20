@@ -1,6 +1,6 @@
 # Compatibility notes
 
-Iron Dunes is a faithful port: the logic must reproduce retail Zero Hour 1.04
+Oxide Hour is a faithful port: the logic must reproduce retail Zero Hour 1.04
 frame for frame. These notes record what the port does where retail's
 behaviour is not obvious from the source, where the two pinned source trees
 disagree, and every deliberate departure. Read the topic file for the code you

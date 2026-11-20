@@ -1,12 +1,12 @@
-# Iron Dunes
+# Oxide Hour
 
 An unofficial Rust port of the engine for Command & Conquer: Generals — Zero
 Hour 1.04. It aims to reproduce the original game exactly: the same rules,
 the same timing and the same determinism, so its games stay in step with the
 retail executable frame for frame.
 
-Iron Dunes is a provisional name; the project is not endorsed or supported by
-EA. No game assets are included: Iron Dunes reads the data, read-only, from a
+Oxide Hour was called Iron Dunes up to 1.0.0. The project is not endorsed or
+supported by EA. No game assets are included: Oxide Hour reads the data, read-only, from a
 Zero Hour installation you own.
 
 ## Status: 1.0.0

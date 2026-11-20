@@ -1,5 +1,17 @@
 # Release notes
 
+## Unreleased
+
+- **Iron Dunes is now Oxide Hour.** The programs are `oxide-hour-*`, and the
+  settings are `OXIDE_HOUR_*` (the old `IRON_DUNES_*` names still work). On
+  the first start, the settings, saves and replays in the old `iron-dunes`
+  folder are copied to `oxide-hour`; the old folder is left as it was.
+  LAN games still need every player on the same build.
+- **Saves.** After loading a save, the score screen's Tactical Analysis tip
+  counted the game that was running before the load. A load now starts the
+  counts afresh, as in retail
+  ([note 535](compatibility/saves.md#note-535)).
+
 ## 1.0.0
 
 The first build for playing with friends: a Rust port of Command & Conquer:

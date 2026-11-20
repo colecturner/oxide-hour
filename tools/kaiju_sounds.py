@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Iron Dunes: synthesizes the secret unit's sounds. Original work, 2026.
+# Oxide Hour: synthesizes the secret unit's sounds. Original work, 2026.
 # GPL v3 or later with additional terms. See LICENSE.md.
 #
 # Not in retail. Every sound is made here from oscillators and noise (no

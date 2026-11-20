@@ -45,6 +45,8 @@ const GAME_LOGIC_BLOCK: &[u8] = b"CHUNK_GameLogic";
 const SCRIPT_ENGINE_BLOCK: &[u8] = b"CHUNK_ScriptEngine";
 const SIDES_LIST_BLOCK: &[u8] = b"CHUNK_SidesList";
 const PARTITION_BLOCK: &[u8] = b"CHUNK_Partition";
+// Save block names are wire names, kept from Iron Dunes for 1.0.0 compatibility: saves name
+// their blocks, so 1.0.0 saves load and 1.0.0 builds read ours.
 const OBJECTS_BLOCK: &[u8] = b"CHUNK_IronDunesObjects";
 const LOGIC_BLOCK: &[u8] = b"CHUNK_IronDunesLogic";
 const PLAYER_EXTRAS_BLOCK: &[u8] = b"CHUNK_IronDunesPlayers";

@@ -230,7 +230,7 @@ impl App {
         let seconds = frame / 30;
         let finished = lock(&self.shared.status).finished.is_some();
         graphics.window.set_title(&format!(
-            "Iron Dunes viewer - frame {frame} ({}:{:02}) - {speed}x{}{}",
+            "Oxide Hour viewer - frame {frame} ({}:{:02}) - {speed}x{}{}",
             seconds / 60,
             seconds % 60,
             if paused { " - paused" } else { "" },
@@ -354,7 +354,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attributes = Window::default_attributes()
-            .with_title("Iron Dunes viewer")
+            .with_title("Oxide Hour viewer")
             .with_inner_size(LogicalSize::new(1100.0, 1100.0));
         let made = (|| -> io::Result<Graphics> {
             let window = Rc::new(event_loop.create_window(attributes).map_err(other)?);
