@@ -533,6 +533,14 @@ fn xfer_player(
     } else {
         p.units_should_hunt = false;
     }
+    if !save {
+        // Retail loads a save into a new game: `startNewGame` runs
+        // `PlayerList::newGame` (`GameLogic.cpp:1492`) for a load too, so
+        // `Player::init` resets the academy stats, and `Player::xfer`
+        // never saves them. The port's load is in place, so it resets
+        // them here.
+        p.academy = crate::academy::AcademyStats::new(&p.base_side);
+    }
     Ok(tunnel)
 }
 

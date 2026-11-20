@@ -468,7 +468,29 @@ fn check_loaded(
         &without_objects(list),
     ));
     found.extend(difference("the teams", teams, &*frame.ctx.teams));
-    found.extend(difference("the players", players, &*frame.ctx.players));
+    // Retail does not save the academy stats: its load starts a new game,
+    // whose `Player::init` resets them. Each loaded player's must be the
+    // reset ones; the rest of the players must be the saved game's.
+    for p in &frame.ctx.players.players {
+        found.extend(difference(
+            &format!("player {}'s academy stats", p.index),
+            &iron_dunes_logic::academy::AcademyStats::new(&p.base_side),
+            &p.academy,
+        ));
+    }
+    let mut saved_players = players.clone();
+    for (was, now) in saved_players
+        .players
+        .iter_mut()
+        .zip(&frame.ctx.players.players)
+    {
+        was.academy = now.academy.clone();
+    }
+    found.extend(difference(
+        "the players",
+        &saved_players,
+        &*frame.ctx.players,
+    ));
     assert!(found.is_empty(), "{}", found.join("\n\n"));
 }
 

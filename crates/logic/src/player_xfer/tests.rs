@@ -315,8 +315,11 @@ fn a_player_round_trips_into_a_bare_player() {
     p.energy_production = 34;
     p.energy_consumption = 35;
     p.handicap = [[0.5, 0.6], [0.7, 0.8]];
+    // Retail does not save the academy stats; a load resets them.
+    p.academy.special_powers_used = 4;
+    p.academy.last_unit_built_frame = 2969;
 
-    let saved_players = players.clone();
+    let mut saved_players = players.clone();
     let saved_list_selections = list.selections.clone();
     let bytes = {
         let mut ctx = ctx(&data, &mut players, &mut teams, &mut keys, &mut random);
@@ -343,6 +346,9 @@ fn a_player_round_trips_into_a_bare_player() {
         load(&mut list, &mut ctx, &bytes);
         save(&mut list, &mut ctx)
     };
+    for p in saved_players.players.iter_mut().take(2) {
+        p.academy = crate::academy::AcademyStats::new(&p.base_side);
+    }
     assert_eq!(loaded, saved_players);
     assert_eq!(list.selections, saved_list_selections);
     assert_eq!(again, bytes, "the loaded players save the same");

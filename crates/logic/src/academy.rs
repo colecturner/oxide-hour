@@ -7,7 +7,8 @@
 //! analysis" list (`ScoreScreen.wnd:ListboxWarschoolAdvice`). Nothing in
 //! the logic reads it and `AcademyStats::crc` is empty
 //! (`reference/ea-AcademyStats.cpp:1111-1114`), so keeping it changes no
-//! logic state; `Player::xfer` does not save it.
+//! logic state. `Player::xfer` does not save it, and a load resets it, as
+//! retail's load starts a new game (`player_xfer`).
 //!
 //! The original's quirks are kept, as they decide which tips can come up:
 //! - `init`'s `findDozerCommandSet` writes a copy of its argument, so no
