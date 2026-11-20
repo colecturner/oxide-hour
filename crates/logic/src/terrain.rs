@@ -1155,8 +1155,8 @@ impl<'a> Terrain<'a> {
     }
 
     /// The height of the water area `getWaterHandle` finds for the point,
-    /// if any.
-    pub(crate) fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
+    /// if any (`isUnderwater`'s `waterZ`).
+    pub fn water_height(&self, x: f32, y: f32) -> io::Result<Option<f32>> {
         let point = [x + 0.5, y + 0.5].map(|v| fast_float2long_round(fast_float_floor(v)));
         let mut water_z = None;
         for (index, trigger) in self.polygon_triggers.iter().enumerate() {

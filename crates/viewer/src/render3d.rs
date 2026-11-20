@@ -965,6 +965,10 @@ pub struct Renderer {
     /// ground's (before the models), then the streaks' (after them).
     decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
     late_decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
+    /// The shoreline waves (`WaterTracksRenderSystem::flush`), drawn
+    /// after the water.
+    water_track_decals: Vec<Decal>,
+    water_track_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
     /// The shadow volumes' passes: the faces toward the camera counting
     /// up, then those away counting down; then the fill.
     volume_pipelines: [wgpu::RenderPipeline; 2],
@@ -2107,6 +2111,8 @@ impl Renderer {
             ribbons: Vec::new(),
             decal_draws: Vec::new(),
             late_decal_draws: Vec::new(),
+            water_track_decals: Vec::new(),
+            water_track_draws: Vec::new(),
             volume_pipelines,
             fill_pipeline,
             volumes,
@@ -2221,6 +2227,7 @@ impl Renderer {
     pub fn set_map(&mut self, mesh: &Mesh, atlas: &Atlas, water: &[[f32; 3]]) {
         self.standing_water = None;
         self.water_group = None;
+        self.water_track_decals.clear();
         let mut vertex_bytes = Vec::with_capacity(mesh.vertices.len() * VERTEX_BYTES);
         for v in &mesh.vertices {
             v.write(&mut vertex_bytes);
@@ -2768,6 +2775,12 @@ impl Renderer {
         self.streaks = streaks.to_vec();
     }
 
+    /// The shoreline waves' quads for the next draws
+    /// ([`crate::water_tracks`]).
+    pub fn set_water_tracks(&mut self, tracks: &[Decal]) {
+        self.water_track_decals = tracks.to_vec();
+    }
+
     /// The streak particle systems for the next draws
     /// ([`crate::streak_line`]).
     pub fn set_ribbons(&mut self, ribbons: &[crate::streak_line::Ribbon]) {
@@ -2882,8 +2895,11 @@ impl Renderer {
         let mut late = std::mem::take(&mut self.late_decal_draws);
         batch(&self.ground_decals, &mut ground);
         batch(&streak_decals, &mut late);
+        let mut waves = std::mem::take(&mut self.water_track_draws);
+        batch(&self.water_track_decals, &mut waves);
         self.decal_draws = ground;
         self.late_decal_draws = late;
+        self.water_track_draws = waves;
         let needed = u64::from(count);
         if needed > self.decal_capacity {
             self.decal_capacity = needed.next_power_of_two();
@@ -2901,6 +2917,7 @@ impl Renderer {
             .decal_draws
             .iter()
             .chain(&self.late_decal_draws)
+            .chain(&self.water_track_draws)
             .map(|d| d.1)
             .collect();
         for texture in textures {
@@ -3566,6 +3583,9 @@ impl Renderer {
                     pass.set_vertex_buffer(0, map.water_vertices.slice(..));
                     pass.draw(0..map.water_vertex_count, 0..1);
                 }
+                // `WaterRenderObjClass::Render` flushes the water tracks
+                // after the water.
+                self.draw_decals(&mut pass, &self.water_track_draws);
                 self.draw_models(&mut pass, &[Blend::Alpha]);
                 self.draw_models(&mut pass, &[Blend::Additive]);
                 self.draw_models(&mut pass, &[Blend::Screen]);

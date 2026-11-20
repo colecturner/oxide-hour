@@ -2872,6 +2872,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         // every frame).
         if crate::setup::lan_shell::take_resynced() {
             loaders.scene = PlayScene::new(&mut fs, &mut loaders.library);
+            loaders
+                .scene
+                .load_water_tracks(&mut fs, &mut loaders.library, frame.map_name);
             loaders.flashes.clear();
             loaders.was_selected.clear();
         }
@@ -2882,6 +2885,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             }
             let started = Instant::now();
             let map = build_map(frame, &mut fs, &mut loaders.library, camera);
+            loaders
+                .scene
+                .load_water_tracks(&mut fs, &mut loaders.library, frame.map_name);
             {
                 use iron_dunes_tools::load_progress::{stage, update};
                 // The terrain and the models it needs are the preload; the
@@ -8683,6 +8689,7 @@ impl ApplicationHandler for App {
                 }
                 renderer.set_ribbons(&drawn.ribbons);
                 renderer.set_decals(&drawn.decals, &drawn.streaks);
+                renderer.set_water_tracks(&drawn.water_tracks);
                 renderer.step_water();
                 renderer.set_shadows(&drawn.casters);
                 renderer.set_logic_frame(latest.frame);

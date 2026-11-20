@@ -143,6 +143,8 @@ struct DrawnFrame {
     decals: Vec<Decal>,
     casters: Vec<[f32; 3]>,
     streaks: Vec<Streak>,
+    /// The shoreline waves' quads.
+    water_tracks: Vec<Decal>,
     /// The construction percents and the floating text.
     labels: Vec<WorldLabel>,
     /// The living drawables' icons.
@@ -1147,6 +1149,7 @@ fn run_logic(
     };
     let mut looks = crate::stealth_look::StealthLooks::new();
     let mut trees = crate::trees::Trees::new();
+    let mut water_tracks = crate::water_tracks::WaterTracks::default();
     // The debris draws' `FXFinal`s, played with the trees' lists.
     let mut debris = crate::debris::DebrisDraws::new();
     let mut textures = VisualTextures::default();
@@ -1191,6 +1194,7 @@ fn run_logic(
             let mesh = build_mesh(map, &tiles);
             let atlas = tiles.atlas();
             let water = water_triangles(map, ctx);
+            water_tracks = load_water_tracks(&mut fs, &mut library, real_map.as_deref());
             let road_points = ctx
                 .art
                 .map(|art| art.borrow().road_points.clone())
@@ -1347,6 +1351,7 @@ fn run_logic(
             // Trees knocked down before the first frame shown stay down.
             trees.fx.clear();
             trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
+            water_tracks.step();
             due = Instant::now();
             return Ok(true);
         }
@@ -1358,6 +1363,7 @@ fn run_logic(
             effects.client_fx.append(&mut trees.fx);
             effects.update(list, ctx, &mut fs, &mut library, &animator);
             trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
+            water_tracks.step();
             times.animate += started.elapsed();
             due = Instant::now();
             return Ok(true);
@@ -1417,6 +1423,7 @@ fn run_logic(
         effects.update(list, ctx, &mut fs, &mut library, &animator);
         trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
         textures.load(list, ctx, &mut fs, &mut library);
+        water_tracks.step();
         times.effects += started.elapsed();
         times.frames += 1;
         times.particles += effects.particles.particle_count();
@@ -1443,6 +1450,7 @@ fn run_logic(
             if let Some(terrain) = ctx.terrain {
                 trees.shadows(terrain.height_map, &mut drawn.decals);
             }
+            drawn.water_tracks = water_track_quads(&mut water_tracks, ctx);
             drawn.labels.clear();
             construct_labels(list, &construct_format, |_| true, &mut drawn.labels);
             floating.labels(&mut drawn.labels);
@@ -2017,6 +2025,7 @@ impl ApplicationHandler for App {
             }
             renderer.set_ribbons(&drawn.ribbons);
             renderer.set_decals(&drawn.decals, &drawn.streaks);
+            renderer.set_water_tracks(&drawn.water_tracks);
             renderer.set_shadows(&drawn.casters);
             renderer.set_logic_frame(drawn.frame);
             renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
@@ -2283,6 +2292,57 @@ pub(crate) fn play_standing_water(
     )
 }
 
+/// `WaterRenderObjClass::load` (`WaterTracksRenderSystem::loadTracks`):
+/// the shoreline waves of the map's `.wak` file, none when `Water.ini`'s
+/// `TransparentWaterDepth` is 0 (`flush` draws nothing then).
+pub(crate) fn load_water_tracks(
+    fs: &mut FileSystem,
+    library: &mut ModelLibrary,
+    real_map: Option<&[u8]>,
+) -> crate::water_tracks::WaterTracks {
+    let mut data = iron_dunes_data::GameData::default();
+    for name in [
+        &b"Data\\INI\\Default\\Water.ini"[..],
+        b"Data\\INI\\Water.ini",
+    ] {
+        let mut bytes = Vec::new();
+        if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+            let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+        }
+    }
+    let depth = data
+        .water
+        .transparency
+        .as_ref()
+        .or(data.water.transparency_base.as_ref())
+        .map_or(crate::decals::WaterLook::default().transparent_depth, |t| {
+            t.transparent_water_depth
+        });
+    let Some(path) = real_map.and_then(crate::water_tracks::wak_path) else {
+        return Default::default();
+    };
+    let mut bytes = Vec::new();
+    if depth == 0.0 || !matches!(fs.copy(&path, &mut bytes), Ok(Some(_))) {
+        return Default::default();
+    }
+    let texture = library.texture(fs, crate::water_tracks::WAVE_TEXTURE);
+    crate::water_tracks::WaterTracks::load(&bytes, texture)
+}
+
+/// The waves' quads at the water's height under each.
+fn water_track_quads(
+    tracks: &mut crate::water_tracks::WaterTracks,
+    ctx: &NewObjectContext<'_>,
+) -> Vec<Decal> {
+    tracks
+        .draw(|x, y| {
+            ctx.terrain
+                .and_then(|t| t.water_height(x, y).ok().flatten())
+        })
+        .into_iter()
+        .collect()
+}
+
 pub(crate) fn play_lights(map: &WorldHeightMap, fs: &mut FileSystem) -> ObjectLights {
     object_lights(map, &camera_defaults(fs).1.infantry_light_scale)
 }
@@ -2302,6 +2362,8 @@ pub(crate) struct PlayDrawn {
     pub(crate) streaks: Vec<Streak>,
     /// The object that draws each streak (none for a tracer).
     pub(crate) streak_owners: Vec<Option<ObjectId>>,
+    /// The shoreline waves' quads.
+    pub(crate) water_tracks: Vec<Decal>,
     /// The object drawn by each of the first `owners.len()` models (the
     /// ghosts' models follow).
     pub(crate) owners: Vec<usize>,
@@ -2323,6 +2385,8 @@ pub(crate) struct PlayScene {
     debris: crate::debris::DebrisDraws,
     /// The tree buffer's lists played since the audio last took them.
     tree_sounds: Vec<(u32, [f32; 3])>,
+    /// The shoreline waves.
+    water_tracks: std::cell::RefCell<crate::water_tracks::WaterTracks>,
 }
 
 impl PlayScene {
@@ -2345,7 +2409,18 @@ impl PlayScene {
             trees: crate::trees::Trees::new(),
             debris: crate::debris::DebrisDraws::new(),
             tree_sounds: Vec::new(),
+            water_tracks: Default::default(),
         }
+    }
+
+    /// The map's shoreline waves ([`load_water_tracks`]).
+    pub(crate) fn load_water_tracks(
+        &mut self,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        real_map: &[u8],
+    ) {
+        self.water_tracks = load_water_tracks(fs, library, Some(real_map)).into();
     }
 
     /// The FX lists the tree buffer played (`ToppleFX`, `BounceFX`)
@@ -2443,6 +2518,7 @@ impl PlayScene {
         self.trees
             .step(list, ctx, fs, library, self.effects.local_player);
         self.textures.load(list, ctx, fs, library);
+        self.water_tracks.get_mut().step();
     }
 
     /// The frame as `player` sees it.
@@ -2507,6 +2583,7 @@ impl PlayScene {
             casters,
             streaks,
             streak_owners,
+            water_tracks: water_track_quads(&mut self.water_tracks.borrow_mut(), ctx),
             owners: drawn.owners,
         }
     }

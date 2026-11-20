@@ -70,6 +70,7 @@ mod visuals;
 mod w3d_particles;
 mod watch;
 mod watch3d;
+mod water_tracks;
 mod wnd;
 mod world_text;
 
