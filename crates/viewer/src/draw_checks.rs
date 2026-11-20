@@ -89,6 +89,8 @@ pub(super) struct Coverage {
     pub disguised_drawn: u32,
     /// Models drawn with their headlights (only at night).
     pub headlights_drawn: u32,
+    /// Riders drawn with the containers that show them.
+    pub riders_drawn: u32,
 }
 
 impl Coverage {
@@ -103,6 +105,7 @@ impl Coverage {
         self.ghost_snapshots += o.ghost_snapshots;
         self.dying += o.dying;
         self.deleted_after_drawn += o.deleted_after_drawn;
+        self.riders_drawn += o.riders_drawn;
         self.disguised_drawn += o.disguised_drawn;
         self.headlights_drawn += o.headlights_drawn;
     }
@@ -262,6 +265,7 @@ impl Checker {
         let registered: HashSet<usize> = list.registered.iter().copied().collect();
         // What the 3D view draws.
         let mut drawn = HashSet::new();
+        let mut riders = Vec::new();
         let mut by_owner: HashMap<ObjectId, Vec<&ModelInstance>> = HashMap::new();
         for (i, &index) in snap.drawn.owners.iter().enumerate() {
             let o = &list.objects[index];
@@ -269,6 +273,18 @@ impl Checker {
                 .entry(o.id)
                 .or_default()
                 .push(&snap.drawn.models[i]);
+            // A rider its container shows (an Overlord's turret, a
+            // Sentinel's upper cannon) is drawn with the container, and
+            // judged by it.
+            if registered.contains(&index)
+                && o.status & OBJECT_STATUS_DESTROYED == 0
+                && crate::watch3d::drawn_rider(list, ctx, index)
+            {
+                if let Some(container) = o.contained_by {
+                    riders.push((o.id, o.template, list.objects[container].id));
+                }
+                continue;
+            }
             if !drawn.insert(o.id) {
                 continue;
             }
@@ -304,6 +320,18 @@ impl Checker {
                         String::new(),
                     );
                 }
+            }
+        }
+        for &(id, template, container) in &riders {
+            self.cover.riders_drawn += 1;
+            if !drawn.contains(&container) {
+                self.fail(
+                    now,
+                    id,
+                    name(template),
+                    "rider drawn without its container",
+                    String::new(),
+                );
             }
         }
         for &index in &list.registered {
@@ -831,7 +859,7 @@ pub(crate) fn run(
     let line = format!(
         "draw-check {}: frames to {last}, {} violations ({} distinct); \
          enemies drawn {} hidden {} picked {} on radar {}, ghosts {} (enemy {}), \
-         dying {}, deleted after drawn {}{}",
+         dying {}, deleted after drawn {}, riders drawn {}{}",
         summary.map_name,
         check.violations,
         check.failures.len(),
@@ -843,6 +871,7 @@ pub(crate) fn run(
         c.enemy_ghosts,
         c.dying,
         c.deleted_after_drawn,
+        c.riders_drawn,
         summary
             .stop
             .as_ref()

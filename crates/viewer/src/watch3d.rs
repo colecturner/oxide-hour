@@ -719,7 +719,7 @@ pub(crate) fn animate_frame(
         if object.status & OBJECT_STATUS_DESTROYED != 0 {
             continue;
         }
-        if object.contained_by.is_some() {
+        if object.contained_by.is_some() && !drawn_rider(list, ctx, index) {
             animator.keep(object.id);
             continue;
         }
@@ -757,6 +757,7 @@ fn object_models(
     models: &mut Vec<ModelInstance>,
     palette: &mut Vec<Rows>,
     captures: &mut Vec<(usize, Rows)>,
+    rider: Option<&RiderDraw>,
 ) -> bool {
     let object = &list.objects[index];
     let Some(anim) = animator.object(object.id) else {
@@ -784,8 +785,21 @@ fn object_models(
             continue;
         };
         let Some(state) = m.state else { continue };
+        // `W3DDependencyModelDraw::doDrawModule`: drawn only once its
+        // container's draw clears it, and then (`adjustTransformMtx`) at
+        // the container's bone when it names one.
+        let mut attached = None;
+        if library.dependency_bone(drawn, module).is_some() {
+            match rider {
+                Some(r) if r.cleared => {
+                    attached = r.roots.iter().find(|(m, _)| *m == module).map(|(_, r)| *r);
+                }
+                _ => continue,
+            }
+        }
         let info = library.state_info(drawn, module, state);
-        let mut rows = model_root(list, ctx, library, index, module, state);
+        let mut rows =
+            attached.unwrap_or_else(|| model_root(list, ctx, library, index, module, state));
         // A collapsing structure's instance matrix.
         if let Some(off) = effects.collapse_offsets.get(&object.id) {
             let r = crate::effects::object_rows(list, index);
@@ -845,6 +859,80 @@ fn object_models(
         });
     }
     true
+}
+
+/// How a rider its container shows is drawn: whether the container's
+/// draw clears its dependency draws, and where those attached to a bone
+/// of the container sit.
+pub(crate) struct RiderDraw {
+    /// The container has an Overlord draw (`W3DOverlordTankDraw`,
+    /// `W3DOverlordTruckDraw`, `W3DOverlordAircraftDraw`), which draws
+    /// its rider and clears its dependency (`doDrawModule`'s
+    /// `notifyDrawableDependencyCleared`).
+    pub cleared: bool,
+    /// Each attached dependency draw's root: the container drawable's
+    /// bone (`getCurrentWorldspaceClientBonePositions`), else its
+    /// transform.
+    pub roots: Vec<(usize, Rows)>,
+}
+
+/// Whether `index` is a contained object its container shows rather than
+/// encloses (`isEnclosingContainerFor` false: an Overlord's portable
+/// structure, a Helix's, a Sentinel's upper cannon). Its drawable stays
+/// in the world (`OpenContain::onContaining` removes only enclosed ones).
+pub(crate) fn drawn_rider(list: &ObjectList, ctx: &NewObjectContext<'_>, index: usize) -> bool {
+    list.objects[index].contained_by.is_some()
+        && !iron_dunes_logic::contain::is_enclosed_rider(list, ctx, index)
+}
+
+/// The draw of rider `index` of `container`, whose models this frame are
+/// `container_models` (bones in `palette`).
+fn rider_draw(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    library: &ModelLibrary,
+    index: usize,
+    container: usize,
+    container_models: &[ModelInstance],
+    palette: &[Rows],
+) -> RiderDraw {
+    let things = ctx.things;
+    let overlord = things.templates[list.objects[container].template]
+        .draw_modules
+        .iter()
+        .any(|n| {
+            matches!(
+                n.name.as_slice(),
+                b"W3DOverlordTankDraw" | b"W3DOverlordTruckDraw" | b"W3DOverlordAircraftDraw"
+            )
+        });
+    let mut roots = Vec::new();
+    if overlord {
+        let drawn = crate::animate::drawn_template(list, index);
+        let count = things.templates[drawn].draw_modules.len();
+        for module in 0..count {
+            let Some(bone) = library.dependency_bone(drawn, module) else {
+                continue;
+            };
+            if bone.is_empty() {
+                continue;
+            }
+            let at = container_models
+                .iter()
+                .find_map(|m| {
+                    library
+                        .skeleton(m.model)
+                        .bone(bone)
+                        .map(|b| palette[m.bone_base as usize + b])
+                })
+                .unwrap_or_else(|| crate::effects::object_rows(list, container));
+            roots.push((module, at));
+        }
+    }
+    RiderDraw {
+        cleared: overlord,
+        roots,
+    }
 }
 
 /// The house colour of the object's owner.
@@ -945,12 +1033,51 @@ fn drawables(
     let box_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "BOX");
     let sphere_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
     let mut captures = Vec::new();
-    for &index in &list.registered {
+    // The riders a container shows rather than encloses (an Overlord's
+    // or Helix's turret, a Sentinel's upper cannon) draw after their
+    // containers, whose drawn bones they may sit on.
+    let riders: Vec<usize> = list
+        .registered
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let o = &list.objects[i];
+            o.status & OBJECT_STATUS_DESTROYED == 0
+                && o.contained_by.is_some()
+                && drawn_rider(list, ctx, i)
+        })
+        .collect();
+    let mut drawn_models: std::collections::HashMap<usize, (usize, usize)> =
+        std::collections::HashMap::new();
+    let order =
+        (list.registered.iter().map(|&i| (i, false))).chain(riders.iter().map(|&i| (i, true)));
+    for (index, second) in order {
         let object = &list.objects[index];
-        if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
+        if object.status & OBJECT_STATUS_DESTROYED != 0 {
             continue;
         }
-        if fog.is_some_and(|f| !f.shown(object.id)) {
+        let rider = match object.contained_by {
+            None => None,
+            Some(container) => {
+                if !second {
+                    continue;
+                }
+                // Shown with its container, or not at all.
+                let Some(&(from, to)) = drawn_models.get(&container) else {
+                    continue;
+                };
+                Some(rider_draw(
+                    list,
+                    ctx,
+                    library,
+                    index,
+                    container,
+                    &models[from..to],
+                    palette,
+                ))
+            }
+        };
+        if rider.is_none() && fog.is_some_and(|f| !f.shown(object.id)) {
             continue;
         }
         let template = &ctx.things.templates[object.template];
@@ -979,7 +1106,9 @@ fn drawables(
             models,
             palette,
             &mut captures,
+            rider.as_ref(),
         ) {
+            drawn_models.insert(index, (first, models.len()));
             let opacity = looks.opacity(object.id);
             let (heat, heat_only) = looks.heat(object.id);
             for m in &mut models[first..] {
@@ -1030,6 +1159,9 @@ fn drawables(
                 );
             }
             owners.resize(models.len(), index);
+            continue;
+        }
+        if rider.is_some() {
             continue;
         }
         if kind & projectile != 0 {
@@ -2529,6 +2661,7 @@ impl PlayScene {
                 &mut models,
                 &mut palette,
                 &mut captures,
+                None,
             );
             self.fog.snapshot(list, index, &models, &palette);
         }

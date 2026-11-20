@@ -301,3 +301,106 @@ fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
         check.cover
     );
 }
+
+/// An Overlord's Gattling cannon rides on top of it: its container's
+/// draw (`W3DOverlordTankDraw`) clears its `W3DDependencyModelDraw`,
+/// which then draws at the Overlord's drawn `FIREPOINT01`
+/// (`AttachToBoneInContainer`), turret and all. Riders a container
+/// shows were never drawn before.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
+fn an_overlords_gattling_cannon_is_drawn_on_its_fire_point() {
+    use iron_dunes_logic::object::{new_object, set_position};
+    let Ok(paths) = InstallPaths::from_env() else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
+    let mut loaders = loaders(&mut fs);
+    let options = SkirmishOptions {
+        scenario: ScenarioOptions {
+            seed: 12,
+            ..ScenarioOptions::default()
+        },
+        human: Seat {
+            faction: "FactionChina".into(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: "FactionAmerica".into(),
+            difficulty: Some(0),
+        },
+    };
+    let mut check = Checker::default();
+    let mut pair = None;
+    let mut checked = 0;
+    run_skirmish(&paths, &options, |frame| {
+        let now = frame.ctx.frame;
+        let snap = snapshot(frame, &mut fs, &mut loaders, None, None, false);
+        check.frame(frame, &snap, &loaders);
+        if let Some((overlord, gattling)) = pair {
+            let list = &*frame.list;
+            let (Some(o), Some(g)) = (list.find(overlord), list.find(gattling)) else {
+                panic!("the Overlord or its cannon is gone");
+            };
+            let drawn = &snap.drawn;
+            let library = &loaders.library;
+            let fire_point = drawn
+                .models
+                .iter()
+                .zip(&drawn.owners)
+                .filter(|(_, &owner)| owner == o)
+                .find_map(|(m, _)| {
+                    library
+                        .skeleton(m.model)
+                        .bone(b"FIREPOINT01")
+                        .map(|b| drawn.palette[m.bone_base as usize + b])
+                })
+                .expect("the Overlord's FIREPOINT01 is drawn");
+            let (cannon, _) = drawn
+                .models
+                .iter()
+                .zip(&drawn.owners)
+                .find(|(_, &owner)| owner == g)
+                .expect("the cannon is drawn");
+            let root = drawn.palette[cannon.bone_base as usize];
+            for (a, b) in fire_point.iter().zip(&root) {
+                for (x, y) in a.iter().zip(b) {
+                    assert!((x - y).abs() < 1e-3, "{fire_point:?} {root:?}");
+                }
+            }
+            checked += 1;
+        }
+        if now == SECOND {
+            let (list, ctx) = (&mut *frame.list, &mut *frame.ctx);
+            let cc = list.registered.iter().copied().find(|&i| {
+                let o = &list.objects[i];
+                owner(ctx, o) == frame.human
+                    && ctx.things.templates[o.template].kind_of & kind_bit("COMMANDCENTER") != 0
+            });
+            let at = list.objects[cc.expect("the human's command center")].position;
+            let team = ctx.players.players[frame.human].default_team;
+            let tank = ctx
+                .things
+                .find_index(b"ChinaTankOverlord")
+                .expect("an Overlord");
+            let overlord = new_object(list, ctx, tank, team, 0).expect("the Overlord");
+            set_position(list, ctx, overlord, [at[0] + 80.0, at[1] + 80.0, at[2]]).expect("placed");
+            let cannon = ctx
+                .things
+                .find_index(b"ChinaTankOverlordGattlingCannon")
+                .expect("a Gattling cannon");
+            let gattling = new_object(list, ctx, cannon, team, 0).expect("the cannon");
+            iron_dunes_logic::contain::add_to_transport(list, ctx, overlord, gattling)
+                .expect("contained");
+            assert_eq!(list.objects[gattling].contained_by, Some(overlord));
+            pair = Some((list.objects[overlord].id, list.objects[gattling].id));
+        }
+        Ok(now < 6 * SECOND && check.failures.is_empty())
+    })
+    .expect("the skirmish");
+    eprintln!("render check: {:?}", check.cover);
+    assert!(check.failures.is_empty(), "{:#?}", check.failures);
+    assert!(checked > 0, "the cannon was never checked");
+    assert!(check.cover.riders_drawn > 0, "{:?}", check.cover);
+}

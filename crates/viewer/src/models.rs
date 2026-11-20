@@ -1036,6 +1036,9 @@ pub struct ModelLibrary {
     /// Each `W3DSupplyDraw` module's `SupplyBonePrefix`, by (template,
     /// module).
     supply_prefixes: HashMap<(usize, usize), Vec<u8>>,
+    /// Each `W3DDependencyModelDraw` module's `AttachToBoneInContainer`
+    /// (empty without one), by (template, module).
+    dependencies: HashMap<(usize, usize), Vec<u8>>,
 }
 
 /// What building the models could not resolve, for the model sweep.
@@ -1119,6 +1122,7 @@ impl ModelLibrary {
             check_only: false,
             sciences: HashMap::new(),
             supply_prefixes: HashMap::new(),
+            dependencies: HashMap::new(),
             debris_names: Vec::new(),
         }
     }
@@ -1325,19 +1329,22 @@ impl ModelLibrary {
         ctx_things: &iron_dunes_data::thing::ThingFactory,
         template: usize,
     ) -> &[DrawModule] {
-        let sweep = self.check_only;
         let sciences = &mut self.sciences;
         let supply_prefixes = &mut self.supply_prefixes;
+        let dependencies = &mut self.dependencies;
         self.templates.entry(template).or_insert_with(|| {
             let t = &ctx_things.templates[template];
             let mut out = Vec::new();
             for nugget in &t.draw_modules {
-                // Dependency draws follow their container: not shown here,
-                // but the sweep resolves their models too.
-                if !sweep && nugget.name == b"W3DDependencyModelDraw" {
-                    continue;
-                }
                 let data = &ctx_things.module_data[nugget.data].data;
+                // A dependency draw draws only when its container's draw
+                // clears it (`W3DDependencyModelDraw::doDrawModule`).
+                if let ModuleData::W3DDependencyModelDraw(d) = data {
+                    dependencies.insert(
+                        (template, out.len()),
+                        d.attach_to_drawable_bone_in_container.clone(),
+                    );
+                }
                 if let ModuleData::W3DScienceModelDraw(d) = data {
                     sciences.insert((template, out.len()), d.required_science);
                 }
@@ -1388,6 +1395,14 @@ impl ModelLibrary {
         module: usize,
     ) -> Option<iron_dunes_data::science::ScienceType> {
         self.sciences.get(&(template, module)).copied()
+    }
+
+    /// A `W3DDependencyModelDraw` module's `AttachToBoneInContainer`
+    /// (empty when it names none); `None` for any other module.
+    pub fn dependency_bone(&self, template: usize, module: usize) -> Option<&[u8]> {
+        self.dependencies
+            .get(&(template, module))
+            .map(Vec::as_slice)
     }
 
     /// A `W3DSupplyDraw` module's `SupplyBonePrefix`; `None` for any other
