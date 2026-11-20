@@ -123,6 +123,20 @@ Each batch of changes adds an entry here: what it ported, the notes it added
 and its gate results. Older entries, from the first BIG reader to the 1.0.0
 release, are in [archive/progress-log.md](archive/progress-log.md).
 
+Cleanup (c140-c141): the docs became guides (compatibility notes split into
+topic files under `compatibility/` with a number index, this plan's old log
+moved to the archive, a short README with `PLAYING.md` and `DEVELOPING.md`). The
+largest source files became directories of documented submodules, moved without
+edits: logic `pathfind/search`, `contain`, `ai/moving`; net `connection_manager`
+and `lan/api` (with a crate doc of the network layers); viewer `play`,
+`render3d`, `effects`, `setup`, `lan_shell`, `controlbar`, `watch3d`, `models`
+(with a crate map). The logic integration tests went from 437 binaries to 14
+topic binaries (rebuild after a logic change 228 s to 47 s, 3.4 GB to 0.2 GB),
+and `tests/object.rs` became ten topic modules. Eight unused net helpers were
+removed. Gate: 3,567 release tests pass (3,549 debug), the 10 corpus replays are
+unchanged, the matrix has 62 runs without a stop plus the known Hovercraft map
+error. The crafted sweep (200 replays) is identical to the baseline.
+
 1.0.0 final candidate (c139; LAN15 and AUDIT1, notes 533-534): the LAN disconnect
 handling is checked against retail's `DisconnectManager` (screen after 5 s stuck,
 a dead peer removed 60 s later, a vote at once) with two new tests, and `lan-soak`
