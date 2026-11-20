@@ -1446,11 +1446,11 @@ dependencies = [
 
 [[package]]
 name = "oxide-hour-core"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "oxide-hour-data"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "oxide-hour-core",
  "oxide-hour-formats",
@@ -1458,14 +1458,14 @@ dependencies = [
 
 [[package]]
 name = "oxide-hour-formats"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "oxide-hour-core",
 ]
 
 [[package]]
 name = "oxide-hour-logic"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "oxide-hour-core",
  "oxide-hour-data",
@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-hour-map"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "oxide-hour-core",
  "oxide-hour-data",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-hour-net"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "oxide-hour-core",
  "oxide-hour-formats",
@@ -1492,7 +1492,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-hour-tools"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "oxide-hour-core",
  "oxide-hour-data",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-hour-viewer"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ab_glyph",
  "cpal",
