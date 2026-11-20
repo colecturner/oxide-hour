@@ -84,7 +84,8 @@ Always send:
 
   A game whose logic stops on something the port has not ported freezes
   with a red "THE GAME HAS STOPPED" banner. In a LAN game every player stops
-  at the same frame. The game writes `stop-<time>-<pid>.txt` to the same
+  at the same frame. The game writes a stop report, `stop-<time>-<pid>.txt`,
+  to the same
   folder, naming the error and the frame. Send it with the game's replay,
   copied before the next game replaces `LastReplay.rep`. Esc closes the
   game.

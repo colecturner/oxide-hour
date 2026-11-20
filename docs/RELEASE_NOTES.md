@@ -22,7 +22,9 @@ Version: `1.0.0+COMMIT`
   skirmish setups.
 - **LAN holds up.** Eight 20-minute 8-player soaks (ShockWave and stock,
   CPU players, a slow peer, 5 s and 12 s freezes) ran with no desync, stall
-  or disconnect. A slow PC lowers everyone's frame rate, as in retail.
+  or disconnect. A slow PC lowers everyone's frame rate, as in retail. A
+  peer that stops answering brings up the disconnect screen after about 5 s;
+  it is voted out at once or dropped after 60 s, as in retail.
 
 ### Changes since the first playtest
 
@@ -61,9 +63,10 @@ Version: `1.0.0+COMMIT`
   - No heat-haze shimmer. The Microwave Tank's haze is simply not drawn.
   - Shoreline waves are fainter than retail.
   - Some effects (such as a derrick flame) are missing.
-- **Some uncommon behaviours are not ported.** When a game reaches one, it
-  stops with an explicit "not ported" error and a crash report. No automated
-  game has reached one, but please send the report and the replay if yours
-  does.
+- **Some uncommon behaviours are not ported.** An audit found none reachable
+  in normal skirmish or LAN play. If a game does reach one, it stops on every
+  player's screen at once with a red "THE GAME HAS STOPPED" banner and writes
+  a stop report (`stop-*.txt` in the crashes folder). Please send it and the
+  replay.
 - **Tectonyx needs every player on this build.** It can be summoned only in
   a skirmish or a LAN game where every player runs Iron Dunes.

@@ -13445,6 +13445,51 @@ markers draw retail's models.
      - x1-twilight-ffa8: worst frame 74 ms to 31 ms, frames over 33 ms 12 to 0;
        c4-twilight-ffa8: worst 56 ms to 39 ms, frames over 33 ms 8 to 2.
 
+533. The port's LAN disconnect handling matches retail's `DisconnectManager`
+     (forkLAN15; tests added, no behaviour change).
+
+     - The screen comes up after `NetworkDisconnectTime` (5000 ms) stuck on a
+       frame. A dead peer is removed `NetworkPlayerTimeoutTime` (60000 ms) after
+       the screen is up, because `turnOnScreen` resets the timeouts. After
+       `NetworkDisconnectScreenNotifyTime` (15000 ms) peers send each other their
+       current frame. A vote removes a player at once when `getNumPlayers() - 1`
+       votes are cast on the current frame.
+     - Measured with `lan-soak` (4 peers): a 12 s freeze raises the screen on the
+       other peers about 5 s in and drops it when the peer resumes; a killed peer
+       is removed on all survivors 60 s after the screen, and the game runs on.
+       LANSOAK1's remark that a 12 s freeze never raised the screen misread the
+       soak report's "disc" column, which is `NetMeasure::wait_disconnect` (time
+       held by the disconnect manager), not the screen.
+     - Tests in `crates/net/tests/rejoin.rs`:
+       `a_dead_peer_times_out_after_the_player_timeout_and_the_game_goes_on` and
+       `a_vote_drops_a_dead_peer_before_its_timeout`. `lan-soak` reports
+       `disconnect screen: up N time(s), X s` per peer and takes `--map`.
+
+534. No "not ported" stop is reachable in a normal skirmish or LAN game, and a
+     stop is now visible (forkAUDIT1; the stop report is port-only, retail would
+     crash or misbehave).
+
+     - Audit: all 2,103 stock and 2,858 ShockWave object blocks parse with no
+       NotPorted module data; every player-facing template (1,189 stock, 1,277
+       ShockWave) placed and fought in a headless skirmish gives 0 stops; every
+       special power fired (150 stock, 162 ShockWave templates) gives 0 stops
+       except the Spectre Gunship without a target, which retail cannot do either;
+       every script action and condition in the 150 stock and 193 ShockWave
+       multiplayer maps and the skirmish and multiplayer script files is ported.
+       The remaining stop sites are data guards, retail's own null dereferences
+       or rare player combinations.
+     - A logic error in a game being played now writes
+       `crashes/stop-<time>-<pid>.txt` (version, build, platform, command line,
+       `IRON_DUNES_*` settings, frame, error and the replay's location) and shows
+       a red "THE GAME HAS STOPPED" banner with the reason, the report path and a
+       request to send it with the replay. Esc closes the program, since the quit
+       menu cannot end a game whose logic is gone. A panic keeps its crash report.
+       Before, the picture froze and only the window title (invisible in
+       fullscreen) said why.
+     - Tests:
+       `crash::tests::a_stop_report_names_the_build_the_frame_the_error_and_the_replay`
+       and `play::stop_banner_tests::a_stop_message_is_cut_to_the_banner_width`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
