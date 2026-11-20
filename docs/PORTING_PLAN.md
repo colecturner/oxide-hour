@@ -1361,6 +1361,16 @@ known Hovercraft map error. The crafted sweep (200 replays) is unchanged, and
 `save_roundtrip.sh` (reload and load at frames 3000 and 8000 of the Derky 2v2
 replay) is exact.
 
+c137 (KAIJU5-7; note 530): Tectonyx, the port-only secret unit, is now a creature
+with its own command set (a targeted Atomic Breath, Tectonic Stomp, Roar and
+Burrow, plus Attack Move, Guard and Stop), its own cameos, 12 generated sounds
+and Stomp and Roar animations. It stays selectable while burrowed (only
+untargetable). Its content is version 3, so the LAN capability is now bit 6
+(`CAP_KAIJU = 1 << 6`); every peer must run this build to summon. Gate: 3,560
+release tests pass (3,542 debug), the 10 corpus replays are unchanged, the matrix
+has 62 runs without a stop plus the known Hovercraft map error. The crafted sweep
+(200 replays) is identical to the baseline.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
