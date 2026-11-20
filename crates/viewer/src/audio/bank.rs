@@ -45,6 +45,9 @@ pub(crate) const AUDIO_INIS: [&[u8]; 10] = [
     b"Data\\INI\\MiscAudio.ini",
 ];
 
+/// The built-in audio events of the secret unit (not in retail).
+pub(crate) const KAIJU_AUDIO: &[u8] = b"Data\\INI\\IDTectAudio.ini";
+
 /// A sound ready for the mixer: the portions to play in order (attack,
 /// sound, decay), and the per-play values from `generatePlayInfo`.
 #[derive(Debug, Clone)]
@@ -207,6 +210,15 @@ impl Bank {
                 if let Err(e) = data.load_ini(&bytes, LoadType::Overwrite, None) {
                     eprintln!("audio: {}: {e:?}", String::from_utf8_lossy(name));
                 }
+            }
+        }
+        // Not in retail: the secret unit's own sounds, built into the
+        // program (`iron_dunes_formats::vfs::BUILTIN`), under names no game
+        // event uses.
+        let mut bytes = Vec::new();
+        if matches!(fs.copy(KAIJU_AUDIO, &mut bytes), Ok(Some(_))) {
+            if let Err(e) = data.load_ini(&bytes, LoadType::Overwrite, None) {
+                eprintln!("audio: IDTectAudio.ini: {e:?}");
             }
         }
         // `Eva::init`: `loadFileDirectory("Data\INI\Eva")`.
@@ -445,5 +457,37 @@ pub fn decode_sound(bytes: &[u8]) -> Result<Pcm, String> {
     match decode_wav(bytes) {
         Err(WavError::NotRiff) => decode_mp3(bytes).map_err(|e| e.to_string()),
         other => other.map_err(|e| e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod kaiju_tests {
+    use super::*;
+
+    #[test]
+    fn the_secret_units_sounds_are_built_in() {
+        // Needs the game's install (its AudioSettings.ini names the sounds
+        // folder); skipped without it.
+        let Ok(fs) =
+            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+        else {
+            return;
+        };
+        let mut bank = Bank::load(fs);
+        for event in [
+            &b"IDTectVoiceSelect"[..],
+            b"IDTectVoiceMove",
+            b"IDTectVoiceAttack",
+            b"IDTectMoveStart",
+            b"IDTectRoarAbility",
+            b"IDTectStompAbility",
+            b"IDTectBurrowAbility",
+        ] {
+            assert!(
+                bank.resolve(event).is_some(),
+                "{}",
+                String::from_utf8_lossy(event)
+            );
+        }
     }
 }

@@ -601,6 +601,9 @@ pub fn short_name(name: &[u8]) -> String {
     s
 }
 
+/// The built-in mapped images of the secret unit's cameos.
+pub const KAIJU_IMAGES: &[u8] = b"Data\\INI\\IDTectImages.ini";
+
 /// The game's mapped images (`ImageCollection::load(512)`) and the UI
 /// textures they cut from, loaded as the bar needs them.
 pub struct ImageLoader {
@@ -624,6 +627,13 @@ impl ImageLoader {
                     let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
                 }
             }
+        }
+        // Not in retail: the secret unit's cameos, built into the program
+        // (`iron_dunes_formats::vfs::BUILTIN`). Their names are the port's
+        // own, so they replace no game image.
+        let mut bytes = Vec::new();
+        if matches!(fs.copy(KAIJU_IMAGES, &mut bytes), Ok(Some(_))) {
+            let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
         }
         Self {
             data,
@@ -2537,6 +2547,34 @@ mod tests {
         assert_eq!(
             sizes,
             [Some([5.0, 5.0]), Some([5.0, 8.0]), Some([5.0, 11.0])]
+        );
+    }
+
+    #[test]
+    fn the_secret_units_cameos_are_built_in() {
+        // Needs the game's install (the stock images load first); skipped
+        // without it.
+        let Ok(mut fs) =
+            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
+        else {
+            return;
+        };
+        let mut images = ImageLoader::new(&mut fs);
+        let sizes: Vec<_> = [
+            &b"IDTectPortrait_L"[..],
+            b"IDTectButton",
+            b"IDTectBreath",
+            b"IDTectStomp",
+            b"IDTectRoar",
+            b"IDTectBurrow",
+        ]
+        .iter()
+        .map(|n| images.find_sized(&mut fs, n).map(|(_, size)| size))
+        .collect();
+        let button = Some([60.0, 48.0]);
+        assert_eq!(
+            sizes,
+            [Some([120.0, 96.0]), button, button, button, button, button]
         );
     }
 
