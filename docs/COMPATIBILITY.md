@@ -13103,6 +13103,39 @@ markers draw retail's models.
        order and quad heights, `.wak` path, Tournament A install test: 340 Ocean records,
        680 tracks).
 
+515. A unit going busy forgets its state machine's goal (AIStateMachine::clear).
+     Patch: forkSW48.patch (f945b445).
+
+     - `AIUpdateInterface::privateBusy` calls `getStateMachine()->clear()` before
+       `setState(AI_BUSY)`. `StateMachine::internalClear` sets `m_goalObjectID` to
+       INVALID_ID and zeroes `m_goalPosition`, and `AIStateMachine::clear` drops the goal
+       path. The port's `ai_busy` kept all three.
+     - `SpecialAbilityUpdate::startUnpacking`/`startPacking` call `aiBusy`, so a Saboteur
+       that approached a flying Comanche and began unpacking still had it as goal. When a
+       construction then moved it aside (a temporary `AI_MOVE_TO`), `AIMoveToState::onEnter`
+       preferred the stale goal object and the port searched a 7-cell path to the helicopter
+       instead of the construction's spot (retail allocated about 100 more cells).
+     - Same as retail now; no departure. ShockWave sw23craft g5: first divergence 18121
+       (pathfinder cumulative cells) -> match to its end (21993 frames).
+     - Test: `unpacking_forgets_the_machines_goal` (w86_busy_wakes_ai.rs).
+
+516. An object's stealth is its last StealthUpdate module (Object::getStealth).
+     Patch: forkNP23.patch (148f487d).
+
+     - The Object constructor assigns `m_stealth` for every behavior module with a stealth
+       interface, in module order; only a `DuplicateStealthUpdates!` debug assert objects to
+       a second, so in retail the last wins. GC_Slth_GLAInfantryRebel and
+       GC_Slth_GLAInfantryStingerSoldier carry two (ModuleTag_07 and ModuleTag_20). No
+       ShockWave object has two.
+     - Each module sets or clears `DETECTED` from its own detection expiry; the port's
+       detector marked the first module and the second cleared it the same frame (retail
+       status 0x870000, port 0x850000), so a retaliating Red Guard's return-to-guard scan
+       missed the rebel. `stealth::stealth_of` and `stealth::stealth_module` take the last
+       module; all `getStealth` stand-ins use them.
+     - MD_CHI05_Intro Hard (11103) and Easy (10975) now match. Stock Hard and Easy are 45/45
+       and ShockWave Hard and Easy 7/7 to each mission's end or frame 30000 (was 3000).
+     - Test: `stealth_last_module_detected.rs`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
