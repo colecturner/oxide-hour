@@ -1334,6 +1334,20 @@ checksum moves. Gate: 3,548 release tests pass (3,530 debug), the 10 corpus
 replays are unchanged, the matrix has 62 runs without a stop plus the known
 Hovercraft map error. The crafted sweep (200 replays) is unchanged.
 
+c135 (PERF13; note 527): busy 8-player ShockWave games. AI approach-path searches
+(`SKIRMISH_MOVE_TO_APPROACH_PATH`) recomputed each cell's clear width many times
+over, 40-85 ms in one action; a per-search cache (never saved, checked against a
+fresh walk in debug builds) gives identical results, and on the 20000-frame
+twilight FFA8 replay the frames over 33 ms fell from 30 to 15 (max 170 to 77 ms).
+The LAN loop's frame-rate sample was two samples (client, logic), reporting about
+twice the rate the machine could sustain, so the frame rate never adapted to a
+slow peer; each sample is now client plus logic as one `GameEngine::update` is
+(`lan-soak --client-cost 1:45`: the rate adapts to 22-24 instead of staying at 30,
+restarts 800 to 315, no command waits). New `IRON_DUNES_FRAME_PROFILE` and
+`draw-check` client timing. Gate: 3,548 release tests pass (3,530 debug), the 10
+corpus replays are unchanged, the matrix has 62 runs without a stop plus the
+known Hovercraft map error. The crafted sweep (200 replays) is unchanged.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
