@@ -1,0 +1,69 @@
+# Release notes
+
+## 1.0.0
+
+The first build for playing with friends: a Rust port of Command & Conquer:
+Generals — Zero Hour 1.04 that plays skirmish, campaign, General's
+Challenge and LAN games of up to eight players, stock and ShockWave. It
+needs an owned Zero Hour 1.04 installation and never writes into it.
+[TESTING.md](TESTING.md) covers installing, what to try and what to report.
+
+Version: `1.0.0+COMMIT`
+<!-- SHA256SUMS lines go here when the release is built (RELEASING.md step 6). -->
+
+### What the evidence says
+
+- **Game logic matches retail.** All ten 1.04 corpus replays reproduce
+  every recorded CRC to their end. So do 107 crafted stock replays and 94
+  ShockWave replays, which are compared frame by frame with the retail
+  executable.
+- **The campaign and General's Challenge run.** Every one of these
+  missions, stock and ShockWave, plays to its scripted end. So do 62
+  skirmish setups.
+- **LAN holds up.** Eight 20-minute 8-player soaks (ShockWave and stock,
+  CPU players, a slow peer, 5 s and 12 s freezes) ran with no desync, stall
+  or disconnect. A slow PC lowers everyone's frame rate, as in retail.
+
+### Changes since the first playtest
+
+- **Busy 8-player games.** The skirmish AI's path searches and group moves
+  are much cheaper. On a busy 8-player Twilight Flame replay the worst logic
+  frame fell from 170 ms to 31 ms, with no frame over 33 ms left. The LAN
+  frame rate now adapts to the slowest PC instead of stalling.
+- **Textures.** A second game in one session no longer mixes up textures
+  (square shadows, the guard blob, white explosions). The Microwave Tank's
+  white squares are gone. Shadow decals sample only their top mip, as in
+  retail, and a missing texture is retail's faint magenta.
+- **Particle Cannon.** No more lines across the map. Add-ons on Overlords,
+  Emperors, Helixes and the Sentinel's upper cannon are drawn.
+- **Control bar.**
+  - Ground-target powers work: the Sentry Drone scan and about 40 ShockWave
+    strikes.
+  - Promotion powers have names and descriptions.
+  - Airfields grey out at four planes.
+  - Low power no longer plays "insufficient funds".
+- **Score screen.** Tactical Analysis gives a tip after a skirmish game. It
+  stays empty after a LAN game, as in retail.
+- **Fullscreen.** The game starts fullscreen. Alt+Enter toggles windowed
+  mode and the choice is remembered. `-win` starts windowed.
+- **Tectonyx.** The port-only secret unit has its own model, commands,
+  cameos, sounds and animations, and stays selectable while burrowed.
+
+### Known issues
+
+- **Busy 8-player games are not yet confirmed.** They are much better in
+  headless tests but have not been checked in a real game with people.
+  Please report the map, the player count and the replay.
+- **Black square tree shadows on NVIDIA under Windows (Iron Dragon).** Two
+  likely causes are fixed, but there is no NVIDIA card to test on. A
+  screenshot helps.
+- **Smaller visual gaps.**
+  - No heat-haze shimmer. The Microwave Tank's haze is simply not drawn.
+  - Shoreline waves are fainter than retail.
+  - Some effects (such as a derrick flame) are missing.
+- **Some uncommon behaviours are not ported.** When a game reaches one, it
+  stops with an explicit "not ported" error and a crash report. No automated
+  game has reached one, but please send the report and the replay if yours
+  does.
+- **Tectonyx needs every player on this build.** It can be summoned only in
+  a skirmish or a LAN game where every player runs Iron Dunes.

@@ -51,7 +51,7 @@ a retail oracle.
 | 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
 | 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-8 done: the mesh opt-in, the ack bitmap not pursued, drawing at the display rate, stage 7 (the mesh) opt-in; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
-| 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`, versioned and reproducible; asset-free `--no-pack` programs find an owned install; the bare program plays, a missing install is explained and a crash writes a report; the Windows package passes its checks under Wine) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
+| 7 — 1.0.0 release candidate | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`, versioned and reproducible; asset-free `--no-pack` programs find an owned install; the bare program plays, a missing install is explained and a crash writes a report; the Windows package passes its checks under Wine) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
 The work is going headless first: Stage 3 comes before the rendering half
@@ -1370,6 +1370,16 @@ untargetable). Its content is version 3, so the LAN capability is now bit 6
 release tests pass (3,542 debug), the 10 corpus replays are unchanged, the matrix
 has 62 runs without a stop plus the known Hovercraft map error. The crafted sweep
 (200 replays) is identical to the baseline.
+
+1.0.0 (release candidate, cut from c138; CL79 and PERF15, notes 531-532): the
+workspace version is now 1.0.0 and docs/RELEASE_NOTES.md holds the release notes
+(what the evidence says, changes since the first playtest, known issues; the
+`SHA256SUMS` lines are added when the programs are built, RELEASING.md step 6).
+Projected decals sample only their top mip, a texture no file gives is retail's
+`MissingTexture` and the window presents opaque. The skirmish AI's group ground
+path search checks its goal line cell by cell as retail does (identical results; on
+the twilight FFA8 replay the worst logic frame is 31 ms and none passes 33 ms).
+The tag is made by the maintainer by hand.
 
 ## Dependency replacement inventory
 

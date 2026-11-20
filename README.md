@@ -52,7 +52,8 @@ Hour installation you own.
   particles, shroud and audio), plays skirmishes and campaign missions, and
   draws the shell menus. Started with no arguments it plays the game, and it
   writes a crash report if it panics; [docs/TESTING.md](docs/TESTING.md) is
-  the playtester checklist.
+  the playtester checklist and [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md)
+  says what 1.0.0 contains and its known issues.
 - **Networking:** the `iron-dunes-net` crate ports retail's LAN stack, with
   lockstep and CRC checks.
 
@@ -598,6 +599,7 @@ written before the stock view existed are rebuilt to offer it.
 
 ## More
 
+- [Release notes](docs/RELEASE_NOTES.md)
 - [Porting plan](docs/PORTING_PLAN.md)
 - [Compatibility decisions and known gaps](docs/COMPATIBILITY.md)
 - [Notice and attribution](NOTICE.md) · [License (GPL v3 with EA's additional terms)](LICENSE.md)

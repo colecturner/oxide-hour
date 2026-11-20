@@ -20,7 +20,7 @@ Windows, built by `tools/package.sh` from one commit.
    This writes `target/dist/iron-dunes-<version>-linux-nopack`,
    `target/dist/iron-dunes-<version>-windows-nopack.exe` and
    `target/dist/SHA256SUMS`. The version is the workspace version and the
-   commit (`0.1.0+3ac07271`), or `IRON_DUNES_VERSION` when set; each program
+   commit (`1.0.0+3ac07271`), or `IRON_DUNES_VERSION` when set; each program
    prints it for `--version`. These programs hold none of the game's files.
    They find an owned Zero Hour 1.04 installation through
    `IRON_DUNES_INSTALL`, else the Steam libraries (`libraryfolders.vdf`),
@@ -39,7 +39,8 @@ Windows, built by `tools/package.sh` from one commit.
    `IRON_DUNES_TEST_CRASH=1` must write a crash report (`crashes/` in the
    configuration directory: `~/.config/iron-dunes`, or `%APPDATA%\iron-dunes`
    on Windows) and print its path.
-6. Record the version and the `SHA256SUMS` lines in the release notes.
+6. Record the version and the `SHA256SUMS` lines in the release notes
+   ([docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md)).
 7. Give playtesters [docs/TESTING.md](docs/TESTING.md): installing, what to
    try, what to report and where the logs and crash reports are.
 

@@ -759,11 +759,11 @@ dependencies = [
 
 [[package]]
 name = "iron-dunes-core"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "iron-dunes-data"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iron-dunes-core",
  "iron-dunes-formats",
@@ -771,14 +771,14 @@ dependencies = [
 
 [[package]]
 name = "iron-dunes-formats"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iron-dunes-core",
 ]
 
 [[package]]
 name = "iron-dunes-logic"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iron-dunes-core",
  "iron-dunes-data",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "iron-dunes-map"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iron-dunes-core",
  "iron-dunes-data",
@@ -797,14 +797,14 @@ dependencies = [
 
 [[package]]
 name = "iron-dunes-net"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iron-dunes-formats",
 ]
 
 [[package]]
 name = "iron-dunes-tools"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iron-dunes-core",
  "iron-dunes-data",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "iron-dunes-viewer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "cpal",
