@@ -4,12 +4,12 @@
 Compare per-frame full logic CRCs of one replay: the oracle's ("frame CRC"
 lines from tools/craft_oracle.sh) against the port's (the `crc N VALUE`
 lines `oxide-hour-tools replay` prints on stderr with
-IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1 IRON_DUNES_REPLAY_PRINT_CRCS=1, with the
+OXIDE_HOUR_REPLAY_CRC_EVERY_FRAME=1 OXIDE_HOUR_REPLAY_PRINT_CRCS=1, with the
 leading "crc" dropped). Prints the frames both logged, the last frame of
 each, and the first frame whose CRC differs (or "match").
 
 Only frames both sides logged are compared, so a port run sampled with
-IRON_DUNES_REPLAY_CRC_STRIDE=N instead of every frame works too: the
+OXIDE_HOUR_REPLAY_CRC_STRIDE=N instead of every frame works too: the
 reported frame is then the first mismatching sample, and the true first
 divergence lies in the N frames up to it (the "since" frame printed is the
 last sample that matched).

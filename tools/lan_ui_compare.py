@@ -3,7 +3,7 @@
 
     tools/lan_ui_compare.py DIR TAG [TAG ...]
 
-DIR holds each client's dump, <TAG>.ui (`play` with IRON_DUNES_UI_DUMP), and
+DIR holds each client's dump, <TAG>.ui (`play` with OXIDE_HOUR_UI_DUMP), and
 its solo reference, <TAG>-solo.ui (`oxide-hour-viewer ui-dump` of that
 client's LastReplay.rep as its own slot). The checks:
 
