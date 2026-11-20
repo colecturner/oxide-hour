@@ -567,6 +567,12 @@ pub(crate) fn handle_collision(
         if clear_garrison(
             list, ctx, object, launcher, other, count, required, forbidden,
         )? {
+            // `DumbProjectileBehavior`'s `recordClearedGarrisonedBuilding()`
+            // for the projectile's player (the missile's branch has none).
+            let player = crate::upgrade::controlling_player(list, ctx, object);
+            if let Some(stats) = crate::academy::stats(ctx, player) {
+                stats.cleared_garrisoned_buildings += 1;
+            }
             return Ok(());
         }
     }
@@ -582,8 +588,7 @@ pub(crate) fn handle_collision(
 /// not already dying and that pass `isKindOfMulti` of the required and
 /// forbidden kinds. The launcher is scored for each. With any killed, the
 /// projectile is destroyed where it is rather than detonating (the
-/// clearance FX and the player's academy stat are the client's and are not
-/// kept in logic). Both behaviors pass their own data, so their contained
+/// clearance FX is the client's). Both behaviors pass their own data, so their contained
 /// order and arithmetic stay identical.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn clear_garrison(

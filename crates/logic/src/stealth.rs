@@ -792,7 +792,7 @@ pub(crate) fn update_detector(
 /// transitions, is left out of this as in the original.
 fn update_disguise_transition(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     data: &StealthUpdateModuleData,
@@ -847,7 +847,7 @@ fn update_disguise_transition(
 /// drawable appears, both ways (`resetDynamicPhysics`).
 fn change_visual_disguise(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -867,6 +867,11 @@ fn change_visual_disguise(
         set_stealth_status(list, ctx, object, status_bit!("DISGUISED"), true);
         list.objects[object].module_conditions |= crate::art::condition_bit("DISGUISED");
         crate::physics::reset_dynamic_physics(list, ctx, object)?;
+        // `recordVehicleDisguised()`.
+        let player = crate::upgrade::controlling_player(list, ctx, object);
+        if let Some(stats) = crate::academy::stats(ctx, player) {
+            stats.vehicles_disguised += 1;
+        }
     } else if *disguise_as_player_index != -1 {
         *disguise_as_player_index = -1;
         *disguised = false;

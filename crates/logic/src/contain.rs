@@ -3701,6 +3701,17 @@ fn add_to_tunnel(
     // the container's `SoundEnter` (a tunnel's load sounds stay enabled).
     open_contain_on_containing(list, ctx, container, true);
     set_disabled(list, rider, DISABLED_HELD, ctx);
+    // `TunnelContain::onContaining`'s `recordUnitEnteredTunnelNetwork()`;
+    // `CaveContain`'s records nothing.
+    if matches!(
+        contain_module_data(list, ctx, container),
+        Some(ModuleData::TunnelContain(_))
+    ) {
+        let player = controlling_player(list, ctx, rider);
+        if let Some(stats) = crate::academy::stats(ctx, player) {
+            stats.units_entered_tunnel_network += 1;
+        }
+    }
     let team = list.objects[container].team;
     if let Some(cave) = cave_state_mut(list, container) {
         if cave.original_team.is_none() {
@@ -4235,6 +4246,11 @@ fn add_to_garrison(
     if enclosing {
         let position = list.objects[container].position;
         set_position(list, ctx, rider, position)?;
+    }
+    // `recordBuildingGarrisoned()`.
+    let player = controlling_player(list, ctx, rider);
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.structures_garrisoned += 1;
     }
     recalc_apparent_controlling_player(list, ctx, container, module)?;
     if !enclosing && !garrison(list, container, module).stations_loaded {

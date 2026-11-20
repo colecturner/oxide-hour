@@ -26,6 +26,8 @@ pub const MAX_SLOTS: usize = 8;
 pub struct Row {
     /// The `player<n>` slot it was found as.
     pub slot: usize,
+    /// The player's index.
+    pub player: usize,
     pub name: String,
     /// `getPlayerColor`.
     pub colour: [u8; 4],
@@ -347,6 +349,30 @@ fn draw_text(
     }
 }
 
+/// `TEXT_X_OFFSET`.
+const TEXT_X_OFFSET: f32 = 5.0;
+
+/// `W3DGadgetListBoxDraw`'s text: each entry, word wrapped to the list's
+/// width, from its top at `TEXT_X_OFFSET`, a line apart and one more
+/// between entries, clipped to the list (`GSCOLOR_DEFAULT`'s white, as
+/// `GadgetListBoxAddEntryText` gives them).
+fn draw_entries(frame: &mut HudFrame, r: [i32; 4], entries: &[String], scale: f32) {
+    let [x0, y0, x1, y1] = r.map(|v| v as f32);
+    let step = 10.0 * scale;
+    let width = (x1 - x0) - 2.0 * TEXT_X_OFFSET;
+    let mut y = y0;
+    for entry in entries {
+        for line in crate::controlbar::wrap(entry, scale, width) {
+            if y + 7.0 * scale > y1 {
+                return;
+            }
+            frame.text(x0 + TEXT_X_OFFSET, y, scale, &line, [1.0; 4]);
+            y += step;
+        }
+        y += 1.0;
+    }
+}
+
 /// A push button's image draw: the left and right ends at their width and
 /// the centre stretched between, then its label.
 fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], width: f32) {
@@ -439,18 +465,23 @@ pub fn button_at<'a>(
 /// The score screen over the whole display; a single player game's
 /// `ButtonContinue` reads `continue_label`. `reveal` is the frame
 /// `ScoreScreenShow` has reached (`None` once it no longer runs, or for
-/// a campaign's screen, which a challenge does not reveal).
+/// a campaign's screen, which a challenge does not reveal). `advice` is
+/// `ListboxWarschoolAdvice`'s entries, the local player's academy tips.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     frame: &mut HudFrame,
     screen: &ScoreScreen,
     rows: &[Row],
+    advice: &[String],
     width: f32,
     height: f32,
     continue_label: Option<&str>,
     reveal: Option<i32>,
 ) {
     let ordered = order(rows.to_vec());
+    // The tactical analysis's text, drawn over the windows after it in the
+    // list (its grid backdrop) as the original's child list draws last.
+    let mut entries = None;
     for win in &screen.windows {
         let w = &win.wnd;
         let name = short(w);
@@ -553,12 +584,21 @@ pub fn draw(
             }
             "PUSHBUTTON" => draw_button(frame, win, r, width),
             "STATICTEXT" => draw_text(frame, w, r, shown.text, shown.colour, win.text_scale(width)),
+            "SCROLLLISTBOX" if name == "ListboxWarschoolAdvice" => {
+                if w.image_status || w.color != COLOR_UNDEFINED || w.border != COLOR_UNDEFINED {
+                    draw_window(frame, w, shown.image.as_ref(), r);
+                }
+                entries = Some((r, win.text_scale(width)));
+            }
             _ => {
                 if w.image_status || w.color != COLOR_UNDEFINED || w.border != COLOR_UNDEFINED {
                     draw_window(frame, w, shown.image.as_ref(), r);
                 }
             }
         }
+    }
+    if let Some((r, scale)) = entries {
+        draw_entries(frame, r, advice, scale);
     }
 }
 
@@ -569,6 +609,7 @@ mod tests {
     fn row(slot: usize, score: i32) -> Row {
         Row {
             slot,
+            player: slot,
             name: format!("P{slot}"),
             colour: [255; 4],
             observer: false,
@@ -622,6 +663,22 @@ mod tests {
     }
 
     #[test]
+    fn the_tactical_analysis_lists_its_tips_under_two_blank_lines() {
+        let tip = vec!["\n\nBuild a radar to see more of the map.".to_owned()];
+        let mut none = HudFrame::new(800.0, 600.0, false);
+        draw_entries(&mut none, [100, 100, 400, 200], &[], 1.0);
+        assert!(none.is_empty());
+        let mut shown = HudFrame::new(800.0, 600.0, false);
+        draw_entries(&mut shown, [100, 100, 400, 200], &tip, 1.0);
+        assert!(!shown.is_empty());
+        // `calculateAcademyAdvice`'s "\n\n" takes the first two lines: a
+        // list only two lines high shows nothing of the tip.
+        let mut short = HudFrame::new(800.0, 600.0, false);
+        draw_entries(&mut short, [100, 100, 400, 120], &tip, 1.0);
+        assert!(short.is_empty());
+    }
+
+    #[test]
     fn row_windows_name_their_slot() {
         assert_eq!(
             row_slot("StaticTextUnitsBuilt3"),
@@ -646,6 +703,11 @@ mod tests {
         let find = |n: &str| screen.windows.iter().find(|w| short(&w.wnd) == n).unwrap();
         assert_eq!(find("StaticTextPlayer0").wnd.rect, [65, 124, 189, 156]);
         assert_eq!(find("ButtonOk").wnd.kind, "PUSHBUTTON");
+        // The tactical analysis, which a skirmish leaves shown.
+        let advice = find("ListboxWarschoolAdvice");
+        assert_eq!(advice.wnd.kind, "SCROLLLISTBOX");
+        assert!(!hidden("ListboxWarschoolAdvice", None, false));
+        assert!(!hidden("StaticTextWarSchool", None, false));
         assert!(find("StaticTextUnitsBuilt").wnd.centered);
         assert!(screen.backdrop.is_some());
     }

@@ -976,7 +976,30 @@ fn power_is_paused(list: &ObjectList, object: usize, power: &[u8]) -> bool {
 /// `SpectreGunshipDeploymentUpdate` and `MissileLauncherBuildingUpdate` are
 /// the ported ones). The location is the caller's, and a module that reads
 /// a null one is an explicit stop.
+/// After the walk, whatever it found, the controlling player's academy
+/// stats record the power used.
 fn initiate_intent_to_do_special_power(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    target_pos: Option<[f32; 3]>,
+    command_options: u32,
+) -> io::Result<()> {
+    offer_intent(list, ctx, object, power, target_pos, command_options)?;
+    let classification = ctx
+        .special_powers
+        .find(power)
+        .map_or(0, |t| t.academy_classification);
+    let player = controlling_player(list, ctx, object);
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.record_special_power_used(classification);
+    }
+    Ok(())
+}
+
+/// [`initiate_intent_to_do_special_power`]'s walk.
+fn offer_intent(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -2255,6 +2278,21 @@ fn do_special_power_on(
                 unreachable!("a BattlePlanUpdate");
             };
             plan.desired_plan = Some(desired);
+            // `recordBattlePlanSelected()`.
+            let player = controlling_player(list, ctx, object);
+            if let Some(stats) = crate::academy::stats(ctx, player) {
+                stats.chose_a_strategy_for_center = true;
+            }
+        }
+        // `initiateIntentToDoSpecialPower`'s `recordSpecialPowerUsed`,
+        // after the walk.
+        let classification = ctx
+            .special_powers
+            .find(power)
+            .map_or(0, |t| t.academy_classification);
+        let player = controlling_player(list, ctx, object);
+        if let Some(stats) = crate::academy::stats(ctx, player) {
+            stats.record_special_power_used(classification);
         }
         // The real timer is the first module with this power; the battle
         // plan module is not one. `SpecialPowerModule::doSpecialPower`
@@ -2733,6 +2771,10 @@ pub(crate) fn attempt_to_purchase_science(
         .map_or(0, |i| i.purchase_point_cost);
     p.science_purchase_points = (p.science_purchase_points - cost).max(0);
     add_science(list, ctx, player, science)?;
+    // `recordGeneralsPointsSpent( cost )`.
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.generals_points_spent = stats.generals_points_spent.wrapping_add(cost as u32);
+    }
     Ok(true)
 }
 

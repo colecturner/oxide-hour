@@ -1215,8 +1215,9 @@ fn compute_center_and_radius_of_base(ctx: &mut NewObjectContext<'_>, player: usi
 
 /// `PlayerList::update`: each player's `Player::update`, which runs a
 /// computer player's `AIPlayer::update` and then the power-sabotage
-/// expiry. A player's teams' generic scripts, between the two, and the
-/// academy stats after are not ported (no team runs a generic script yet).
+/// expiry, then its academy stats. A player's teams' generic scripts,
+/// between the first two, are not ported (no team runs a generic script
+/// yet).
 pub(crate) fn update_players(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1226,6 +1227,8 @@ pub(crate) fn update_players(
             update(list, ctx, player)?;
         }
         crate::player::Player::update(list, ctx, player)?;
+        // `getAcademyStats()->update()`.
+        crate::academy::update_player(list, ctx, player);
     }
     Ok(())
 }

@@ -1093,6 +1093,11 @@ fn trigger_ability_effect(
                 if kind == Some(BLACKLOTUS_CAPTURE) {
                     start_power_recharge(list, ctx, object, data)?;
                 }
+                // `recordBuildingCapture()`.
+                let player = crate::upgrade::controlling_player(list, ctx, object);
+                if let Some(stats) = crate::academy::stats(ctx, player) {
+                    stats.structures_captured += 1;
+                }
             }
         }
         Some(BLACKLOTUS_STEAL_CASH) => {

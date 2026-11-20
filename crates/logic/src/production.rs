@@ -412,11 +412,17 @@ fn finish_upgrade(
             .push((player, template.name.clone(), id));
     }
     remove_from_production_queue(list, object, module, 0);
+    let classification = template.academy_classification;
     if template.upgrade_type == UPGRADE_TYPE_OBJECT {
-        give_upgrade(list, object, template_mask(template), ctx)
+        give_upgrade(list, object, template_mask(template), ctx)?;
     } else {
-        add_player_upgrade(list, player, upgrade, UpgradeStatus::Complete, ctx)
+        add_player_upgrade(list, player, upgrade, UpgradeStatus::Complete, ctx)?;
     }
+    // `getAcademyStats()->recordUpgrade( upgrade, FALSE )`.
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.record_upgrade(classification, false);
+    }
+    Ok(())
 }
 
 /// `ThingTemplate::getBuildFacilityTemplate`: of the first prerequisite's
@@ -915,6 +921,7 @@ fn finish_unit(
         // `Player::onUnitCreated`'s score.
         crate::score_keeper::add_object_built(list, ctx, player, made);
         on_unit_produced(list, ctx, player, object, made)?;
+        crate::academy::record_production(list, ctx, player, made);
         on_build_complete(list, made, ctx)?;
         // The first of a batch also says its per-unit `VoiceCreate`.
         if state(list, object, module).queue[0].quantity_produced == 0 {

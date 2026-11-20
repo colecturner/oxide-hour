@@ -1174,6 +1174,12 @@ fn kill_garrisoned(
         }
         crate::death::kill(list, ctx, rider)?;
         num_killed += 1;
+        // `recordClearedGarrisonedBuilding()`, for the killed rider's
+        // player, as the original has it.
+        let player = crate::upgrade::controlling_player(list, ctx, rider);
+        if let Some(stats) = crate::academy::stats(ctx, player) {
+            stats.cleared_garrisoned_buildings += 1;
+        }
     }
     Ok(())
 }
@@ -1183,7 +1189,7 @@ fn kill_garrisoned(
 /// sending its rider out at once, or destroyed with its rider if it was
 /// moving. Any other vehicle is left unmanned: disabled, deselected, idle,
 /// on the neutral player's team and without veterancy; a carbomb blows itself
-/// up instead. The client's sounds and academy statistics are not ported.
+/// up instead. The client's sounds are not ported.
 fn kill_pilot(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1193,6 +1199,12 @@ fn kill_pilot(
     let thing = &ctx.things.templates[list.objects[object].template];
     if !kind_of!(thing, "VEHICLE") {
         return Ok(());
+    }
+    // `ThePlayerList->getNeutralPlayer()->getAcademyStats()->
+    // recordVehicleSniped()`, which the original makes after either branch;
+    // no logic reads it, so it is made first here.
+    if let Some(stats) = crate::academy::stats(ctx, 0) {
+        stats.vehicles_sniped += 1;
     }
     let bike = (0..list.objects[object].modules.len()).any(|module| {
         matches!(

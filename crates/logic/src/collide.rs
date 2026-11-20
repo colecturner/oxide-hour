@@ -1243,6 +1243,11 @@ fn execute_salvage_crate(
         salvage_do_money(list, ctx, other, d);
         crate_sound(list, other, "CrateMoney");
     }
+    // `recordSalvageCollected()`.
+    let player = crate::upgrade::controlling_player(list, ctx, other);
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.salvage_collected += 1;
+    }
     Ok(true)
 }
 

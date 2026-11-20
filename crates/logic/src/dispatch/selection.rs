@@ -585,7 +585,7 @@ fn process_create_team(list: &mut ObjectList, player: usize, hotkey: usize, msg:
 /// append the hotkey squad's live objects.
 fn process_select_team(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     player: usize,
     hotkey: usize,
 ) {
@@ -594,6 +594,13 @@ fn process_select_team(
     if let Some(current) = list.selections.current_mut(player) {
         current.clear();
         current.set_ids(ids);
+    }
+    // `getAcademyStats()->recordControlGroupsUsed()` for a group with any
+    // live member.
+    if !live.is_empty() {
+        if let Some(stats) = crate::academy::stats(ctx, player) {
+            stats.control_groups_used += 1;
+        }
     }
 }
 

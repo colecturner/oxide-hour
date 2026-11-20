@@ -279,6 +279,8 @@ pub struct Player {
     pub money_earned: i32,
     /// The rest of `m_scoreKeeper`, which the logic never reads.
     pub score_keeper: crate::score_keeper::ScoreKeeper,
+    /// `m_academyStats`, which the logic never reads either.
+    pub academy: crate::academy::AcademyStats,
     /// `ResourceGatheringManager::m_supplyWarehouses`.
     pub supply_warehouses: Vec<crate::object::ObjectId>,
     /// `ResourceGatheringManager::m_supplyCenters`.
@@ -424,6 +426,7 @@ impl Player {
             money: 0,
             money_earned: 0,
             score_keeper: crate::score_keeper::ScoreKeeper::new(0),
+            academy: crate::academy::AcademyStats::default(),
             supply_warehouses: Vec::new(),
             supply_centers: Vec::new(),
             handicap: NEW_HANDICAP,
@@ -812,6 +815,8 @@ impl Player {
         self.sciences_disabled.clear();
         self.sciences_hidden.clear();
         self.special_power_ready_timers.clear();
+        // `getAcademyStats()->init( this )`.
+        self.academy = crate::academy::AcademyStats::new(&self.base_side);
         // "Always off at the beginning of a game! Only GameLogic::update has
         // the power to turn it on. Don't want to cause desyncs!"
         self.retaliation_mode_enabled = false;

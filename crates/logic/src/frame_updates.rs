@@ -611,9 +611,8 @@ pub(crate) fn update_geometry(
 /// `FirestormDynamicGeometryInfoUpdate::update`: the geometry transition,
 /// then (once the starting delay is over) its damage scan every
 /// `DelayBetweenDamageFrames` frames. The particle systems, FX list,
-/// scorch mark, drawable emission radii and academy statistic are the
-/// client's or the player's advice record, not logic, and are cited but
-/// not reproduced.
+/// scorch mark and drawable emission radii are the client's, cited but not
+/// reproduced; the academy record is kept.
 pub(crate) fn update_firestorm(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -631,6 +630,13 @@ pub(crate) fn update_firestorm(
         }
         _ => unreachable!("a FirestormDynamicGeometryInfoUpdate"),
     };
+    // `m_effectsFired`'s first pass: `recordFirestormCreated()`. Only
+    // whether any was ever made is read (tip 35), so the count is kept at
+    // one rather than adding an unsaved flag to the module.
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.firestorms_created = stats.firestorms_created.max(1);
+    }
     if ctx.frame.wrapping_sub(last_damage_frame) as f32 >= data.delay_between_damage_frames {
         do_firestorm_damage_scan(list, ctx, object, data)?;
         if let ModuleState::DynamicGeometry(state) = &mut list.objects[object].modules[module].state

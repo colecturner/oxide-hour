@@ -422,6 +422,9 @@ struct Snapshot {
     /// screen comes up without an outcome.
     exited: bool,
     scores: Vec<score::Row>,
+    /// `calculateAcademyAdvice`'s tips for the score screen's tactical
+    /// analysis, as shown.
+    advice: Vec<String>,
     placement: Option<Answer>,
     /// `Player::hasRadar` for the human.
     has_radar: bool,
@@ -625,6 +628,9 @@ struct Shared {
     /// Not in retail: whether this game offers the secret unit's summon
     /// (`iron_dunes_tools::kaiju::kaiju_armed`), set as the game starts.
     kaiju_armed: Mutex<bool>,
+    /// The local player's academy records the client makes
+    /// (`recordDragSelection`), for the logic thread to add to its stats.
+    academy_client: Mutex<AcademyClient>,
     /// The human's player index, once the game is set up.
     human: Mutex<Option<usize>>,
     /// The player observer's player: the one whose view the snapshot
@@ -1041,6 +1047,8 @@ struct Loaders {
     names: Option<Vec<String>>,
     /// `ScoreScreen.wnd`, loaded when the game ends.
     score_screen: Option<Option<Arc<score::ScoreScreen>>>,
+    /// The score screen's academy tips, chosen once as it comes up.
+    advice: Option<Vec<String>>,
     /// The human's side's power meter, loaded on the first frame.
     power_bar: Option<Option<Arc<power::PowerBar>>>,
     /// The human's side's control bar frame, loaded on the first frame.
@@ -1941,6 +1949,16 @@ fn snapshot(
     } else {
         Vec::new()
     };
+    let advice = if score_screen.is_some() {
+        let local = loaders.local_player.unwrap_or(frame.human);
+        let listed = scores.iter().any(|r| r.player == local);
+        loaders
+            .advice
+            .get_or_insert_with(|| academy_advice(ctx, local, listed, &loaders.text))
+            .clone()
+    } else {
+        Vec::new()
+    };
     Snapshot {
         home,
         hero,
@@ -2035,8 +2053,81 @@ fn snapshot(
         score_screen,
         exited,
         scores,
+        advice,
         placement,
     }
+}
+
+/// The local player's client-side academy records since the last frame.
+/// `recordDoubleClickAttackMoveOrderGiven` needs `m_doubleClickAttackMove`,
+/// off by default and not offered by the port, so it never records.
+#[derive(Debug, Clone, Copy, Default)]
+struct AcademyClient {
+    drag_selections: u32,
+}
+
+/// Adds the client's academy records to the local player's stats, which
+/// the original keeps on the logic's player object (no CRC reads them).
+fn take_academy_client(shared: &Shared, frame: &mut LiveFrame<'_, '_>) {
+    let client = std::mem::take(&mut *lock(&shared.academy_client));
+    if let Some(p) = frame.ctx.players.players.get_mut(frame.human) {
+        let a = &mut p.academy;
+        a.drag_select_units = a.drag_select_units.wrapping_add(client.drag_selections);
+    }
+}
+
+/// `populatePlayerInfo`'s academy block for the local player: in a
+/// skirmish or an internet game, its `calculateAcademyAdvice` tips, each
+/// fetched (`"\n\n"` and the label's text); otherwise none, the list left
+/// empty. The draws are `GameClientRandomValue`'s, from the client's own
+/// generator.
+fn academy_advice(
+    ctx: &NewObjectContext<'_>,
+    local: usize,
+    listed: bool,
+    text: &generals::Text,
+) -> Vec<String> {
+    use iron_dunes_logic::academy::{client_random_value, AdviceContext};
+    use iron_dunes_logic::player::GameMode;
+    if !listed
+        || !matches!(
+            ctx.players.game_mode,
+            GameMode::Skirmish | GameMode::Internet
+        )
+    {
+        return Vec::new();
+    }
+    let Some(player) = ctx.players.players.get(local) else {
+        return Vec::new();
+    };
+    let neutral_vehicles_sniped = ctx
+        .players
+        .players
+        .first()
+        .map_or(0, |n| n.academy.vehicles_sniped);
+    let advice = AdviceContext {
+        now: ctx.frame,
+        // `m_useAlternateMouse`: the port has only the default interface.
+        alternate_mouse: false,
+        local_mines: player.academy.mines,
+        neutral_vehicles_sniped,
+    };
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0x2545_f491, |d| d.as_nanos() as u64);
+    let mut rand = |lo: i32, hi: i32| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        client_random_value((seed >> 32) as u32, lo, hi)
+    };
+    player
+        .academy
+        .calculate_advice(&advice, &mut rand)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|label| format!("\n\n{}", text.fetch_shown(label.as_bytes())))
+        .collect()
 }
 
 /// `getPlayerDisplayName` as a retail skirmish sets it from its slots
@@ -2212,6 +2303,7 @@ fn score_rows(
         let c = p.color;
         rows.push(score::Row {
             slot,
+            player: index,
             name: player_name(names, index),
             colour: [(c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8],
             observer: p.observer,
@@ -2733,6 +2825,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         difficulty: args.difficulty,
         names: None,
         score_screen: None,
+        advice: None,
         scene,
         text: generals::Text::load(&mut fs),
         end_screens: HashMap::new(),
@@ -3086,6 +3179,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             // `exitQuitMenu`'s `MSG_CLEAR_GAME_DATA` (or a replay's end):
             // `clearGameData` shows the score screen, and the game waits
             // to be left.
+            take_academy_client(shared, frame);
             let shot = snapshot(frame, &mut fs, &mut loaders, None, None, true);
             publish(shared, &mut loaders, shot);
             lock(&shared.status).grace_done = true;
@@ -3208,6 +3302,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             frame.human = p;
         }
         loaders.scene.set_view_region(*lock(&shared.view_region));
+        take_academy_client(shared, frame);
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query, aim, false);
         frame.human = local;
         loaders.local_player = None;
@@ -5230,6 +5325,11 @@ impl App {
                 }
             }
             select_rules::Outcome::Select { ids, new_group } => {
+                // `SelectionTranslator`'s drag: more than one drawable
+                // selected is `recordDragSelection`.
+                if !point && ids.len() > 1 {
+                    lock(&self.shared.academy_client).drag_selections += 1;
+                }
                 self.select(&ids, new_group);
                 let own: Vec<ObjectId> = candidates
                     .iter()
@@ -7888,6 +7988,7 @@ impl App {
                 &mut frame,
                 screen,
                 &latest.scores,
+                &latest.advice,
                 screen_wh[0],
                 screen_wh[1],
                 label.as_deref(),
@@ -9229,6 +9330,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         status: Mutex::new(Status::default()),
         orders: Mutex::new(Vec::new()),
         kaiju_armed: Mutex::new(false),
+        academy_client: Mutex::new(AcademyClient::default()),
         human: Mutex::new(None),
         observed: Mutex::new(None),
         placement: Mutex::new(None),

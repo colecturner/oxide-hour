@@ -776,11 +776,19 @@ pub(crate) fn grant_upgrade(
             object,
             template_mask(&upgrades.templates[template]),
             ctx,
-        )
+        )?;
     } else {
         let player = controlling_player(list, ctx, object);
-        add_player_upgrade(list, player, template, UpgradeStatus::Complete, ctx)
+        add_player_upgrade(list, player, template, UpgradeStatus::Complete, ctx)?;
     }
+    // `recordUpgrade( upgradeTemplate, TRUE )`, for the player that
+    // controls the object now.
+    let classification = upgrades.templates[template].academy_classification;
+    let player = controlling_player(list, ctx, object);
+    if let Some(stats) = crate::academy::stats(ctx, player) {
+        stats.record_upgrade(classification, true);
+    }
+    Ok(())
 }
 
 /// `onBuildComplete` of an object's create modules, for map objects made

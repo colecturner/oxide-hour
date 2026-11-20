@@ -33,6 +33,7 @@ macro_rules! surface {
     }};
 }
 
+pub mod academy;
 pub mod ai;
 pub mod ai_crc;
 pub mod ai_player;

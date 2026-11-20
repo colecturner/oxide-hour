@@ -1046,6 +1046,7 @@ fn finish_structure(
     add_object_to_pathfind_map(list, ctx, goal);
     let rebuild = crate::score_keeper::is_rebuild_worker(list, object);
     crate::score_keeper::structure_completed(list, ctx, player, goal, rebuild);
+    crate::academy::record_production(list, ctx, player, goal);
     adjust_power_for_player(list, ctx, goal, player, true);
     on_structure_produced(list, ctx, player, goal)?;
     on_build_complete(list, goal, ctx)?;

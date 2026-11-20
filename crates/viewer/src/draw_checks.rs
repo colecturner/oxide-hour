@@ -740,6 +740,7 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
         difficulty: 2,
         names: None,
         score_screen: None,
+        advice: None,
         scene,
         text: generals::Text::load(fs),
         end_screens: HashMap::new(),
