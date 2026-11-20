@@ -54,7 +54,7 @@ struct Game {
 }
 
 /// A new game with a neutral player and `Player_1`, both America, as
-/// `crates/logic/tests/object.rs` builds one.
+/// `crates/logic/tests/object/main.rs` builds one.
 fn new_game() -> Game {
     let mut data = GameData::default();
     data.init_upgrade_center();

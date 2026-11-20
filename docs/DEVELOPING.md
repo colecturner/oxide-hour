@@ -36,6 +36,17 @@ IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
   cargo test --workspace -- --nocapture
 ```
 
+The logic tests live in `crates/logic/tests/`, grouped into topic binaries
+(`aircraft`, `ai_skirmish`, `combat`, `contain`, `movement`, `object`, `pools`,
+`scripts` and so on), each a directory of one file per subject. Run one topic
+with `cargo test -p iron-dunes-logic --release --test <topic>`, or the tests of
+one file with `--test <topic> <file>::`. `skirmish_headless_gate` stays its own
+binary because `tools/skirmish_matrix.sh` runs it. Tests that need the game
+installation read `IRON_DUNES_INSTALL` and skip without it. The LAN tests in
+`crates/net/tests/lan.rs` read `IRON_DUNES_REPLAY_CORPUS`, the folder that holds
+the `.rep` files (it defaults to the pinned corpus under `reference/checkouts/`,
+and the tests skip when that folder is missing).
+
 A crafted replay is compared with its retail oracle by printing the port's
 logic CRCs (`IRON_DUNES_REPLAY_PRINT_CRCS=1`) and passing them to
 `tools/craft_compare.py`. `IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1` computes the

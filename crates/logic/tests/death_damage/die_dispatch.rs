@@ -974,12 +974,12 @@ fn a_neutron_missile_dies_quietly_while_the_ported_die_modules_run() {
         result.unwrap();
         assert!(list.objects[missile].effectively_dead);
 
-        // StructureCollapseUpdate's die side is ported (tests/structure_collapse.rs).
+        // StructureCollapseUpdate's die side is ported (tests/death_damage/structure_collapse.rs).
         let collapse = spawn(list, ctx, b"TestCollapse", human_team, [40.0, 40.0, 0.0]);
         attempt_damage(list, ctx, collapse, &lethal("NORMAL")).unwrap();
 
         // StructureToppleUpdate's die side is ported
-        // (tests/structure_topple_die.rs): it starts its dramatic pause.
+        // (tests/death_damage/structure_topple_die.rs): it starts its dramatic pause.
         let topple = spawn(list, ctx, b"TestTopple", human_team, [40.0, 40.0, 0.0]);
         attempt_damage(list, ctx, topple, &lethal("NORMAL")).unwrap();
         let state = list.objects[topple]

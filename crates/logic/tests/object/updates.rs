@@ -886,7 +886,7 @@ fn a_hazard_cleaner_is_a_veteran_and_scans_every_so_often() {
 #[test]
 fn an_ocl_after_cooldown_waits_for_its_current_weapon() {
     // With no weapon in its slot, never valid nor firing; with one, it
-    // counts the weapon's shots (tests/fire_ocl.rs covers the firing).
+    // counts the weapon's shots (tests/specials/fire_ocl.rs covers the firing).
     run_frames(b"Sprayer", 3, |_, _, _| {}).unwrap();
     run_frames(b"PrimarySprayer", 3, |_, _, _| {}).unwrap();
 }

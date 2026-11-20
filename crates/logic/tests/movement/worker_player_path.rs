@@ -10,7 +10,7 @@
 // reference/ea-DozerAIUpdate.cpp:2343-2424, whose default arm is the same
 // while its distinct `AICMD_MOVE_AWAY_FROM_UNIT` arm is deliberately not
 // copied. The Rust stop being replaced is the `Unsupported` for a player's
-// command to a worker in `crates/logic/src/ai/moving.rs`.
+// command to a worker in `crates/logic/src/ai/moving/`.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::module::MODEL_CONDITION_NAMES;

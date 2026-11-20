@@ -1,7 +1,7 @@
 // Wave-053 movement stops: the stock AI modules are all admitted by the
 // moving dispatch, and the `AIInternalMoveToState::onEnter` failure for an
 // `OBJECT_STATUS_IMMOBILE` object is handled by the states whose entry
-// lives in `moving.rs`. References: reference/ea-AIStates.cpp:1621-1650,
+// lives in `ai/moving/`. References: reference/ea-AIStates.cpp:1621-1650,
 // 2149-2195, 6221-6280; reference/ea-AIUpdate.cpp:2888-2920,
 // 3351-3410, 3582-3620, 3735-3800; reference/ea-StateMachine.cpp:563-650;
 // reference/ea-AIStateMachine.h:160-166.

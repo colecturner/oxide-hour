@@ -9,7 +9,7 @@
 // (reference/ea-RailedTransportAIUpdate.cpp:256-271). The base dispatch is
 // reference/ea-AIUpdate.cpp:2626-2735. The Rust stops being replaced are the
 // `Unsupported` gates in `MOVING_AI_MODULES` in
-// crates/logic/src/ai/moving.rs.
+// crates/logic/src/ai/moving/mod.rs.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;

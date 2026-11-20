@@ -28,7 +28,7 @@ one-frame `_TIMER_AWFLAG_TURNOFF` timer, `Reset Attack Flag1` requires
 both the set flag and the expired timer
 (`reference/ea-ScriptEngine.cpp:6718-6733`), and the generic group
 observes the flag later in the same update. The opt-in
-`crates/logic/tests/skirmish_attack_wave_launch.rs` runs Winding River
+`crates/logic/tests/ai_skirmish/skirmish_attack_wave_launch.rs` runs Winding River
 and the stock `Data\Scripts\SkirmishScripts.scb` for 60,000 frames and
 asserts wave 4, a `_LAUNCH_ATTACK1` frame with a `USA Attack Enemy Base`
 sequence queued, and an AI team in an attack state; a run reports the
@@ -1305,7 +1305,7 @@ port observations, not a retail trace.
    The search is an error where the zones or cells are unknown. Paths
    are found as moves ask for them (item 7). Not ported: removing
    footprints.
-7. Moves (`crates/logic/src/ai/moving.rs`): `aiMoveToPosition` from
+7. Moves (`crates/logic/src/ai/moving/`): `aiMoveToPosition` from
    the AI or a player, through `aiDoCommand` (the dead, a computer
    player's sleeping units, and a player's command to a module whose
    `ForbidPlayerCommands` is set ignore it) and `privateMoveToPosition`
@@ -1805,7 +1805,7 @@ are headless port observations, not a retail trace comparison. At 12,000 frames 
 progress, starting buildings and dozer, build-list growth, an
 `AISkirmishPlayer` for every occupied computer slot and the per-map civilian
 types; from 30,000 frames it also asserts the AI's attack, the human command center's destruction and victory. The full gate refuses a map or slot that places no
-starting building. `crates/logic/tests/skirmish_gate_maps.rs` runs the
+starting building. `crates/logic/tests/ai_skirmish/skirmish_gate_maps.rs` runs the
 setup-only path for `Tournament Desert`, `Eastern Everglades`, `Mountain Guns`,
 `Rocky Rampage` and `Hovercraft`. `reference/` has no `VictoryConditions.cpp`,
 so the exact `UPDATE` body is not line-verified.
@@ -1902,7 +1902,7 @@ Allies move out of a unit's way (`moveAllies`, `moveAlliesAwayFromDestination`, 
 
 A computer player's hurt, idle infantry enters the closest heal pad it may (`canGetHealedAt`, `canEnterObject` on a `HealContain`, `AIEnterState`), which the search ignores as an obstacle. A pad that stops taking it sends it idle. Inside, `addToContain` puts it out of the world and `HealContain::update` gives it `maxHealth / framesForFullHeal` each frame; when its stay reaches `framesForFullHeal`, it is set to max health and sent out through `exitObjectViaDoor`, and `getContainCount` counts it. A pad with one exit path is supported; several exit paths are not ported. Defection ejects a pad's riders through `isKickOutOnCapture` (the base `OpenContain` answer), back in the world at the pad's position and layer; a plain `setTeam` capture leaves them inside. Not ported: a mob nexus's or parachute's ejection, and a unit with a crate's collide module.
 
-The pathfinder's searches now cross bridge and wall layers: a search steps between a layer and the ground at the cells that connect them, the hierarchical search links a bridge's two ends and treats a goal on a bridge as reached in the bridge's zone, a path's nodes carry their layers (a step between layers marks the node above the ground, and optimizing keeps to three steps past a change of layer), following a path moves the unit onto the layer it heads for when it touches that bridge, and destinations are adjusted on the layer at the destination. `crates/logic/tests/bridge_layer_entry.rs` covers Winding River's four bridges both ways and from both starts, and releases and restores layer cell infos across destroy and repair.
+The pathfinder's searches now cross bridge and wall layers: a search steps between a layer and the ground at the cells that connect them, the hierarchical search links a bridge's two ends and treats a goal on a bridge as reached in the bridge's zone, a path's nodes carry their layers (a step between layers marks the node above the ground, and optimizing keeps to three steps past a change of layer), following a path moves the unit onto the layer it heads for when it touches that bridge, and destinations are adjusted on the layer at the destination. `crates/logic/tests/structures_economy/bridge_layer_entry.rs` covers Winding River's four bridges both ways and from both starts, and releases and restores layer cell infos across destroy and repair.
 
 `Pathfinder::find_broken_bridge_for_repair` resolves both ends' layers and clipped cells, compares their effective zones as terrain and again through the locomotor set, and returns none when they match. It then walks the layers from the ground up; a destroyed layer whose ground-connected entry cells reach both zones returns that bridge's object, or `INVALID_ID` when the layer has no bridge object, as retail returns true with an invalid id. `find_broken_bridge` delegates to it and keeps its object-only result, so a connecting destroyed layer with no bridge object reads as none there. `AISkirmishPlayer::check_bridges` is now called by `SKIRMISH_FOLLOW_APPROACH_PATH` with the team's first member and every waypoint from the chosen waypoint to the end of the terrain waypoint list, matching `Waypoint::getNext` (`reference/ea-ScriptActions.cpp:1728`, `reference/ea-TerrainLogic.h:106`); it walks those indexes, uses the unit's locomotor surfaces for the quick path check, and returns true when a broken bridge joins the points, as retail does, for a skirmish AI player. Before returning, a broken bridge's id goes to `AIPlayer::repairStructure`, whose queue (up to two, ignoring missing, pristine and duplicate ids) `updateBridgeRepair` drains once a second: it drops missing entries, takes the closest dozer or queues one when none is free, records the dozer's origin, retries `aiRepair` until the head is pristine and the dozer has no task, then shifts the queue and, when none is left, sends the dozer home to the base center or its origin. A dozer busy building causes a replacement to be queued, and the reserved repair dozer is excluded from `find_dozer`. `can_repair_object` still refuses `KINDOF_BRIDGE`/`BRIDGE_TOWER` (repair cut 12/12/02), so a stock bridge is queued and retried without a repair task; an invalid bridge id queues nothing and returns true.
 
@@ -1926,7 +1926,7 @@ A jet with a space reserved on its carrier taxis, healing while idle there at th
 
 A mob member catches up with its nexus, on its panic or wander locomotors, or dies after its crisis time, wanders with it, and stops with it (`MobMemberSlavedUpdate::update`). Standing, when the nexus's last command came from the AI, it has spawned members and fewer than its `Squirrelliness` share (clamped to `[0, 1]`) of them self task, a member last ordered by anything but the AI takes its next mood target; one different from its victim starts a 999-shot AI attack and marks it self tasking, and the mark clears only when the member has no victim. The original's remembered master victim (`m_primaryVictim`) is not kept, so the member does not re-attack it when it has none. `AutoHealBehavior` now heals, itself, its player's objects or its allies in range, and `AIFollowPathState` goes on from each point of its path to the next.
 
-A train brakes to a stop at a station, a wall on the pathfinder while it waits, tells every car's riders to leave through their AI (not instantly) down the trailer chain (`disembark`, `CMD_FROM_AI`), and leaves again; it clears its own `disembark` flag only after the whole chain has been ordered, and a riderless train does nothing (`makeAWallOutOfThisTrain`). Every car with a contain asks its riders with an AI to leave, whatever the container kind; a contain whose rider accessor is not written leaves its occupants in place rather than stopping the frame. A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps; the train's disembark and end of line also have `crates/logic/tests/train_disembark.rs` and `crates/logic/tests/railroad_end_and_disembark.rs`.
+A train brakes to a stop at a station, a wall on the pathfinder while it waits, tells every car's riders to leave through their AI (not instantly) down the trailer chain (`disembark`, `CMD_FROM_AI`), and leaves again; it clears its own `disembark` flag only after the whole chain has been ordered, and a riderless train does nothing (`makeAWallOutOfThisTrain`). Every car with a contain asks its riders with an AI to leave, whatever the container kind; a contain whose rider accessor is not written leaves its occupants in place rather than stopping the frame. A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps; the train's disembark and end of line also have `crates/logic/tests/contain/train_disembark.rs` and `crates/logic/tests/contain/railroad_end_and_disembark.rs`.
 
 A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). `addTargeter` (a jet's attackers missing after it has attacked) is not kept. The object's `FiringTracker` helper is ported (`crates/logic/src/firing_tracker.rs`; `reference/ea-FiringTracker.cpp:52-348`): `shotFired` counts consecutive shots at one victim, a target switch inside the coast continuing the count; raises `CONTINUOUS_FIRE_MEAN` past `ContinuousFireOne` and `CONTINUOUS_FIRE_FAST` past `ContinuousFireTwo` as exclusive conditions; clears both after `ContinuousFireCoast` plus one final second; marks a `FAERIE_FIRE` victim with `TARGET_FAERIE_FIRE`; and reloads all ammo after `AutoReloadWhenIdle`. It lives on `WeaponSet`, sleeps through `calcTimeToSleep` and wakes its helper module, and a temporary collision weapon set copies it back after the swap. Its save/load transfer is not modelled; retail hashes that module state only in save/load, while the logic CRC hashes the resulting weapon-bonus bits.
 
@@ -2961,14 +2961,14 @@ farthest from every taken spot, as `populateRandomStartPosition`'s
 unplaced-team branch does (`reference/ea-GameLogic.cpp:944-1039`), with too
 few start positions an error rather than a panic. The full gate requires every
 occupied slot to place a starting building and fails rather than passing
-without advancing frames. `crates/logic/tests/skirmish_gate_maps.rs` runs the setup-only path for
+without advancing frames. `crates/logic/tests/ai_skirmish/skirmish_gate_maps.rs` runs the setup-only path for
 `Tournament Desert`, `Eastern Everglades`, `Mountain Guns`, `Rocky Rampage` and
 `Hovercraft`, checks those per-map player types plus `Tournament Desert`'s one
 campaign civilian, and reports `Hovercraft`'s missing `Player_1_Start` as a
 skip. A four-player free-for-all with US, China and GLA AIs runs 20,000 frames
 with no stop on Golden Oasis, Fallen Empire and Homeland Alliance.
 
-An opt-in stock campaign gate, `crates/logic/tests/campaign_headless_gate.rs`
+An opt-in stock campaign gate, `crates/logic/tests/scripts/campaign_headless_gate.rs`
 (`IRON_DUNES_INSTALL`; optional `IRON_DUNES_CAMPAIGN_MAP` default `MD_USA01`,
 `IRON_DUNES_FRAMES` default 900, `IRON_DUNES_DIFFICULTY` `easy`, `normal` or
 `hard` (or 0, 1 and 2) default `normal`, and `IRON_DUNES_CHALLENGE_GENERAL`

@@ -438,7 +438,7 @@ so with stock data `isPossibleToMakeUnit` refuses every place and the
 message has no logic effect; a modded command set or the port's own
 client gets walls. The length and division are plain f32; their x87
 evaluation was not audited against the binary. Tests:
-crates/logic/tests/dozer_construct_line.rs (tiling to the end, the cap,
+crates/logic/tests/structures_economy/dozer_construct_line.rs (tiling to the end, the cap,
 an immobile block ending the line, shroud leaving only the start, a
 dozer without the button building nothing).
 

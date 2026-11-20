@@ -1077,7 +1077,7 @@ Patch: forkSW44b.patch (7e6f046a).
 - Same order as retail, no departure. Other port sites that model
   `convertBonePosToWorldPos(bone, NULL, &worldPos, NULL)` still use
   `transform_vector` and are candidates (no replay has caught one): death.rs
-  and contain.rs exit bones, parking_place.rs HeliPark01, contain.rs fire
+  and contain/exit.rs exit bones, parking_place.rs HeliPark01, contain/fire_points.rs fire
   points, bonefx.rs, ai/deliver.rs, dock.rs. Check each first: some are
   `Drawable::` or `transformPoint` calls compiled differently.
 

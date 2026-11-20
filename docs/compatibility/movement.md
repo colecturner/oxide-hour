@@ -186,7 +186,7 @@ at frame 16535 and lost its velocity in retail. With this and note
 
 An airborne locomotor target takes its height from the cached
 `getHeightAboveTerrain()` (reference/ea-AIUpdate.cpp:2299-2303).
-`finish_locomotor` (ai/moving.rs) and the goal-None branch of
+`finish_locomotor` (ai/moving/locomotor.rs) and the goal-None branch of
 `do_locomotor` (ai.rs) now use the cache. `MissileAIUpdate::update`
 calls `setLayer` after it (ea-MissileAIUpdate.cpp:742-746), and
 `setLayer` keeps the cache, so physics on the next frame still measures
@@ -273,4 +273,4 @@ Patch: forkSW43.patch (fc134274).
   `3F4EFA8A 3F16A6C0 335CF645 ...`). The first mismatch at 34743 is gone: e3
   now matches the oracle to its end, so ShockWave batch 20 is 8/8.
 - Test: `a_stunned_object_killed_by_its_bounce_dies_rolled_upside_down_where_it_was`
-  (crates/logic/tests/pool_physics.rs).
+  (crates/logic/tests/pools/pool_physics.rs).

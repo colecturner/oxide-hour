@@ -371,7 +371,7 @@ through `findClosestPath`/the hierarchical searches and allocates 24
 cells, where the port allocated 20. That is the first logic CRC
 difference, the pathfinder's `m_cumulativeCellsAllocated` at 36359, and
 881's transforms drift from 36360. Test:
-`crates/logic/tests/dozer_closest_mine.rs` puts a far mine and then a
+`crates/logic/tests/structures_economy/dozer_closest_mine.rs` puts a far mine and then a
 near mine in the bored dozer's partition cell. The far one is found
 first. The test fails without the fix. Old first mismatch: `CRC
 MISMATCH computed frame 36400 recorded frame 36411 player 2 expected
@@ -460,7 +460,7 @@ used a flag cached at the Chinook's own update. New `ai::is_idle_now`;
 every `ai(..).is_idle()` caller uses it (21 sites, plus contain/spawn
 exit, team idle, supply transitions). d1: the rider now exits at its
 own cell, 0 pathfinder cells as in retail. First divergence 5494 ->
-5545 -> 5813. Test: tests/chinook_exit_wanting.rs.
+5545 -> 5813. Test: tests/aircraft/chinook_exit_wanting.rs.
 
 ### Note 303
 
@@ -473,12 +473,12 @@ skirmish approach path. As a result, `trigger_named`,
 `skirmish_enemy_player` and `skirmish_approach_waypoint` now take `&mut
 ctx`. Test: `the_approach_path_looks_for_the_enemy_again_when_due`.
 Fixture changes (assertions unchanged):
-tests/skirmish_approach_path_actions.rs: the fixture players are now
+tests/ai_skirmish/skirmish_approach_path_actions.rs: the fixture players are now
 skirmish AIs (`set_player_type(Computer, true, false)`), and
 `set_enemy` sets `frame_to_check_enemy = frame + 150`. Retail gives a
 campaign AI no current enemy, so the old fixture relied on the port's
 previous wrong fallback. The expected paths are unchanged.
-tests/supply_center_and_nearest_team.rs
+tests/structures_economy/supply_center_and_nearest_team.rs
 `a_non_cash_generator_uses_the_script_current_players_enemy`: the
 script's current player (the neutral player) is now made a skirmish AI,
 holding `current_enemy` with `frame_to_check_enemy = frame + 150`. In
@@ -560,7 +560,7 @@ g5: old first mismatch 15793, new: matches all 24320 frames. Test:
 dozer_construct_at_position.rs
 `a_dozer_at_its_site_shows_the_scaffold_before_any_construction`. It
 fails without the fix. The aircraft path is now also traced (`T frame
-id aircraft path to ... nodes [...]`, moving.rs `compute_quick_path`).
+id aircraft path to ... nodes [...]`, ai/moving/path.rs `compute_quick_path`).
 
 ### Note 342
 

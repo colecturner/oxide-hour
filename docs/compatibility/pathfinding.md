@@ -135,7 +135,7 @@ port's went around through (3300.5, 2860.5) and (3290.5, 2850.5) (7
 segments), so the unit turned the other way and its transform split at
 53126. Change: `pathfind::search::patch_path` sets the start alias only
 when the parent cell had no info. Regression test:
-`crates/logic/tests/patch_path_start_cell.rs` (fails without the fix
+`crates/logic/tests/movement/patch_path_start_cell.rs` (fails without the fix
 with the same one-cell detour). First mismatch: Golden 53200 (recorded
 53235) → 55200 (recorded 55234). 366648 (13501 frames) and 00-03-45
 (20866) still complete.
@@ -155,7 +155,7 @@ ea-AIPathfind.cpp:452-458: the last node gets the layer from
 `getLayerForDestination`. The port kept the old layer, so the chase
 path's end on bridge layer 4 was read as ground (findAttackPath cell
 compare). The fix is in path.rs `update_last_node(pos, layer)`, with
-callers in chase.rs (contact weapon) and moving.rs (ultra accurate).
+callers in chase.rs (contact weapon) and ai/moving/path.rs (ultra accurate).
 Test: path.rs `the_last_node_takes_the_layer_of_its_new_point`. e4 now
 diverges at 15425 (was 11355).
 

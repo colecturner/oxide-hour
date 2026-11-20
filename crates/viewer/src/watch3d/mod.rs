@@ -298,7 +298,7 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
     Ok(())
 }
 
-// Hooks for `play` (crates/viewer/src/play.rs): the scene pieces it shares
+// Hooks for `play` (crates/viewer/src/play/): the scene pieces it shares
 // with watch3d. Nothing above uses them.
 
 #[cfg(test)]

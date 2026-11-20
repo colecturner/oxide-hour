@@ -183,7 +183,7 @@ Patch: forkAU5.patch (80ea3248).
 - Known small departure: the shroud test for a structure's damage FX runs at the end
   of the frame in the port and when the damage is dealt in retail, so a structure
   revealed in that frame plays one BuildingDamage early (stock t7 deathvalley:
-  134 against 135). The visual DamageFx path in effects.rs has the same
+  134 against 135). The visual DamageFx path in effects/fx.rs has the same
   destroyed-victim gap.
 - Client record only; no CRC, RNG or save change. Audio request differences against
   retail (stock t7 20000-22000 windowed): 357 to 19; ShockWave c6 headless 28 to 15.

@@ -27,7 +27,7 @@
 //! waypoints (`CommandMap.ini`'s `BEGIN_WAYPOINTS`). A bar button that
 //! needs a target waits for a left click on one.
 //!
-//! The command bar (`controlbar.rs`) shows the selected object's buttons:
+//! The command bar (`controlbar/`) shows the selected object's buttons:
 //! a dozer's structures enter placement (`placement.rs`) and a factory's
 //! units and upgrades are queued (`MSG_QUEUE_UNIT_CREATE`,
 //! `MSG_QUEUE_UPGRADE`); a right click on a queued item cancels it, and a

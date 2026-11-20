@@ -218,7 +218,7 @@ action (`doEnableOrDisableObjectDifficultyBonuses`,
 every live object in the original's list order (newest first).
 Multiplayer and skirmish games are unchanged, because the apply
 step needs `GAME_SINGLE_PLAYER`. Test:
-`crates/logic/tests/solo_difficulty_bonus.rs`.
+`crates/logic/tests/scripts/solo_difficulty_bonus.rs`.
 
 ### Note 403
 

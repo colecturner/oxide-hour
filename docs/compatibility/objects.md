@@ -713,7 +713,7 @@ collisions and the stale coi in their shared cell no longer gave
 retail's 15848↔22121 contact, so 15848 was not blocked.
 `PartitionManager` now records objects unregistered while the contact
 list is processed (`contact_list_removed`) and skips their pairs. Test:
-crates/logic/tests/partition_contact_removed.rs (fails without the
+crates/logic/tests/movement/partition_contact_removed.rs (fails without the
 fix). 18-13-02: first mismatch 33300 → none (all 360 CRC checks match,
 41032 frames).
 
@@ -1066,7 +1066,7 @@ power plants therefore never counted. ShockWave GC_LaserGeneral's
 AI read as unpowered at frame 0, and its "If Power is Low" script
 drew an extra random timer. Test:
 `an_initially_built_power_plant_counts_its_energy` in
-`crates/logic/tests/ai_build_list_unit.rs`.
+`crates/logic/tests/ai_skirmish/ai_build_list_unit.rs`.
 
 ### Note 426
 
@@ -1206,7 +1206,7 @@ Retail hooks (wakeUpAndAttemptToTarget at 0x5adba0, markAsDetected at 0x6b4e80,
 setWakeupIfInRange at 0x6b4de0) confirmed that retail neither detects nor wakes
 there. The detector now uses `partition::objects_in_range` (`Center2d`), which
 also gives retail's `ITER_FASTEST` order. Test:
-`crates/logic/tests/stealth_detector_cells.rs`.
+`crates/logic/tests/combat/stealth_detector_cells.rs`.
 
 Effect: e3's first mismatch moved from 25442 to 34743 (of 40471). The other
 seven sw20craft replays still match to their ends.

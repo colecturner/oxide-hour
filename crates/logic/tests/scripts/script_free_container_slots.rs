@@ -509,7 +509,7 @@ fn free_container_slots_read_the_garrison_riders_and_keep_unsupported_out() {
             // `MobNexusContain::getContainMax` (its `Slots`) is not one of
             // the accessors this port has written, so the condition answers
             // false rather than stopping; the accessor belongs to
-            // `contain.rs`, not to the condition.
+            // the `contain` module, not to the condition.
             spawn(
                 list,
                 ctx,

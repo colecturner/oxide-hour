@@ -296,7 +296,7 @@ object 68, the partition filter loop passed LiveMapEnemies (vtable
 0x951978) and then stopped at vtable 0x951B44. That vtable is the
 RejectBuildings filter (it is set by the constructor 0x521c30 that
 findClosestEnemy calls). Test:
-`crates/logic/tests/disguised_targets.rs`
+`crates/logic/tests/combat/disguised_targets.rs`
 `a_neutral_building_hiding_a_stealth_garrison_is_not_acquired`. Setup:
 a computer hunter's idle scan; a neutral bunker that its human enemy's
 rider entered through `AIEnterState`. With a STEALTH_GARRISON rider,
@@ -384,7 +384,7 @@ new field. Results: **Golden:** first mismatch moves from 94300
 matches retail in both draws and transforms. **Other replays:** 366648
 matches through all 134 CRC checks and 00-03-45 through all 208.
 **Checks:** fmt, workspace Clippy (`-D warnings`) and the release logic
-suite pass. The patch (`git diff HEAD~1 HEAD`) touches only contain.rs,
+suite pass. The patch (`git diff HEAD~1 HEAD`) touches only the contain module (contain/),
 upgrade.rs and the two test files. It does not depend on AS6 and
 applies cleanly to origin/main b87ce59. The Golden numbers above were
 measured with AS6 included.
@@ -398,9 +398,9 @@ whether the transport is in the air with `isAboveTerrain`, which uses
 (reference/ea-Object.cpp:2775-2781). The port used the raw height above
 the ground, so Red Guard riders leaving troop crawler 559 on a bridge
 (g6-airforce-6ffa) got ALLOW_TO_FALL where retail's physics flags
-stayed 0x29. `contain.rs` `remove_from_contain_via_iterator` and
+stayed 0x29. `contain/remove.rs` `remove_from_contain_via_iterator` and
 `is_exit_busy` now call `crate::ai::height_above_terrain`. Test:
-garrison_exit.rs `a_transport_on_a_bridge_is_not_in_the_air`. g6's
+contain/garrison_exit.rs `a_transport_on_a_bridge_is_not_in_the_air`. g6's
 first divergence moves from 6211 to 27590 with the next fix.
 
 ### Note 337
@@ -440,7 +440,7 @@ explicit condition. `pristine_bone_transforms` is now that function
 called with `model_condition`. `load_garrison_points` applies retail's
 three cumulative switches to the drawable's current condition.
 `load_station_garrison_points` applies the pristine switch.
-Test: `crates/logic/tests/garrison_damage_fire_points.rs`: An enclosing
+Test: `crates/logic/tests/contain/garrison_damage_fire_points.rs`: An enclosing
 bunker starts damaged (90/200 health). Its `GARRISONED` and `DAMAGED
 GARRISONED` arts have different fire points, and its ungarrisoned arts
 have others again. After a GI enters, the cached pristine points must
@@ -467,7 +467,7 @@ scattered to a nearby position, drawing random numbers, before it was
 destroyed. In ShockWave oracle replay s2-salvage-vs-special a GLA
 terrorist bike (`RiderChangeContain`) died at 10869 with its
 grenadier rider; the draws put the port off from 10870. The
-transport part of `remove_from_contain_via_iterator` (contain.rs) now
+transport part of `remove_from_contain_via_iterator` (contain/remove.rs) now
 runs only when retail's would.
 
 ### Note 353

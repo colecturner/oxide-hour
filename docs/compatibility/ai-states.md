@@ -1209,7 +1209,7 @@ lookForInnerTarget asks as ATTACK_TUNNEL_NETWORK_GUARD. That type skips
 the range rejection WeaponSet.cpp:736-740 applies to contained,
 immobile and spawn-weapon sources. New
 `is_able_to_attack_specific_object_as_tunnel_guard`. Test: new
-tests/tunnel_guard_attack_range.rs.
+tests/contain/tunnel_guard_attack_range.rs.
 
 ### Note 308
 

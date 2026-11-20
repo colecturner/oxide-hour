@@ -615,7 +615,7 @@ A patched oracle logged retail's XF/PH for 96604-96612: same position,
 different rotation words. Change: `fire_position_weapon` calls
 `set_firing_condition_for_current_weapon` before
 `fire_current_weapon_at_position`, as the turret and victim paths
-already do. Test: `crates/logic/tests/position_shot_launch_bone.rs`
+already do. Test: `crates/logic/tests/combat/position_shot_launch_bone.rs`
 uses a synthetic art library. The default state's model has its muzzle
 at (2, 0, 4); the `FIRING_A` model has it at (9, 0, 12). A turretless
 position attack must launch its rocket from the `FIRING_A` muzzle.

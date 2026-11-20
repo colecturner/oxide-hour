@@ -13,7 +13,7 @@
 //!   forms. Each button shows its source's recharge clock.
 //!
 //! All of it is read from the logic on the worker thread, as the bar is
-//! (`controlbar.rs`). Retail starts an unstarted shared power timer
+//! (`controlbar/`). Retail starts an unstarted shared power timer
 //! (`getOrStartSpecialPowerReadyFrame`) while it evaluates the bar. The
 //! client never writes to the logic, so it reads such a timer as ready
 //! now, which is the frame the logic would start it at.

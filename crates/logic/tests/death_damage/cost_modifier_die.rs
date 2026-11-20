@@ -339,7 +339,7 @@ fn an_upgraded_power_plant_is_destroyed() {
         build(list, ctx, plant);
         assert!(upgrade_executed(list, plant));
 
-        // `PowerPlantUpgrade::onDelete` is ported (tests/structure_on_delete.rs
+        // `PowerPlantUpgrade::onDelete` is ported (tests/structures_economy/structure_on_delete.rs
         // covers the energy it gives back).
         destroy_object(list, ctx, plant).unwrap();
     });
