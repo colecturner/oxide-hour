@@ -81,6 +81,13 @@ Always send:
   `crashes/` in the configuration directory:
   - Linux: `~/.config/iron-dunes/crashes/` (or `$XDG_CONFIG_HOME/iron-dunes`)
   - Windows: `%APPDATA%\iron-dunes\crashes\`
+
+  A game whose logic stops on something the port has not ported freezes
+  with a red "THE GAME HAS STOPPED" banner. In a LAN game every player stops
+  at the same frame. The game writes `stop-<time>-<pid>.txt` to the same
+  folder, naming the error and the frame. Send it with the game's replay,
+  copied before the next game replaces `LastReplay.rep`. Esc closes the
+  game.
 - **The replay** of a game that went wrong: `Replays/` in the same
   directory (`LastReplay.rep` is the latest game). A desync message
   ("DESYNC DETECTED AT FRAME N") is worth a report with every player's

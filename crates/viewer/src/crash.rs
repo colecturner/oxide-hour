@@ -15,6 +15,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static LAST_REPORT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// The release [`install`] was given, for [`write_stop_report`].
+static VERSION: Mutex<&str> = Mutex::new("");
 
 /// The report the latest panic wrote, if any.
 pub fn last_report() -> Option<PathBuf> {
@@ -138,6 +140,9 @@ fn write_report(version: &str, info: &std::panic::PanicHookInfo<'_>) -> Option<P
 /// Installs the hook: the standard panic message first, then the report
 /// and a line saying where it is. Call once, first thing in `main`.
 pub fn install(version: &'static str) {
+    if let Ok(mut v) = VERSION.lock() {
+        *v = version;
+    }
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);
@@ -162,6 +167,77 @@ pub fn install(version: &'static str) {
             ),
         }
     }));
+}
+
+/// A stop report's text: like a crash report, but for a game whose logic
+/// stopped with an error (a behaviour the port has not ported, or a
+/// failure it reports instead of guessing), so no backtrace. `replay` is
+/// where the game's replay is kept, the other thing worth sending.
+pub fn stop_report_text(r: &Report<'_>, frame: u32, replay: &Path) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "Iron Dunes stop report");
+    let _ = writeln!(s, "version: iron-dunes {}", r.version);
+    let _ = writeln!(s, "build: {}", r.build);
+    let _ = writeln!(
+        s,
+        "platform: {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let _ = writeln!(s, "time (UTC): {}", r.time);
+    let _ = writeln!(s, "command line: {}", r.args.join(" "));
+    for (key, value) in r.settings {
+        let _ = writeln!(s, "{key}={value}");
+    }
+    let _ = writeln!(s);
+    let _ = writeln!(s, "the game logic stopped at frame {frame}:");
+    let _ = writeln!(s, "{}", r.message);
+    let _ = writeln!(s);
+    let _ = writeln!(
+        s,
+        "The game's replay is {} (copy it before the next game replaces it).",
+        replay.display()
+    );
+    s
+}
+
+/// Writes a stop report (see [`stop_report_text`]) for a game whose logic
+/// stopped at `frame` with `message`, and returns its path. Every player
+/// of a LAN game stops at the same frame, so each writes one.
+pub fn write_stop_report(message: &str, frame: u32) -> Option<PathBuf> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let settings: Vec<(String, String)> = std::env::vars()
+        .filter(|(k, _)| k.starts_with("IRON_DUNES_"))
+        .collect();
+    let args: Vec<String> = std::env::args().collect();
+    let version = VERSION.lock().map_or("", |v| *v);
+    let dir = report_dir();
+    let replay = dir
+        .parent()
+        .map_or_else(std::env::temp_dir, Path::to_path_buf)
+        .join("Replays")
+        .join("LastReplay.rep");
+    let text = stop_report_text(
+        &Report {
+            version,
+            build: &iron_dunes_tools::lan_game::build_identity(),
+            time: &utc_time(secs),
+            thread: "logic",
+            message,
+            location: "",
+            args: &args,
+            settings: &settings,
+            backtrace: "",
+        },
+        frame,
+        &replay,
+    );
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("stop-{secs}-{}.txt", std::process::id()));
+    std::fs::write(&path, text).ok()?;
+    Some(path)
 }
 
 /// Whether a Windows console was opened for this program alone (started
@@ -233,5 +309,29 @@ mod tests {
             "thread 'logic' panicked at crates/logic/src/x.rs:1:2:\nindex out of bounds\n"
         ));
         assert!(text.ends_with("backtrace:\n0: main\n"));
+    }
+
+    #[test]
+    fn a_stop_report_names_the_build_the_frame_the_error_and_the_replay() {
+        let args = vec!["iron-dunes".to_owned()];
+        let text = stop_report_text(
+            &Report {
+                version: "1.0.0+abc",
+                build: "iron-dunes 1.0.0 abc sim1 simsrc-0",
+                time: "2026-11-20 07:06:40",
+                thread: "logic",
+                message: "error: X's update is not ported",
+                location: "",
+                args: &args,
+                settings: &[],
+                backtrace: "",
+            },
+            1234,
+            Path::new("cfg/Replays/LastReplay.rep"),
+        );
+        assert!(text.starts_with("Iron Dunes stop report\nversion: iron-dunes 1.0.0+abc\n"));
+        assert!(text
+            .contains("the game logic stopped at frame 1234:\nerror: X's update is not ported\n"));
+        assert!(text.contains("cfg/Replays/LastReplay.rep"), "{text}");
     }
 }

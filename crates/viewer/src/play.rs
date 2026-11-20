@@ -4052,6 +4052,74 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(format!("{stem}-{suffix}.png"))
 }
 
+/// `text` cut to fit `width` pixels at `scale`, ending in "..." when cut.
+fn fit_text(text: &str, width: f32, scale: f32) -> String {
+    if crate::hud::HudFrame::text_width(text, scale) <= width {
+        return text.to_owned();
+    }
+    let mut cut: String = text.to_owned();
+    while !cut.is_empty() && crate::hud::HudFrame::text_width(&format!("{cut}..."), scale) > width {
+        cut.pop();
+    }
+    format!("{cut}...")
+}
+
+/// The port's banner for a game whose logic stopped before it had a
+/// result (not in retail, which crashes instead): the reason, the stop
+/// report's path and how to leave, across the middle of the screen, so a
+/// fullscreen game with no visible title or console still says why it
+/// froze.
+fn draw_stop_banner(
+    frame: &mut crate::hud::HudFrame,
+    w: f32,
+    h: f32,
+    message: &str,
+    report: Option<&Path>,
+) {
+    let scale = 2.0 * h / 800.0;
+    let line_h = 14.0 * scale;
+    let mut lines = vec![
+        "THE GAME HAS STOPPED".to_owned(),
+        message.trim_start_matches("error: ").to_owned(),
+    ];
+    if let Some(path) = report {
+        lines.push(format!("Report: {}", path.display()));
+        lines.push("Please send it with the game's replay (Replays\\LastReplay.rep).".to_owned());
+    }
+    lines.push("Press Esc to close the game.".to_owned());
+    let top = h * 0.3;
+    let tall = line_h * (lines.len() as f32 + 1.0);
+    frame.rect(0.0, top, w, tall, [0.4, 0.0, 0.0, 0.9]);
+    for (i, line) in lines.iter().enumerate() {
+        let line = fit_text(line, w - 40.0 * scale, scale);
+        let tw = crate::hud::HudFrame::text_width(&line, scale);
+        frame.text(
+            (w - tw) / 2.0,
+            top + line_h * (i as f32 + 0.75),
+            scale,
+            &line,
+            [1.0, 1.0, 1.0, 1.0],
+        );
+    }
+}
+
+#[cfg(test)]
+mod stop_banner_tests {
+    use super::fit_text;
+    use crate::hud::HudFrame;
+
+    #[test]
+    fn a_stop_message_is_cut_to_the_banner_width() {
+        assert_eq!(fit_text("short", 1000.0, 1.0), "short");
+        let long = "the damage state callback of SomeVeryLongModuleName is not ported ".repeat(8);
+        let width = 300.0;
+        let cut = fit_text(&long, width, 1.0);
+        assert!(cut.ends_with("..."), "{cut}");
+        assert!(HudFrame::text_width(&cut, 1.0) <= width, "{cut}");
+        assert!(long.starts_with(cut.trim_end_matches("...")));
+    }
+}
+
 /// Tells the window when the logic thread panics, so it does not wait on
 /// a game that will never move again.
 struct PanicGuard {
@@ -4209,6 +4277,8 @@ struct App {
     autotest: Option<Autotest>,
     /// Why the logic stopped before the game had a result.
     stopped: Option<String>,
+    /// The stop report written for [`App::stopped`], if any.
+    stop_report: Option<PathBuf>,
     /// `InGameUI`'s message lines, newest first.
     messages: Vec<UiMessage>,
     /// The game's strings (`data\Generals.str`, else `Generals.csf`).
@@ -8280,6 +8350,7 @@ impl App {
         self.held.clear();
         self.title = None;
         self.stopped = None;
+        self.stop_report = None;
         self.messages.clear();
         self.radar_events.clear();
         self.diplomacy.hide();
@@ -8450,6 +8521,15 @@ impl App {
             if let Some(renderer) = &self.renderer {
                 let (w, h) = renderer.size();
                 crate::setup::lan_shell::draw_overlay(&mut frame, w as f32, h as f32);
+                if let Some(message) = &self.stopped {
+                    draw_stop_banner(
+                        &mut frame,
+                        w as f32,
+                        h as f32,
+                        message,
+                        self.stop_report.as_deref(),
+                    );
+                }
             }
             if let Some(path) = crate::setup::lan_shell::lan_overlay::take_shot() {
                 self.capture = Some(path);
@@ -8614,6 +8694,11 @@ impl App {
                     self.attack_armed = false;
                 } else if self.parked_setup.is_some() && self.score_shown() {
                     self.leave_score_screen(event_loop);
+                } else if self.stopped.is_some() {
+                    // The logic is gone: its quit menu could not end the
+                    // game, so Escape closes the program, as the banner says.
+                    lock(&self.shared.control).quit = true;
+                    event_loop.exit();
                 } else if self.in_game() {
                     // `TOGGLE_QUIT_MENU`.
                     let event = self.menus.toggle_quit_menu();
@@ -9015,6 +9100,23 @@ impl ApplicationHandler for App {
                 // would otherwise just freeze.
                 eprintln!("the game has stopped: {message}");
                 self.stopped = Some(message.clone());
+                // A logic error (not a panic, which has its crash report)
+                // in a game being played: write a stop report and say
+                // where, on screen too ([`draw_stop_banner`]).
+                if self.camera.is_some()
+                    && message.starts_with("error:")
+                    && !message.contains("panicked")
+                {
+                    let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+                    self.stop_report = crate::crash::write_stop_report(&message, frame);
+                    if let Some(path) = &self.stop_report {
+                        eprintln!(
+                            "A stop report was written to {}; please send it with the game's \
+                             replay.",
+                            path.display()
+                        );
+                    }
+                }
             }
             if self.autotest.as_ref().is_some_and(|t| t.result.is_none()) {
                 self.fail(
@@ -9675,6 +9777,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         error: None,
         autotest,
         stopped: None,
+        stop_report: None,
         messages: Vec::new(),
         text,
         defeat_told: HashSet::new(),
