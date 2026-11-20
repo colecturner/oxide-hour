@@ -293,6 +293,11 @@ single-player mission of `Campaign.ini` (the first, or the 0-based
 default the campaign's own general). The score screen's continue starts the
 next mission, or retries a lost one.
 
+The game starts fullscreen (borderless, over the taskbar), as retail does;
+Alt+Enter switches between fullscreen and a window and the game remembers
+the choice. Start it with `-win` (retail's flag, or `--windowed`) for a
+window.
+
 Controls follow retail's `CommandMap.ini`. A left click selects a unit or
 building (Shift adds, a double click selects every unit of that type on
 screen, Ctrl+A selects all your units) and a drag box-selects. A right click

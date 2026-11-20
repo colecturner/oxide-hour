@@ -18,6 +18,7 @@ mod cursor;
 mod debris;
 mod decals;
 mod diplomacy;
+mod display_mode;
 mod effects;
 mod endgame;
 mod fog;
@@ -181,6 +182,7 @@ moves it) hears the game. --live also plays it.
       [--observe-player] [--screenshot-after <frame>]
       [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
       [--game-script <file> --screenshot <file.png>] [--no-interpolate]
+      [-win | --windowed | --fullscreen]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -240,6 +242,10 @@ pixels. tools/compare_retail.sh --play compares such screenshots with
 retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1). --replay-selects
 puts the local player's recorded selections on screen too, as the clicks
 that made them did (retail_screenshots.sh's SELECT_CLIENT=1).
+The game starts in borderless fullscreen on its monitor, as retail does,
+unless -win (or --windowed, or IRON_DUNES_WINDOWED=1) asks for a window;
+Alt+Enter switches between the two and the choice is kept in IronDunes.ini
+for the next start. Scripted and --size runs always use a window.
 The window redraws at the display's rate and blends the posed models
 between the last two logic frames (at most one frame behind the newest);
 --no-interpolate, or IRON_DUNES_INTERPOLATE=0, draws each logic frame's
@@ -370,7 +376,9 @@ fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, 
 }
 
 fn parse_args() -> Result<Mode, String> {
-    let (mut args, flagged) = profile_args::strip(std::env::args().skip(1).collect())?;
+    let (args, flagged) = profile_args::strip(std::env::args().skip(1).collect())?;
+    // `-win`/`--windowed`/`--fullscreen`, before or after the mode.
+    let mut args = display_mode::strip(args);
     // No command, as when the program is started from a file manager or
     // Explorer: the game, from its setup screen.
     if args.is_empty() {

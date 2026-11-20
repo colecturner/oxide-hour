@@ -24,6 +24,9 @@ the build you are given; what is left is what only people notice.
    set `IRON_DUNES_INSTALL` to the folder that holds `INIZH.big` and start
    it again. A console line `install: warning: ... not retail Zero Hour
    1.04's` means the game data is not 1.04's: patch it first.
+   It starts fullscreen over the taskbar; Alt+Enter switches to a window
+   and back (the choice is remembered), and `-win` on the command line
+   starts it windowed.
 
 ## What to try
 

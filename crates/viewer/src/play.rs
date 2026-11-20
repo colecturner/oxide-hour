@@ -108,7 +108,7 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::CustomCursor;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 #[path = "draw_checks.rs"]
 pub(crate) mod draw_checks;
@@ -4740,6 +4740,23 @@ impl App {
             .is_some_and(|l| l.has_radar || l.radar_forced)
     }
 
+    /// Alt+Enter: switch between borderless fullscreen and a window, and
+    /// keep the choice for the next start ([`crate::display_mode`]).
+    /// Scripted and fixed-size runs stay as they are.
+    fn toggle_fullscreen(&mut self) {
+        if self.scripted() || self.size.is_some() {
+            return;
+        }
+        let Some(window) = &self.window else {
+            return;
+        };
+        let full = window.fullscreen().is_none();
+        window.set_fullscreen(full.then_some(Fullscreen::Borderless(None)));
+        confine_cursor(window, full);
+        crate::display_mode::remember(!full);
+        window.request_redraw();
+    }
+
     /// A script drives the mouse, not the person.
     fn scripted(&self) -> bool {
         self.autotest.is_some()
@@ -8514,6 +8531,22 @@ impl App {
     }
 }
 
+/// Keep the mouse inside the window while fullscreen, so the edge scroll
+/// works on a second monitor's border too (retail clips the cursor to its
+/// window). Not every platform can: the request is best effort.
+fn confine_cursor(window: &Window, confine: bool) {
+    let mode = if confine {
+        CursorGrabMode::Confined
+    } else {
+        CursorGrabMode::None
+    };
+    if let Err(e) = window.set_cursor_grab(mode) {
+        if confine {
+            eprintln!("display: the mouse cannot be confined here ({e})");
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // The HUD's device handles go with the renderer, before the
@@ -8540,6 +8573,18 @@ impl ApplicationHandler for App {
                 .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
                 .with_resizable(false),
             None => attributes,
+        };
+        // Retail runs fullscreen unless started with `-win`
+        // ([`crate::display_mode`]): borderless on the current monitor,
+        // over the taskbar. Scripted and fixed-size runs keep a window.
+        let fullscreen = self.size.is_none()
+            && !self.scripted()
+            && crate::setup::lan_shell::lan_auto::window_size().is_none()
+            && !crate::display_mode::windowed_at_startup();
+        let attributes = if fullscreen {
+            attributes.with_fullscreen(Some(Fullscreen::Borderless(None)))
+        } else {
+            attributes
         };
         let made = (|| -> io::Result<(Arc<Window>, Renderer)> {
             let window = Arc::new(
@@ -8578,6 +8623,7 @@ impl ApplicationHandler for App {
                         .collect();
                     self.cursors.insert(name.clone(), made);
                 }
+                confine_cursor(&window, fullscreen);
                 self.window = Some(window);
                 self.renderer = Some(renderer);
                 self.hud = Some(hud);
@@ -8930,6 +8976,23 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorEntered { .. } => self.cursor_inside = true,
             WindowEvent::CursorLeft { .. } => self.cursor_inside = false,
+            // Alt-tab away frees the mouse; coming back confines it again
+            // while fullscreen.
+            WindowEvent::Focused(focused) => {
+                if let Some(window) = &self.window {
+                    confine_cursor(window, focused && window.fullscreen().is_some());
+                }
+            }
+            // Alt+Enter: fullscreen or a window, remembered for the next run.
+            WindowEvent::KeyboardInput { event, .. }
+                if self.alt
+                    && event.state == ElementState::Pressed
+                    && matches!(event.logical_key, Key::Named(NamedKey::Enter)) =>
+            {
+                if !event.repeat {
+                    self.toggle_fullscreen();
+                }
+            }
             // The autotest drives the mouse itself.
             WindowEvent::CursorMoved { position, .. } if !self.scripted() => {
                 self.cursor_inside = true;
