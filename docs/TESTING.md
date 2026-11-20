@@ -39,8 +39,8 @@ the build you are given; what is left is what only people notice.
 - **Campaign and Generals' Challenge:** a mission or two of each.
 - **Replays:** Load > Load Replay plays a saved game back.
 - **LAN:** two to eight players on one network. Setup, firewall ports and
-  Direct Connect are in the README's
-  [Playing with a friend](../README.md#playing-with-a-friend). Try a
+  Direct Connect are in
+  [Playing with a friend](PLAYING.md#playing-with-a-friend). Try a
   player's program being closed mid-game and started again within two
   minutes: "Rejoin last game" in the lobby puts it back in the game. F11
   in a game shows the network panel (pings, stalls, resends).
