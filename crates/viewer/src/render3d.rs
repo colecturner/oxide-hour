@@ -3116,7 +3116,7 @@ impl Renderer {
             }
         }
         if let (None, Some(textures)) = (&self.sparkle_groups, self.water_sparkles) {
-            let views = textures.map(|t| self.textures.get(t as usize).and_then(Option::as_ref));
+            let views = textures.map(|t| self.textures.view(t));
             if let [Some(sparkles), Some(noise)] = views {
                 let group = |label: &str, view: &wgpu::TextureView| {
                     self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -3252,6 +3252,8 @@ impl Renderer {
         self.models.clear();
         self.scrolling.clear();
         self.water_group = None;
+        self.sparkle_groups = None;
+        self.water_sparkles = None;
     }
 
     /// The models' sampler for a texture's filter: repeating unless a
