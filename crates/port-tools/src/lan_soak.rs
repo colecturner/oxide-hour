@@ -252,6 +252,9 @@ pub struct SoakOptions {
     /// The rejoin's TCP connection to the first survivor asked stalls once
     /// (`--rejoin-stall <s>[@<bytes>]`).
     pub rejoin_tcp_stall: Option<iron_dunes_net::link_sim::TcpStall>,
+    /// The map's path (`maps\<name>\<name>.map`), or `None` for the
+    /// default (Tournament Island, Twilight Flame above four players).
+    pub map: Option<Vec<u8>>,
 }
 
 impl Default for SoakOptions {
@@ -280,6 +283,7 @@ impl Default for SoakOptions {
             rejoin_bad_snapshot: false,
             rejoin_hold: Duration::ZERO,
             rejoin_tcp_stall: None,
+            map: None,
         }
     }
 }
@@ -290,7 +294,9 @@ impl SoakOptions {
         let peers = self.peers.clamp(2, MAX_SLOTS);
         let computers = self.computers.min(MAX_SLOTS - peers);
         let ip = |n: usize| Ipv4Addr::new(127, 0, self.ip_base, 1 + n as u8);
-        let map: &[u8] = if peers + computers > 4 {
+        let map: &[u8] = if let Some(map) = &self.map {
+            map
+        } else if peers + computers > 4 {
             b"maps\\twilight flame\\twilight flame.map"
         } else {
             b"maps\\tournament island\\tournament island.map"

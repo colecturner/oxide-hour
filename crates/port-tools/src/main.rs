@@ -28,7 +28,7 @@ Usage:
                            [--rejoin-stall <s>[@<bytes>]]
                            [--hiccup <p>@<frame>:<ms>] [--client-cost <p>:<ms>]
                            [--display-fps <fps>|auto]
-                           [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
+                           [--mod-dir <dir>] [--map <name>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
                            [--watchdog <s>] [--mesh | --force-mesh | --no-mesh] [--block <from>><to>[@<s>]]
                            [--leave <p>@<frame>[:quit|exit]]
                            [--report <file>]
@@ -89,7 +89,8 @@ every frame (a slow machine drawing a busy battle).
 --display-fps sets the display frame rate each peer reports to the network
 (default 60, as the self test; auto estimates it from each frame's work, as
 play does). --mod-dir plays
-the mod (ShockWave). --seed varies the game seed and the links' random
+the mod (ShockWave). --map plays maps\\<name>\\<name>.map instead of the
+default. --seed varies the game seed and the links' random
 streams, so a run can be repeated; --ip-base N uses 127.0.N.x, so soaks can
 run side by side. --clock-scale N runs the network clock N times faster
 than real time (default 1; above it the logic's CPU time counts N times
@@ -657,6 +658,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "--mod-dir" => {
                         std::env::set_var("IRON_DUNES_MOD_DIR", rest.next().ok_or(USAGE)?)
+                    }
+                    "--map" => {
+                        let name = rest.next().ok_or(USAGE)?;
+                        soak.map = Some(format!("maps\\{name}\\{name}.map").into_bytes());
                     }
                     "--display-fps" => {
                         soak.display_fps = match rest.next().ok_or(USAGE)? {
