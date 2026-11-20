@@ -83,7 +83,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   93 of the 94 in batches 5-23 match to the end (batch 23 is 7 of 8; g5 diverges at 18121, under investigation).
+   All 94 in batches 5-23 match to the end.
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -92,7 +92,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    MD_USA01 through 10,000). On Normal, all 45 stock mission maps in
    MapsZH.big and 7 ShockWave maps (52 missions in all) match to the
    mission's end or to frame 60,000; on Hard and Easy all 45 stock maps
-   match through 3,000 frames. The
+   and all 7 ShockWave maps match to the mission's end or to frame 30,000. The
    check takes a difficulty (`--difficulty`) and a General's Challenge
    general (`--general`); the Hard runs so far match.
 
@@ -1281,6 +1281,20 @@ batches 5-23 match. Gate: 3,528 release tests pass (3,512 debug), the 10
 corpus replays are unchanged, the matrix has 62 runs without a stop plus the
 known Hovercraft map error. The crafted sweep (200 replays) has 8 new sw23craft
 entries: 7 match, g5 at 18121.
+
+c131 (SW48, NP23; notes 515-516): the last open ShockWave crafted replay and
+the Hard and Easy missions. A unit going busy now forgets its state machine's
+goal object, position and path (AIStateMachine::clear), so a Saboteur that began
+unpacking at a helicopter no longer walks to it when a construction moves it
+aside; sw23craft g5 matches to its end (21993 frames), so all 94 ShockWave
+crafted replays in batches 5-23 match. An object's stealth is its last
+StealthUpdate module (the Stealth General's rebels and Stinger soldiers carry
+two), which fixes MD_CHI05_Intro on Hard (11103) and Easy (10975); Hard and Easy
+now match for all 45 stock maps and all 7 ShockWave maps to the mission's end or
+frame 30000 (was 3000). Gate: 3,530 release tests pass (3,514 debug), the 10
+corpus replays are unchanged, the matrix has 62 runs without a stop plus the
+known Hovercraft map error. The crafted sweep (200 replays) is unchanged except
+sw23craft g5, 18121 to match.
 
 ## Dependency replacement inventory
 
