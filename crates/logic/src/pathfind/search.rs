@@ -81,6 +81,43 @@ pub struct MovementMemo {
     /// Counts changes to the zone blocks' passable marks, which the
     /// verdicts read.
     passable_epoch: u32,
+    /// [`clear_cell_for_diameter`]'s answers for ground cells during one
+    /// [`find_ground_path`].
+    clear: ClearMemo,
+}
+
+/// [`clear_cell_for_diameter`]'s answers for the ground cells inside the
+/// map during one [`find_ground_path`] (port-only). The search changes no
+/// cell's kind, flags or standing unit, and no object, so a cell's answer
+/// for a diameter and crusher holds until the search ends.
+#[derive(Clone, Default)]
+struct ClearMemo {
+    /// The running search's stamp; 0 when none runs.
+    stamp: u32,
+    /// The last stamp given out.
+    last: u32,
+    /// By ground cell: the stamp, the diameter, the crusher and the answer
+    /// (`stamp << 32 | diameter << 16 | crusher << 15 | answer`).
+    answers: Vec<std::cell::Cell<u64>>,
+}
+
+impl ClearMemo {
+    fn begin(&mut self, cells: usize) {
+        self.last = self.last.wrapping_add(1);
+        if self.last == 0 || self.answers.len() != cells {
+            self.last = 1;
+            self.answers.clear();
+            self.answers.resize(cells, std::cell::Cell::new(0));
+        }
+        self.stamp = self.last;
+    }
+
+    /// The key of an answer, if the memo keeps it.
+    fn key(&self, diameter: i32, crusher: bool) -> Option<u64> {
+        (self.stamp != 0 && (0..0x8000).contains(&diameter)).then(|| {
+            u64::from(self.stamp) << 32 | (diameter as u64) << 16 | u64::from(crusher) << 15
+        })
+    }
 }
 
 /// The searcher's and pathfinder's settings a line verdict reads.
@@ -3863,7 +3900,74 @@ fn clear_cell_for_diameter(
     cell_x: i32,
     cell_y: i32,
     layer: u8,
+    diameter: i32,
+) -> i32 {
+    let pf = &list.pathfinder;
+    // A ground square inside the map, and so every smaller one, reads its
+    // cells straight from the map (port-only: the same cells `getCell`
+    // answers, without the layer and bounds tests of each).
+    if layer == LAYER_GROUND {
+        let radius = diameter / 2;
+        let above = if radius == 0 { 1 } else { radius };
+        let [hx, hy] = pf.extent_hi;
+        if cell_x - radius >= 0
+            && cell_y - radius >= 0
+            && cell_x + above - 1 <= hx
+            && cell_y + above - 1 <= hy
+        {
+            let column = (hy + 1) as usize;
+            let memo = &pf.movement_memo.clear;
+            let key = memo.key(diameter, crusher);
+            let slot = key.map(|_| &memo.answers[cell_x as usize * column + cell_y as usize]);
+            if let (Some(key), Some(slot)) = (key, slot) {
+                let known = slot.get();
+                if known & !0x7fff == key {
+                    let answer = (known & 0x7fff) as i32;
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        answer,
+                        clear_square_for_diameter(
+                            list,
+                            ctx,
+                            crusher,
+                            cell_x,
+                            cell_y,
+                            diameter,
+                            |i, j| { pf.on(layer, i, j).map(|at| pf.c(at)) }
+                        ),
+                        "a ground search's clear diameter"
+                    );
+                    return answer;
+                }
+            }
+            let answer =
+                clear_square_for_diameter(list, ctx, crusher, cell_x, cell_y, diameter, |i, j| {
+                    Some(&pf.cells[i as usize * column + j as usize])
+                });
+            if let (Some(key), Some(slot)) = (key, slot) {
+                if (0..0x8000).contains(&answer) {
+                    slot.set(key | answer as u64);
+                }
+            }
+            return answer;
+        }
+    }
+    clear_square_for_diameter(list, ctx, crusher, cell_x, cell_y, diameter, |i, j| {
+        pf.on(layer, i, j).map(|at| pf.c(at))
+    })
+}
+
+/// [`clear_cell_for_diameter`]'s walk, with the cell at a place (none off
+/// the map).
+#[inline(always)]
+fn clear_square_for_diameter<'a>(
+    list: &'a ObjectList,
+    ctx: &NewObjectContext<'_>,
+    crusher: bool,
+    cell_x: i32,
+    cell_y: i32,
     mut diameter: i32,
+    cell_at: impl Fn(i32, i32) -> Option<&'a PathfindCell>,
 ) -> i32 {
     let pf = &list.pathfinder;
     loop {
@@ -3878,10 +3982,9 @@ fn clear_cell_for_diameter(
                 if x_edge && y_edge && cut_corners {
                     continue;
                 }
-                let Some(at) = pf.on(layer, i, j) else {
+                let Some(cell) = cell_at(i, j) else {
                     return 0;
                 };
-                let cell = pf.c(at);
                 if cell.kind != CellType::Clear {
                     let fence = cell.kind == CellType::Obstacle
                         && cell.is_obstacle_fence(pf.failover.use_fixed);
@@ -4076,6 +4179,22 @@ fn optimize_ground_path(
 /// nearest cell that wide within eight cells. Only the blocks the hierarchical
 /// path crosses (and those within three cells) are searched, if there is one.
 pub fn find_ground_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    from: [f32; 3],
+    raw_to: [f32; 3],
+    diameter: i32,
+    crusher: bool,
+) -> io::Result<Option<Path>> {
+    let cells = list.pathfinder.cells.len();
+    list.pathfinder.movement_memo.clear.begin(cells);
+    let path = find_ground_path_unmemoized(list, ctx, from, raw_to, diameter, crusher);
+    list.pathfinder.movement_memo.clear.stamp = 0;
+    path
+}
+
+/// [`find_ground_path`], with its widths kept in the [`ClearMemo`].
+fn find_ground_path_unmemoized(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     from: [f32; 3],

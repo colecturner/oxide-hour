@@ -868,22 +868,41 @@ pub(crate) fn run(
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|&s| s > 0);
+    let profile = crate::client_profile::enabled();
+    let mut summary_times = crate::client_profile::Summary::default();
+    let mut client_done = std::time::Instant::now();
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
         last = frame.ctx.frame;
+        let logic = client_done.elapsed().as_micros();
         if let Some(step) = scene_step {
             if frame.ctx.frame.is_multiple_of(step) {
                 scene_find(frame);
             }
         }
+        let started = std::time::Instant::now();
         let snap = snapshot(frame, &mut fs, &mut loaders, None, None, false);
+        if profile {
+            let client = started.elapsed().as_micros();
+            let phases = crate::client_profile::take();
+            let mut line = format!("cp {} logic={logic} snapshot={client}", frame.ctx.frame);
+            for (name, us) in &phases {
+                line.push_str(&format!(" {name}={us}"));
+            }
+            eprintln!("{line}");
+            summary_times.add(logic, client, &phases);
+        }
         check.frame(frame, &snap, &loaders);
         for v in &check.failures[printed..] {
             println!("{v}");
         }
         printed = check.failures.len();
+        client_done = std::time::Instant::now();
         Ok(until.is_none_or(|u| frame.ctx.frame < u))
     };
     let summary = super::run_replay_seat_as(&paths, replay, slot, &mut on_frame)?;
+    if profile {
+        eprint!("{}", summary_times.report());
+    }
     let c = &check.cover;
     let line = format!(
         "draw-check {}: frames to {last}, {} violations ({} distinct); \

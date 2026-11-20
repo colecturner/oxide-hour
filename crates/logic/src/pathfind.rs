@@ -1653,7 +1653,21 @@ pub fn process_pathfind_queue(
         if let Some(object) = list.find(id) {
             if let Some(module) = ai_module(list, object) {
                 let cells = list.pathfinder.cumulative_cells_allocated;
+                let started = crate::frame_profile::enabled().then(std::time::Instant::now);
                 crate::ai::moving::do_pathfind(list, ctx, object, module)?;
+                if let Some(started) = started {
+                    let used = list.pathfinder.cumulative_cells_allocated - cells;
+                    let name = list
+                        .find(id)
+                        .map(|o| {
+                            String::from_utf8_lossy(
+                                &ctx.things.templates[list.objects[o].template].name,
+                            )
+                            .into_owned()
+                        })
+                        .unwrap_or_default();
+                    crate::frame_profile::module(|| format!("path:{name}#{id}:{used}c"), started);
+                }
                 if crate::trace::wants(frame, id) {
                     let nodes: Vec<[f32; 3]> = list
                         .find(id)

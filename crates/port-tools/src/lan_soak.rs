@@ -211,6 +211,9 @@ pub struct SoakOptions {
     /// `(peer, frame, wall time)`: that peer's client freezes this long
     /// before that frame (a window drag, a texture load, a slow disk).
     pub hiccup: Option<(usize, u32, Duration)>,
+    /// `(peer, wall time)`: that peer's client spends this long on every
+    /// frame (a slow machine drawing a busy battle).
+    pub client_cost: Option<(usize, Duration)>,
     /// The display frame rate each peer reports to the network
     /// (`TheDisplay->getAverageFPS()`); `None` estimates it from the time
     /// each frame's work took, as play does. The self test reports 60.
@@ -264,6 +267,7 @@ impl Default for SoakOptions {
             kill: None,
             rejoin_after: Duration::from_secs(3),
             hiccup: None,
+            client_cost: None,
             display_fps: Some(60.0),
             ip_base: 60,
             clock_scale: 1,
@@ -396,6 +400,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                 .hiccup
                 .filter(|&(s, _, _)| s == slot)
                 .map(|(_, f, d)| (f, d));
+            let client_cost = soak.client_cost.filter(|&(s, _)| s == slot).map(|(_, d)| d);
             let rejoin_after = soak.rejoin_after;
             let leave = soak
                 .leave
@@ -419,6 +424,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                         frames: test.frames,
                         kill_at,
                         hiccup,
+                        client_cost,
                         rejoin: false,
                         leave,
                     };
@@ -442,6 +448,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                                         frames,
                                         kill_at: None,
                                         hiccup: None,
+                                        client_cost: None,
                                         rejoin: true,
                                         leave: None,
                                     };
@@ -500,6 +507,8 @@ struct Schedule {
     frames: u32,
     kill_at: Option<u32>,
     hiccup: Option<(u32, Duration)>,
+    /// Spend this long in every client frame.
+    client_cost: Option<Duration>,
     rejoin: bool,
     /// Leave the game on this frame, this way.
     leave: Option<(u32, crate::lan_game::LeaveMode)>,
@@ -614,6 +623,7 @@ fn play(
         frames,
         kill_at,
         hiccup,
+        client_cost,
         rejoin,
         leave,
     } = schedule;
@@ -710,6 +720,9 @@ fn play(
         if let Some((at, length)) = hiccup.filter(|&(at, _)| at == now) {
             let _ = at;
             std::thread::sleep(length);
+        }
+        if let Some(cost) = client_cost {
+            std::thread::sleep(cost);
         }
         if let Some((_, mode)) = leave.filter(|&(at, _)| now >= at) {
             match mode {

@@ -812,7 +812,11 @@ pub fn update_sleepy_modules(
             // `m_curUpdateModule`, which makes the module's own
             // `setWakeFrame` calls during its update do nothing.
             list.sleepy_updates.current = Some(at);
+            let started = crate::frame_profile::enabled().then(std::time::Instant::now);
             let result = update_module(list, at, ctx);
+            if let Some(started) = started {
+                crate::frame_profile::module(|| module_name(list, ctx, at), started);
+            }
             list.sleepy_updates.current = None;
             sleep = result?.max(1);
         }
@@ -1141,7 +1145,9 @@ fn update_frame_with(
 ) -> io::Result<()> {
     // The client's record holds one frame's effects.
     list.fx_events.clear();
+    crate::frame_profile::begin();
     crate::script_engine::update(list, ctx)?;
+    crate::frame_profile::phase("script");
     // Time frozen by a script, or by the view for its camera movement
     // (`reference/ea-GameLogic.cpp:3627-3640`): nothing else runs, and the
     // frame stays.
@@ -1208,21 +1214,28 @@ fn update_frame_with(
 
     // Not in retail: the port's secret unit coming up out of the ground,
     // only in a game that asked for it (nothing runs otherwise).
+    crate::frame_profile::phase("crc_commands");
     crate::kaiju::update(list, ctx);
     // `ObjectDefectionHelper::update`: the helper is a Normal-phase sleepy
     // module, so it updates in its own phase, not after the whole loop.
     update_sleepy_modules(list, ctx)?;
+    crate::frame_profile::phase("modules");
     pathfind::process_pathfind_queue(list, ctx, ctx.frame)?;
+    crate::frame_profile::phase("pathfind_queue");
     ai_player::update_players(list, ctx)?;
+    crate::frame_profile::phase("ai_players");
     // `TheBuildAssistant->UPDATE()`, after the AI and before the
     // partition manager.
     crate::sell::update_sell_list(list, ctx)?;
     partition::update(list, ctx)?;
+    crate::frame_profile::phase("sell_partition");
     crate::destroy::process_destroy_list(list, ctx)?;
     crate::weapon::update_delayed_damage(list, ctx)?;
     update_victory(list, ctx)?;
     check_disabled_status(list, ctx)?;
     announce_pathfinding_failover(list, ctx.frame);
+    crate::frame_profile::phase("rest");
+    crate::frame_profile::end(ctx.frame);
     ctx.frame += 1;
     Ok(())
 }

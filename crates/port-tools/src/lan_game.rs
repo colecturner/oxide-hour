@@ -1105,8 +1105,12 @@ where
         let mut first_frame_at: Option<Duration> = None;
         let mut need_client_frame = true;
         let mut quit = false;
-        // The smoothed busy time of a client frame plus logic frame.
+        // The smoothed busy time of a client frame plus logic frame: the
+        // client frame's time waits in `client_secs` for its logic frame,
+        // so each sample is the pair's sum, as one `GameEngine::update`
+        // (the client then the logic) is one of retail's display frames.
         let mut busy_secs = 1.0f64 / 30.0;
+        let mut client_secs = 0.0f64;
         // Not in retail: the logic's time for every frame run (or, after a
         // snapshot, the survivor's for the frames before it), a rejoiner's
         // estimate of re-simulating them (`RejoinAccept::logic_ms`).
@@ -1268,7 +1272,7 @@ where
                     }
                 }
                 commands.reset();
-                busy_secs = busy_secs * 0.9 + started_at.elapsed().as_secs_f64() * 0.1;
+                client_secs += started_at.elapsed().as_secs_f64();
                 if !go {
                     quit = true;
                     break;
@@ -1770,8 +1774,10 @@ where
                 }
             }
             if catch_up.is_none() {
-                busy_secs = busy_secs * 0.9 + started_at.elapsed().as_secs_f64() * 0.1;
+                let frame_secs = client_secs + started_at.elapsed().as_secs_f64();
+                busy_secs = busy_secs * 0.9 + frame_secs * 0.1;
             }
+            client_secs = 0.0;
             need_client_frame = true;
         }
 

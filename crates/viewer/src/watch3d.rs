@@ -2638,12 +2638,15 @@ impl PlayScene {
         local_player: usize,
     ) {
         self.effects.local_player = Some(local_player);
+        crate::client_profile::mark();
         // `GameClient::update`: each drawable's shroud status, then its
         // update. The ghosts' snapshots are posed after the update (a
         // drawable's models are only known once it has animated; the
         // structures they show do not move).
         let snaps = self.fog.update(list, ctx, local_player, ctx.frame);
+        crate::client_profile::phase("step.fog");
         animate_frame(list, ctx, fs, library, &mut self.animator);
+        crate::client_profile::phase("step.animate");
         self.looks.update(list, ctx, Some(local_player));
         let (mut models, mut palette, mut captures) = (Vec::new(), Vec::new(), Vec::new());
         for index in snaps {
@@ -2669,6 +2672,7 @@ impl PlayScene {
             .particles
             .obscured
             .clone_from(&self.fog.obscured);
+        crate::client_profile::phase("step.looks_ghosts");
         self.trees.observe(list, ctx, fs, library);
         self.debris.draw(
             list,
@@ -2680,11 +2684,14 @@ impl PlayScene {
         );
         self.tree_sounds.extend_from_slice(&self.trees.fx);
         self.effects.client_fx.append(&mut self.trees.fx);
+        crate::client_profile::phase("step.trees_debris");
         self.effects.update(list, ctx, fs, library, &self.animator);
+        crate::client_profile::phase("step.effects_particles");
         self.trees
             .step(list, ctx, fs, library, self.effects.local_player);
         self.textures.load(list, ctx, fs, library);
         self.water_tracks.get_mut().step();
+        crate::client_profile::phase("step.rest");
     }
 
     /// The frame as `player` sees it.
@@ -2696,6 +2703,7 @@ impl PlayScene {
         player: usize,
     ) -> PlayDrawn {
         let mut drawn = DrawnFrame::default();
+        crate::client_profile::mark();
         drawables(
             list,
             ctx,
@@ -2707,9 +2715,11 @@ impl PlayScene {
             &self.looks,
             &mut drawn,
         );
+        crate::client_profile::phase("draw.drawables");
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
         self.trees
             .draw(library, &mut drawn.models, &mut drawn.palette);
+        crate::client_profile::phase("draw.shroud_trees");
         let (mut decals, casters, mut streaks, mut streak_owners) = frame_extras(
             list,
             ctx,
@@ -2723,6 +2733,7 @@ impl PlayScene {
         // Projectile streams and laser beams are their objects' draw
         // modules, and `Drawable::draw` returns before any of them runs
         // while the drawable is hidden or fully obscured by the shroud.
+        crate::client_profile::phase("draw.extras");
         hide_streaks(&mut streaks, &mut streak_owners, |id| self.fog.shown(id));
         if let Some(terrain) = ctx.terrain {
             self.trees.shadows(terrain.height_map, &mut decals);

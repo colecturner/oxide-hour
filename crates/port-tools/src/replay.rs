@@ -854,6 +854,9 @@ pub fn run_replay_file(
     // Diagnostic: print each logic CRC as it is computed ("crc N VALUE" on
     // stderr), to compare with the oracle log's "Appended Playback CRC" lines.
     let print_crcs = std::env::var_os("IRON_DUNES_REPLAY_PRINT_CRCS").is_some();
+    // Diagnostic: the wall time of each logic frame ("ft N MICROSECONDS"
+    // on stderr), to find the frames a busy game spends over its 33 ms.
+    let frame_times = std::env::var_os("IRON_DUNES_REPLAY_FRAME_TIMES").is_some();
     if std::env::var_os("IRON_DUNES_REPLAY_PRINT_COMMANDS").is_some() {
         // A development aid: every recorded command, in file order.
         for command in &replay.commands {
@@ -1009,7 +1012,11 @@ pub fn run_replay_file(
             ai_overrides: &data.ai_data_overrides,
             ai_base: Some(&data.ai_data),
         };
+        let started = frame_times.then(std::time::Instant::now);
         let result = update_frame(&mut list, &mut ctx, Some(&mut hooks));
+        if let Some(started) = started {
+            eprintln!("ft {} {}", ctx.frame, started.elapsed().as_micros());
+        }
         if dump_frame {
             if let Some(debug) = take_crc_debug() {
                 if !debug.lines.is_empty() {

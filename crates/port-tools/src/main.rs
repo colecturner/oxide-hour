@@ -26,7 +26,8 @@ Usage:
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
                            [--rejoin-replay | --rejoin-bad-snapshot] [--rejoin-hold <s>]
                            [--rejoin-stall <s>[@<bytes>]]
-                           [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
+                           [--hiccup <p>@<frame>:<ms>] [--client-cost <p>:<ms>]
+                           [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
                            [--watchdog <s>] [--mesh | --force-mesh | --no-mesh] [--block <from>><to>[@<s>]]
                            [--leave <p>@<frame>[:quit|exit]]
@@ -80,7 +81,9 @@ dropouts); --rejoin-stall also stalls the first survivor's stream for that many
 seconds once that many bytes (default 1000000) are through, and
 --rejoin-hold has the caught-up rejoiner wait that long before it plays on
 (as a slow re-simulation does). --hiccup freezes
-that peer's client for that many milliseconds before that frame.
+that peer's client for that many milliseconds before that frame;
+--client-cost has that peer's client spend that many milliseconds on
+every frame (a slow machine drawing a busy battle).
 --watchdog fails the soak when no peer's frame advances for that many seconds
 (default 30; 0 never).
 --display-fps sets the display frame rate each peer reports to the network
@@ -627,6 +630,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             frame.parse()?,
                             std::time::Duration::from_millis(ms.parse()?),
                         ));
+                    }
+                    "--client-cost" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (peer, ms) = value.split_once(':').ok_or(USAGE)?;
+                        soak.client_cost =
+                            Some((peer.parse()?, std::time::Duration::from_millis(ms.parse()?)));
                     }
                     "--rejoin-replay" => soak.rejoin_snapshot = false,
                     "--rejoin-bad-snapshot" => soak.rejoin_bad_snapshot = true,

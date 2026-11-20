@@ -902,6 +902,7 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
     if engine(list).first_update {
         create_named_cache(list);
     }
+    let script_started = crate::frame_profile::enabled().then(std::time::Instant::now);
     let e = engine(list);
     e.first_update = false;
     if e.end_game_timer > 0 {
@@ -933,8 +934,20 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
         }
         engine(list).current_player = None;
     }
+    if let Some(started) = script_started {
+        crate::frame_profile::module(|| "script-sides".to_owned(), started);
+    }
+    let started = crate::frame_profile::enabled().then(std::time::Instant::now);
     update_team_states(list, ctx)?;
-    evaluate_and_progress_all_sequential_scripts(list, ctx)
+    if let Some(started) = started {
+        crate::frame_profile::module(|| "script-team-states".to_owned(), started);
+    }
+    let started = crate::frame_profile::enabled().then(std::time::Instant::now);
+    let result = evaluate_and_progress_all_sequential_scripts(list, ctx);
+    if let Some(started) = started {
+        crate::frame_profile::module(|| "script-sequential".to_owned(), started);
+    }
+    result
 }
 
 /// `appendSequentialScript`: after whatever else its team or object has, or
@@ -1192,7 +1205,12 @@ fn evaluate_and_progress_all_sequential_scripts(
                             engine(list).sequential_scripts[at].dont_advance_instruction = true;
                         }
                     } else {
+                        let started = crate::frame_profile::enabled().then(std::time::Instant::now);
                         execute_actions(list, ctx, std::slice::from_ref(action))?;
+                        if let Some(started) = started {
+                            let kind = action.action_type;
+                            crate::frame_profile::module(|| format!("seq-action:{kind}"), started);
+                        }
                     }
                     // The action may have changed the scripts themselves.
                     let same = engine(list)
@@ -1472,6 +1490,27 @@ fn script_at(list: &mut ObjectList, at: ScriptAt) -> &mut RunningScript {
 /// ported), and one not yet due does nothing. One with a team in its
 /// conditions runs for each instance if there are any.
 fn execute_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    at: ScriptAt,
+) -> io::Result<()> {
+    let started = crate::frame_profile::enabled().then(std::time::Instant::now);
+    let result = execute_script_body(list, ctx, at);
+    if let Some(started) = started {
+        crate::frame_profile::module(
+            || {
+                format!(
+                    "script:{}",
+                    String::from_utf8_lossy(&script_at(list, at).script.name)
+                )
+            },
+            started,
+        );
+    }
+    result
+}
+
+fn execute_script_body(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     at: ScriptAt,

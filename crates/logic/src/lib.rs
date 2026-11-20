@@ -65,6 +65,7 @@ pub mod firing_tracker;
 pub mod flammable;
 pub mod flight_deck;
 pub mod frame;
+pub mod frame_profile;
 mod frame_updates;
 pub mod fx_events;
 pub mod game_logic;

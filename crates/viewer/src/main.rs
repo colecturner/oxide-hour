@@ -9,6 +9,7 @@ mod audio;
 mod build_sweep;
 mod campaign;
 mod chrome;
+mod client_profile;
 mod context;
 mod context_test;
 mod controlbar;
