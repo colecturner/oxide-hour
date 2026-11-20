@@ -7,6 +7,16 @@
 //! is built back from the goal and optimized by line of sight. The
 //! searches take their cells' infos from the same pool as obstacles and
 //! units, and give them back as they end.
+//!
+//! This file holds the searches' shared state (the per-search memo, the
+//! `Searcher`). The rest:
+//! - `cells`: the cell pool, the open and closed lists and the costs;
+//! - `astar`: the cell A* search all searches share;
+//! - `hierarchical`: the zone-block search before it;
+//! - `find`, `attack`, `away`, `ground`: the searches callers ask for;
+//! - `movement`: whether a unit may enter a cell (`checkForMovement`);
+//! - `line`, `sight`: walking straight lines, and sight past obstacles;
+//! - `optimize`: smoothing and tightening a found path.
 use super::destination::{
     adjust_coord_to_cell, can_crush_or_squish, check_destination, check_for_adjust,
     client_safe_quick_does_path_exist, is_obstacle_present, known_zones, valid_movement_position,

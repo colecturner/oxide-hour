@@ -10,6 +10,16 @@
 //! path. `aiFollowPath` and `aiFollowExitProductionPath` put it in
 //! `AI_FOLLOW_PATH` (or `AI_FOLLOW_EXITPRODUCTION_PATH`), which moves
 //! to each point of a list in turn the same way.
+//!
+//! This file holds what all move states share (the machine, waking,
+//! command checks). The rest:
+//! - `internal`: `AIInternalMoveToState`, which every move runs inside;
+//! - `move_to`, `follow_path`, `waypoint`, `attack_move`, `enter`, `heal`:
+//!   one command and its state each;
+//! - `temporary`: temporary states (out of the way, quick exit, busy);
+//! - `exit`: leaving a state, and going idle;
+//! - `path`: asking for paths and moving allies off them;
+//! - `locomotor`: `doLocomotor`, steering along the path.
 use super::dozer::{cancel_current_task, reset_primary_machine};
 use super::jet::intercept_command;
 use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};

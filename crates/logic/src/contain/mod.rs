@@ -3,11 +3,27 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! Containers, so far their initial payloads: the objects an
-//! `OverlordContain`'s `onObjectCreated` makes and puts inside, while the
-//! container itself is still being made, and those a `TransportContain`
-//! makes at its first update; and a tunnel's exit, which its spawns
-//! leave by.
+//! Containers: objects that hold other objects (riders). Retail builds
+//! them as a class tree under `OpenContain` (`TransportContain`,
+//! `GarrisonContain`, `TunnelContain`, `CaveContain`, `HealContain`,
+//! `OverlordContain`, `HelixContain`, `RiderChangeContain`, ...); here
+//! each container's state lives in its contain module
+//! ([`TransportContain`], [`GarrisonState`], [`CaveState`]) and the
+//! functions pick the class's behaviour by the module's kind.
+//!
+//! This file holds the shared state and accessors, relationships and
+//! passengers firing. The rest, by stage:
+//! - `payload`: what a container makes for itself when created;
+//! - `query`: what may enter and how many fit, and the client's pips;
+//! - `enter`: adding riders, including by collision;
+//! - `fire_points`: riders put at fire points (`redeployOccupants`);
+//! - `transport`: `TransportContain::update`;
+//! - `exit`: the door and riders leaving;
+//! - `remove`: riders taken out and where they land;
+//! - `die`: a container dying or taking damage;
+//! - `orders`: orders to all riders, and capture;
+//! - `overlord`, `cave`, `tunnel`, `heal`, `garrison`: one container class
+//!   each.
 use crate::ai::locomotion::{
     current_locomotor_surfaces, valid_movement_terrain, valid_movement_terrain_on_layer,
 };
