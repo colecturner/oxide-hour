@@ -13014,6 +13014,65 @@ markers draw retail's models.
      - Retail screenshot SSIM: o8 11700 0.889 to 0.913, o8 11200 0.904 to 0.899, o3 12300
        0.886 to 0.888. Test: `each_scan_plays_the_pulse_and_the_upgraded_one_after_the_upgrade`.
 
+511. Headlights hidden by day; IR detector ping and beacon particle systems.
+     Patch: forkCL67.patch (0f0b310c, 1bad5e4c, 3d99b1f7).
+
+     - `W3DModelDraw::hideAllHeadlights` hides every sub-object whose full name contains
+       `HEADLIGHT`; `setModelState` runs it after `doHideShowSubObjs`, and
+       `replaceModelConditionState` sets `m_hideHeadlights` unless the condition has
+       `NIGHT` (W3DModelDraw.cpp:1724, 2849-2862, 3174, 3186-3192). The port always drew
+       the cones, which showed as long pale fans around China supply trucks. Only model
+       draws hide them; debris, fixed draws and named models keep theirs, as their render
+       objects never get the call. Retail screenshot SSIM o3 12300: 0.888 to 0.907.
+     - `StealthDetectorUpdate::update` makes the `IRBrightParticleSysName` or
+       `IRParticleSysName` ping, then the `IRBeaconParticleSysName` beacon, attached at
+       `IRParticleSysBone` (StealthDetectorUpdate.cpp:356-421), when the detector is not
+       shrouded for the local player and, if stealthed, belongs to it. The port played
+       only the sound. `FxEvent::DetectorPing` now carries the names and bone; o8 11699
+       matches retail's particle dump bit for bit. Not modelled: the per-detected-unit
+       `IRGridParticleSysName` (StealthDetectorUpdate.cpp:316-330).
+     - Client record only; no CRC, RNG or save change (crafted10 oracles still match).
+     - Tests: `headlights_are_named_in_upper_case`,
+       `a_supply_trucks_headlights_show_only_at_night`, and a draw-check rule for
+       headlights drawn by day.
+
+512. A stealthed firer's sounds are gated as in retail; logic FX and IR pings test last frame's shroud.
+     Patch: forkAU6.patch (8c08e17f).
+
+     - `WeaponTemplate::fireWeaponTemplate` skips `handleWeaponFireFX` when the firer is
+       not locally controlled, stealthed, undetected, not disguised, not a mine and the
+       weapon is not `PlayFXWhenStealthed`. The visual path applied this; the sound path
+       did not, so a stealthed King Raptor's point-defense laser was heard by everyone.
+       `FxEvent::WeaponFx` records the status and controlling player as the firer fires.
+     - `GameLogic::update` runs the partition update after the object updates, so an FX
+       list played during them and `StealthDetectorUpdate`'s ping test the shroud as it
+       stood after the previous frame. The audio engine keeps the last frame's view and
+       gates the logic's lists and pings with it; the tree buffer's lists (client update)
+       keep the current view. The ping tests `getShroudedStatus <= PARTIAL_CLEAR` (any
+       covered cell clear), not the centre cell.
+     - `StickyBombUpdate::update` plays the template's `UnitBombPing` sound each second
+       (`BombTickTimed` on TNT and timed charges).
+     - Known small departure: a `doFXObj` primary the logic destroyed later in the same
+       frame is still heard (the earlier rule). Retail's cached `m_shroudedness` and its
+       invalidation are not modelled (c0031 CargoJetFlambe, t7 2/3).
+     - Client record only. Audio request differences against retail: stock t7 deathvalley
+       windowed 19 to 7; crafted12 r6 u6 real differences 8 to 0.
+     - Tests: `a_stealthed_firers_fire_sound_is_only_its_controllers`,
+       `a_charge_pings_its_unit_bomb_ping_once_a_second`.
+
+513. Sticky-bomb tilt and the wave guide are unreachable in shipped maps.
+     Findings: forkSW47 (no code change).
+
+     - The only tilt-sensitive sticky-bomb site is `set_boobytrapped` (script actions
+       NAMED/TEAM_SET_BOOBYTRAPPED), which transforms the perimeter offset by the target's
+       orientation. Unit abilities (charges, TNT) use `place_on_target`: target position
+       plus OffsetZ, no transform. Decompressing every ZH and ShockWave map shows only
+       MD_CHI05, MD_USA04 and ShockWave GC_DemolitionGeneral use the script actions, all
+       on frame 0 against upright structures (pure Z rotation), and those missions already
+       match retail.
+     - No shipped map has a `WaveGuide1` waypoint, so `WaveGuideUpdate` never runs.
+     - Both are reachable only on custom maps, so they are closed without oracle checks.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
